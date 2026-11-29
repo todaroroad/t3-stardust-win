@@ -43,7 +43,7 @@ export const suggestSidebarCategories = Effect.fn("SidebarCategorySuggestions.su
   input: SidebarCategorySuggestionInput,
   providers: readonly ServerProvider[],
   instances: ProviderInstanceRegistry["Service"],
-  fileSystem: FileSystem.FileSystem["Service"],
+  fileSystem: FileSystem.FileSystem,
 ): Effect.fn.Return<SidebarCategorySuggestionOutput, SidebarCategorySuggestionError> {
   const candidates = providers
     .filter(
