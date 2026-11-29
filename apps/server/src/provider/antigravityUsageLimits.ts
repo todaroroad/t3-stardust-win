@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalJsonInEffect:off - Synchronous local profile email cache and RFC3339 expiry checks run at the host boundary.
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalJsonInEffect:off effectFnOpportunity:off - Synchronous local profile email cache and RFC3339 expiry checks run at the host boundary.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -342,7 +342,12 @@ const readCliKeyringSecret = (platform: NodeJS.Platform, architecture: NodeJS.Ar
         platform === "win32"
           ? readWindowsCliCredential(architecture)
           : await new (
-              requireExternal("@napi-rs/keyring") as typeof import("@napi-rs/keyring")
+              requireExternal("@napi-rs/keyring") as {
+                readonly AsyncEntry: new (
+                  service: string,
+                  account: string,
+                ) => { getSecret(): Promise<Uint8Array | null | undefined> };
+              }
             ).AsyncEntry("gemini", "antigravity").getSecret();
       return secret ? decodeGoKeyringSecret(secret) : undefined;
     },
