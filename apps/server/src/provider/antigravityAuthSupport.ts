@@ -402,14 +402,18 @@ export const syncAntigravityTextHelperProfile = Effect.fn("syncAntigravityTextHe
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const copyIfNewer = (srcFile: string, dstFile: string) =>
-      Effect.tryPromise(async () => {
-        const srcStat = await NodeFSP.stat(srcFile).catch(() => undefined);
-        if (!srcStat || !srcStat.isFile()) return;
-        const dstStat = await NodeFSP.stat(dstFile).catch(() => undefined);
-        if (dstStat && dstStat.isFile() && dstStat.mtimeMs >= srcStat.mtimeMs) return;
-        await NodeFSP.mkdir(path.dirname(dstFile), { recursive: true, mode: 0o700 });
-        await NodeFSP.copyFile(srcFile, dstFile);
-      }).pipe(Effect.ignore);
+      Effect.promise(async () => {
+        try {
+          const srcStat = await NodeFSP.stat(srcFile).catch(() => undefined);
+          if (!srcStat || !srcStat.isFile()) return;
+          const dstStat = await NodeFSP.stat(dstFile).catch(() => undefined);
+          if (dstStat && dstStat.isFile() && dstStat.mtimeMs >= srcStat.mtimeMs) return;
+          await NodeFSP.mkdir(path.dirname(dstFile), { recursive: true, mode: 0o700 });
+          await NodeFSP.copyFile(srcFile, dstFile);
+        } catch {
+          // ignore best-effort helper profile sync failures
+        }
+      });
 
     const configDir = path.join(input.helperProfileDirectory, "config");
     const acpDir = path.join(input.helperProfileDirectory, "antigravity-acp");
