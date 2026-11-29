@@ -162,7 +162,9 @@ export function providersWithLimits(
 export type LimitPresentations = ReadonlyMap<
   EnvironmentId,
   {
-    readonly entry: { readonly target: { readonly label: string } };
+    readonly entry: {
+      readonly target: { readonly _tag?: string | undefined; readonly label: string };
+    };
     readonly serverConfig: {
       readonly providers: readonly ServerProvider[];
       readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
@@ -299,6 +301,7 @@ export interface LimitAccount {
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
+    readonly isLocal?: boolean | undefined;
   }>;
   readonly sourceLabel: string | null;
   readonly redeem: {
@@ -403,16 +406,21 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   const resolveKey = limitAccountKeyResolver(presentations);
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
+    const isLocal =
+      presentation.entry.target._tag !== undefined
+        ? presentation.entry.target._tag === "PrimaryConnectionTarget"
+        : undefined;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
-      merge(nativeRowKey(resolveKey, environmentId, provider), {
-        key: `${environmentId}:${provider.instanceId}`,
+      const instanceRowKey = `${environmentId}:${provider.instanceId}`;
+      merge(instanceRowKey, {
+        key: instanceRowKey,
         driver: provider.driver,
         displayName: provider.displayName?.trim() || null,
         email: provider.auth.email,
         plan: provider.auth.label,
         accentColor: provider.accentColor,
-        environments: [{ environmentId, label }],
+        environments: [{ environmentId, label, ...(isLocal !== undefined ? { isLocal } : {}) }],
         sourceLabel: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
         limits: provider.usageLimits,
@@ -516,7 +524,11 @@ export interface LimitPoolWindow {
 }
 
 export interface LimitPool {
+  readonly poolKey?: string | undefined;
   readonly driver: ServerProvider["driver"];
+  readonly splitAccount?: LimitAccount | undefined;
+  readonly splitIndex?: number | undefined;
+  readonly splitTotal?: number | undefined;
   readonly accounts: readonly LimitAccount[];
   readonly windows: readonly LimitPoolWindow[];
 }
@@ -601,27 +613,57 @@ export function collectLimitPools(
     if (list) list.push(account);
     else byDriver.set(account.driver, [account]);
   }
-  return [...byDriver].map(([driver, members]) => {
-    const orderWindow = members
-      .flatMap((account) => account.limits.windows)
-      .sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind])[0];
-    const orderReset = (account: LimitAccount) => {
-      const window = account.limits.windows.find(
-        (window) => orderWindow && poolKey(driver, window) === poolKey(driver, orderWindow),
+  return [...byDriver]
+    .sort(([da], [db]) => (da === "antigravity" ? 1 : 0) - (db === "antigravity" ? 1 : 0))
+    .flatMap(([driver, members]): LimitPool[] => {
+      const orderWindow = members
+        .flatMap((account) => account.limits.windows)
+        .sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind])[0];
+      const orderReset = (account: LimitAccount) => {
+        const window = account.limits.windows.find(
+          (window) => orderWindow && poolKey(driver, window) === poolKey(driver, orderWindow),
+        );
+        return (
+          (window ? resetMillis(poolMember(account, window, now).window) : null) ??
+          Number.POSITIVE_INFINITY
+        );
+      };
+      const sorted = [...members].sort(
+        (left, right) =>
+          orderReset(left) - orderReset(right) ||
+          accountSortName(left).localeCompare(accountSortName(right), undefined, {
+            numeric: true,
+          }) ||
+          left.key.localeCompare(right.key),
       );
-      return (
-        (window ? resetMillis(poolMember(account, window, now).window) : null) ??
-        Number.POSITIVE_INFINITY
-      );
-    };
-    const sorted = [...members].sort(
-      (left, right) =>
-        orderReset(left) - orderReset(right) ||
-        accountSortName(left).localeCompare(accountSortName(right)) ||
-        left.key.localeCompare(right.key),
-    );
-    return { driver, accounts: sorted, windows: poolWindows(sorted, now) };
-  });
+      const ordered = [...sorted].sort((x, y) => {
+        const xp = x.key.endsWith(`:${driver}`) && !x.displayName ? 0 : 1;
+        const yp = y.key.endsWith(`:${driver}`) && !y.displayName ? 0 : 1;
+        return (
+          xp - yp ||
+          (x.displayName ?? x.email ?? x.key).localeCompare(
+            y.displayName ?? y.email ?? y.key,
+            undefined,
+            { numeric: true },
+          )
+        );
+      });
+      if (
+        ordered.length > 1 ||
+        ordered.some((acc) => Boolean(acc.displayName) || acc.environments.length > 0)
+      ) {
+        return ordered.map((acc, idx) => ({
+          poolKey: `${driver}:${acc.key}`,
+          driver,
+          splitAccount: acc,
+          splitIndex: idx + 1,
+          splitTotal: ordered.length,
+          accounts: [acc],
+          windows: poolWindows([acc], now),
+        }));
+      }
+      return [{ poolKey: driver, driver, accounts: sorted, windows: poolWindows(sorted, now) }];
+    });
 }
 
 function accountSortName(account: LimitAccount): string {

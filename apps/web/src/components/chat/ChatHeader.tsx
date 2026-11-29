@@ -12,7 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, EyeOffIcon, ImageIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -45,6 +45,10 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  toggleInlineMediaPreviewEnabled,
+  useInlineMediaPreviewEnabled,
+} from "../sidebar/stardustCategories";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -86,6 +90,7 @@ export const ChatHeader = memo(function ChatHeader({
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const inlineMediaPreviewEnabled = useInlineMediaPreviewEnabled();
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
@@ -256,6 +261,7 @@ export const ChatHeader = memo(function ChatHeader({
       className={cn(
         "flex h-full min-w-0 flex-1 items-center gap-2 [-webkit-app-region:drag] sm:gap-3",
         rightPanelOpen ? "pr-10" : "pr-24",
+        "has-[+.t3-topbar-quota-strip]:pr-1.5",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -425,6 +431,38 @@ export const ChatHeader = memo(function ChatHeader({
           <GuestShareIndicator threadRef={activeThreadRef} />
         </span>
       ) : null}
+      <SharedTooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-pressed={inlineMediaPreviewEnabled}
+            aria-label={
+              inlineMediaPreviewEnabled
+                ? "关闭工作区图片与视频内联预览"
+                : "开启工作区图片与视频内联预览"
+            }
+            onClick={toggleInlineMediaPreviewEnabled}
+            className={cn(
+              "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors duration-150 select-none [-webkit-app-region:no-drag] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]",
+              inlineMediaPreviewEnabled
+                ? "border-primary/25 bg-primary/10 text-foreground/90 hover:bg-primary/16"
+                : "border-border/60 bg-muted/35 text-muted-foreground hover:bg-muted/65 hover:text-foreground",
+            )}
+          />
+        }
+        label={
+          inlineMediaPreviewEnabled
+            ? "工作区图片/视频直接预览：已开启（点击关闭，仅显示文件胶囊）"
+            : "工作区图片/视频直接预览：已关闭（点击开启，直接在对话中显示图片与视频）"
+        }
+      >
+        {inlineMediaPreviewEnabled ? (
+          <ImageIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
+        ) : (
+          <EyeOffIcon className="size-3.5 shrink-0" aria-hidden />
+        )}
+        <span className="hidden sm:inline">预览图</span>
+      </SharedTooltipTrigger>
       <div
         aria-hidden
         data-header-drag-spacer

@@ -1415,9 +1415,8 @@ copyAsset(
     writeText(rel, src);
   }
   assertIncludes(src, "const stardustCustomCatsActive =", rel);
-  assertIncludes(src, "workingAtTop: isAllProjectsSidebarMode", rel);
+  assertIncludes(src, "workingAtTop: true", rel);
   assertIncludes(src, "StardustAllProjectsPinnedHeader", rel);
-  assertIncludes(src, "StardustSidebarLocateLockButton", rel);
   assertIncludes(src, "__t3mProjectRailBridge", rel);
   assertIncludes(src, "handleJumpToProjectIcon", rel);
   assertIncludes(src, "if (disableListReorderDrag) return;", rel);
@@ -1760,7 +1759,7 @@ copyAsset(
   assertIncludes(src, "isCenteredModal", rel);
 }
 
-// 7g. Verify v1.13.13 UX Polish (Header Drag Spacer, Media Link Cards, Atomic Close-All, Project Jump)
+// 7g. Verify v1.13.13 & v1.13.14 UX Polish (Header Drag Spacer, Inline Media Toggle, Smooth Close-All, Server/Email Quota & Search Location)
 {
   assertIncludes(
     readText("apps/web/src/components/chat/ChatHeader.tsx"),
@@ -1768,9 +1767,24 @@ copyAsset(
     "ChatHeader.tsx",
   );
   assertIncludes(
+    readText("apps/web/src/components/chat/ChatHeader.tsx"),
+    "toggleInlineMediaPreviewEnabled",
+    "ChatHeader.tsx",
+  );
+  assertIncludes(
     readText("apps/web/src/components/chat/ChatCanvas.tsx"),
     "extraFutureShrink",
     "ChatCanvas.tsx",
+  );
+  assertIncludes(
+    readText("apps/web/src/components/chat/ChatCanvas.tsx"),
+    "closingExtraWidth",
+    "ChatCanvas.tsx",
+  );
+  assertIncludes(
+    readText("apps/web/src/components/chat/canvasStore.ts"),
+    "settledDetailsCard",
+    "canvasStore.ts",
   );
   assertIncludes(
     readText("apps/web/src/rightPanelStore.ts"),
@@ -1793,9 +1807,29 @@ copyAsset(
     "ChatMarkdown.tsx",
   );
   assertIncludes(
+    readText("apps/web/src/components/ChatMarkdown.tsx"),
+    "useInlineMediaPreviewEnabled",
+    "ChatMarkdown.tsx",
+  );
+  assertIncludes(
     readText("apps/web/src/components/sidebar/SidebarThreadRow.tsx"),
     "onProjectClick",
     "SidebarThreadRow.tsx",
+  );
+  assertIncludes(
+    readText("apps/web/src/components/sidebar/SidebarThreadRow.tsx"),
+    "formatSearchFolderDisplay",
+    "SidebarThreadRow.tsx",
+  );
+  assertIncludes(
+    readText("apps/web/src/components/usage/UsageLimitsPooled.tsx"),
+    "AccountServerBadge",
+    "UsageLimitsPooled.tsx",
+  );
+  assertIncludes(
+    readText("packages/shared/src/usageLimits.ts"),
+    "splitAccount",
+    "usageLimits.ts",
   );
 }
 

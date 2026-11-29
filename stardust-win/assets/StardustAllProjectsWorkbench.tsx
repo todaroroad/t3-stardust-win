@@ -15,8 +15,6 @@ import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
   LayersIcon,
-  LocateFixedIcon,
-  LocateOffIcon,
   PinIcon,
   SparklesIcon,
   SquarePenIcon,
@@ -55,12 +53,10 @@ import {
   setPinnedSectionCollapsed,
   toggleCategoryCollapsed,
   togglePinnedSectionCollapsed,
-  toggleSidebarNoAutoLocate,
   uncollapseCategory,
   UNSORTED_CATEGORY_ID,
   useCollapsedCategories,
   usePinnedSectionCollapsed,
-  useSidebarNoAutoLocate,
   useStardustCategorySettings,
   useThreadCategoryOverrides,
 } from "./stardustCategories";
@@ -80,49 +76,6 @@ function isThreadUnreadCompleted(
   const enriched = { ...t, lastVisitedAt };
   return resolveSidebarRowStatus(enriched) === "ready" && hasUnseenCompletion(enriched);
 }
-
-/**
- * Toggle button allowing the user to switch right-hand chat content without
- * auto-expanding or scrolling the sidebar to that conversation's category/row.
- */
-export const StardustSidebarLocateLockButton = memo(function StardustSidebarLocateLockButton(props: {
-  readonly compact?: boolean | undefined;
-}) {
-  const noAutoLocate = useSidebarNoAutoLocate();
-  const label = noAutoLocate
-    ? "已开启「不跳转侧栏」：点击会话仅切换右侧内容，不自动展开或滚动定位侧栏（点击恢复自动定位）"
-    : "点击开启「不跳转侧栏」：切换会话时保持侧栏当前位置与折叠状态";
-  return (
-    <SharedTooltipTrigger
-      render={
-        <button
-          type="button"
-          aria-pressed={noAutoLocate}
-          aria-label={label}
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            toggleSidebarNoAutoLocate();
-          }}
-          className={cn(
-            "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors duration-150 select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-            noAutoLocate
-              ? "bg-sky-500/16 text-sky-400 hover:bg-sky-500/24"
-              : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-          )}
-        />
-      }
-      label={label}
-    >
-      {noAutoLocate ? (
-        <LocateOffIcon className="size-3.5 shrink-0" />
-      ) : (
-        <LocateFixedIcon className="size-3.5 shrink-0" />
-      )}
-      {!props.compact ? <span>{noAutoLocate ? "不跳转" : "定位"}</span> : null}
-    </SharedTooltipTrigger>
-  );
-});
 
 type AttentionKind = "approval" | "question" | "failed" | "unread";
 
@@ -666,20 +619,17 @@ export const StardustAllProjectsCategories = memo(function StardustAllProjectsCa
   workingThreads = [],
   routeRowThreadKey,
   projectDisplayNameByKey,
-  showLocateLockInToolbar = false,
   renderThreadRow,
 }: {
   readonly activeThreads: readonly EnvironmentThreadShell[];
   readonly workingThreads?: readonly EnvironmentThreadShell[] | undefined;
   readonly routeRowThreadKey: string | null;
   readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
-  readonly showLocateLockInToolbar?: boolean | undefined;
   readonly renderThreadRow: (thread: EnvironmentThreadShell) => ReactNode;
 }) {
   const settings = useStardustCategorySettings();
   const overrides = useThreadCategoryOverrides();
   const collapsedSet = useCollapsedCategories();
-  const noAutoLocate = useSidebarNoAutoLocate();
   const starredModels = useStarredSuggestionModels();
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const draftThreadKeys = useUnsentDraftThreadKeySet();
@@ -793,13 +743,12 @@ export const StardustAllProjectsCategories = memo(function StardustAllProjectsCa
   ]);
 
   // Auto-uncollapse only when navigating to a *different* conversation inside a collapsed category
-  // AND "Don't Auto-Locate" is OFF.
   const prevRouteKeyRef = useRef<string | null>(routeRowThreadKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals newly navigated thread unless sidebar auto-locate is locked
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals newly navigated thread inside its category
   useEffect(() => {
     if (prevRouteKeyRef.current === routeRowThreadKey) return;
     prevRouteKeyRef.current = routeRowThreadKey;
-    if (!routeRowThreadKey || noAutoLocate) return;
+    if (!routeRowThreadKey) return;
     const hit = occupiedSections.find((sec) =>
       sec.threads.some(
         (t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)) === routeRowThreadKey,
@@ -808,7 +757,7 @@ export const StardustAllProjectsCategories = memo(function StardustAllProjectsCa
     if (hit) {
       uncollapseCategory(hit.id);
     }
-  }, [routeRowThreadKey, occupiedSections, noAutoLocate]);
+  }, [routeRowThreadKey, occupiedSections]);
 
   if (!settings.enabled || settings.preset === "project") return null;
 
@@ -829,7 +778,6 @@ export const StardustAllProjectsCategories = memo(function StardustAllProjectsCa
             分类
           </span>
           <div className="flex items-center gap-1">
-            {showLocateLockInToolbar ? <StardustSidebarLocateLockButton /> : null}
             {occupiedSections.length > 0 ? (
               <button
                 type="button"

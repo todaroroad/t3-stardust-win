@@ -203,6 +203,7 @@ interface AntigravityProviderOptions {
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
   readonly usageProbe?: {
     readonly probe: Effect.Effect<ServerProvider["usageLimits"]>;
+    readonly getEmail?: Effect.Effect<string | undefined>;
     readonly clear: Effect.Effect<void>;
   };
 }
@@ -332,11 +333,30 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       initialized !== undefined && options.usageProbe
         ? yield* options.usageProbe.probe
         : undefined;
+    const probedEmail =
+      initialized !== undefined && options.usageProbe?.getEmail
+        ? yield* options.usageProbe.getEmail
+        : undefined;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
       const { message: _previousMessage, ...draft } = state.draft;
-      const authenticated = draft.auth.status === "authenticated";
+      const probeAuthenticated =
+        probedUsageLimits !== undefined && probedUsageLimits.unavailable === undefined;
+      const authenticated =
+        draft.auth.status === "authenticated" ||
+        (draft.auth.status !== "unauthenticated" && probeAuthenticated);
+      const nextEmail = probedEmail ?? draft.auth.email;
+      const nextAuth = authenticated
+        ? {
+            status: "authenticated" as const,
+            type: options.auth?.type ?? "oauth-personal",
+            label: options.auth?.label ?? "Google account",
+            ...(nextEmail ? { email: nextEmail } : {}),
+          }
+        : nextEmail
+          ? { ...draft.auth, email: nextEmail }
+          : draft.auth;
       const message =
         errorMessage ??
         (authenticated
@@ -348,6 +368,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ...state,
         draft: {
           ...draft,
+          auth: nextAuth,
           installed: !missingInstallation,
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
           version: version === "unknown" ? draft.version : version || draft.version,
@@ -448,6 +469,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
+            ...(draft.auth.email ? { email: draft.auth.email } : {}),
           },
           checkedAt: updatedAt,
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
@@ -480,12 +502,22 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       yield* options.usageProbe.clear.pipe(
         Effect.andThen(options.usageProbe.probe),
         Effect.flatMap((limits) =>
-          limits
-            ? SubscriptionRef.update(metadata, (st) => ({
-                ...st,
-                draft: { ...st.draft, usageLimits: limits },
-              }))
-            : Effect.void,
+          Effect.gen(function* () {
+            const email = options.usageProbe?.getEmail
+              ? yield* options.usageProbe.getEmail
+              : undefined;
+            if (!limits && !email) return;
+            yield* SubscriptionRef.update(metadata, (st) => ({
+              ...st,
+              draft: {
+                ...st.draft,
+                ...(limits ? { usageLimits: limits } : {}),
+                ...(email && st.draft.auth.status === "authenticated"
+                  ? { auth: { ...st.draft.auth, email } }
+                  : {}),
+              },
+            }));
+          }),
         ),
         Effect.forkDetach,
       );

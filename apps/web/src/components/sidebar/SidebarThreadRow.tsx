@@ -49,9 +49,12 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
+  CloudIcon,
   FolderGit2Icon,
+  FolderIcon,
   GitBranchIcon,
   MessageCircleQuestionIcon,
+  MonitorIcon,
   PinIcon,
   PinOffIcon,
   ShieldQuestionIcon,
@@ -1844,6 +1847,31 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
   node?.scrollIntoView({ block: "nearest" });
 };
 
+function formatSearchFolderDisplay(
+  projectDisplayName: string | null,
+  workspaceRoot: string | null | undefined,
+): { readonly label: string; readonly fullPath: string | null } {
+  const rawRoot = workspaceRoot?.trim() || null;
+  if (!rawRoot) {
+    return {
+      label: projectDisplayName?.trim() || "未归类目录",
+      fullPath: null,
+    };
+  }
+  const normalized = rawRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+  const segments = normalized.split("/").filter(Boolean);
+  const shortTail =
+    segments.length >= 2 ? segments.slice(-2).join("/") : (segments[0] ?? normalized);
+  const projName = projectDisplayName?.trim() || null;
+  const label =
+    projName && !shortTail.toLowerCase().endsWith(projName.toLowerCase())
+      ? `${projName} · ${shortTail}`
+      : projName
+        ? `${projName} (${shortTail})`
+        : shortTail;
+  return { label, fullPath: rawRoot };
+}
+
 export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
   isSettled: boolean;
   thread: SidebarThreadSummary;
@@ -1851,6 +1879,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   projectDisplayName: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
+  isLocalEnvironment?: boolean | undefined;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   isHighlighted: boolean;
   isRouteActive: boolean;
@@ -2092,6 +2121,51 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
           </span>
+          {(() => {
+            const isLocal =
+              props.isLocalEnvironment !== undefined
+                ? props.isLocalEnvironment
+                : props.environmentMachine === "local";
+            const envName = props.environmentLabel?.trim() || null;
+            const envText = isLocal
+              ? envName
+                ? `本机 · ${envName}`
+                : "本机"
+              : envName
+                ? `云端 · ${envName}`
+                : "云端服务器";
+            const folderInfo = formatSearchFolderDisplay(
+              props.projectDisplayName ?? props.project?.title ?? null,
+              thread.worktreePath ?? props.project?.workspaceRoot ?? null,
+            );
+            return (
+              <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-snug text-muted-foreground/85">
+                <span
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-px text-[10.5px] font-medium",
+                    isLocal
+                      ? "bg-emerald-500/12 text-emerald-400"
+                      : "bg-sky-500/14 text-sky-400",
+                  )}
+                  title={isLocal ? `运行于本机 (${envName ?? "local"})` : `运行于云端服务器 (${envName ?? "remote"})`}
+                >
+                  {isLocal ? (
+                    <MonitorIcon className="size-2.5 shrink-0" aria-hidden />
+                  ) : (
+                    <CloudIcon className="size-2.5 shrink-0" aria-hidden />
+                  )}
+                  <span>{envText}</span>
+                </span>
+                <span
+                  className="inline-flex min-w-0 flex-1 items-center gap-1 truncate text-muted-foreground/80"
+                  title={folderInfo.fullPath ?? folderInfo.label}
+                >
+                  <FolderIcon className="size-2.5 shrink-0 text-muted-foreground/65" aria-hidden />
+                  <span className="truncate">{folderInfo.label}</span>
+                </span>
+              </span>
+            );
+          })()}
           {props.searchMatch ? (
             <ThreadSearchMatchExcerpt
               match={{

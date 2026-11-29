@@ -719,11 +719,15 @@ button[data-chat-composer-transition-actions="true"]:not(:disabled):hover {
       const fcTxt = fc ? " (" + fc.text + ")" : "";
       return translateWindowLabel(w.label || w.kind || w.id) + ": " + r + "%" + (zh ? " 剩余" : " left") + wReset + fcTxt;
     });
+    const acctEmail = String(entry?.auth?.email || entry?.email || "").trim();
+    const headerTitle =
+      (entry.displayName || entry.driverKind || entry.provider || "") +
+      (acctEmail ? " · " + acctEmail : "");
     return {
       remaining,
       tone: toneForRemaining(remaining),
       resetShort,
-      tooltip: (entry.displayName || entry.driverKind || entry.provider || "") + "\\n" + lines.join("\\n")
+      tooltip: headerTitle + "\\n" + lines.join("\\n")
     };
   }
 
@@ -752,15 +756,19 @@ button[data-chat-composer-transition-actions="true"]:not(:disabled):hover {
       const idx = driverSeen[dk];
       const total = driverTotals[dk];
       const isAg = /antigravity/i.test(dk);
-      let base = dk;
-      if (isAg) base = "AG";
-      else if (/claude/i.test(dk)) base = "Claude";
-      else if (/codex|openai/i.test(dk)) base = "Codex";
-      else if (/cursor/i.test(dk)) base = "Cursor";
-      else if (/grok|xai/i.test(dk)) base = "Grok";
-      else if (/gemini/i.test(dk)) base = "Gemini";
-      else base = String(p.displayName || dk).split(/\\s+/)[0].slice(0, 8);
-      const shortLabel = total > 1 ? base + idx : base;
+      const rawDisplay = p.displayName ? String(p.displayName).trim() : "";
+      let shortLabel = rawDisplay;
+      if (!shortLabel) {
+        let base = dk;
+        if (isAg) base = "Antigravity";
+        else if (/claude/i.test(dk)) base = "Claude";
+        else if (/codex|openai/i.test(dk)) base = "Codex";
+        else if (/cursor/i.test(dk)) base = "Cursor";
+        else if (/grok|xai/i.test(dk)) base = "Grok";
+        else if (/gemini/i.test(dk)) base = "Gemini";
+        else base = String(dk).split(/\\s+/)[0].slice(0, 12);
+        shortLabel = total > 1 ? base + "_" + idx : base;
+      }
       const q = getProviderQuota(p, null, now);
       if (!q) continue;
 
@@ -874,6 +882,7 @@ function patchUsageFormatBundle(src) {
 }
 
 function patchUsageLimitsShared(src) {
+  if (src.includes("splitAccount")) return src;
   let out = src;
   out = out.replace(
     /[A-Za-z0-9_$]+\([A-Za-z0-9_$]+\(([A-Za-z0-9_$]+)\)\)\?\?(`?\$\{[A-Za-z0-9_$]+\}:\$\{\1\.instanceId\}`?,\{key:`?\$\{[A-Za-z0-9_$]+\}:\$\{\1\.instanceId\}`?)/g,
@@ -895,6 +904,7 @@ function patchUsageLimitsShared(src) {
 }
 
 function patchUsageLimitsView(src) {
+  if (src.includes("t3-quota-col-1")) return src;
   let out = src;
   out = out.replace(
     /([`"'])text-3xl font-semibold text-foreground tabular-nums\1/g,

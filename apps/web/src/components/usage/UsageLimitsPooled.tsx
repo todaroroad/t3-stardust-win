@@ -15,13 +15,20 @@ import {
 import { T, Var, useGT, useMessages } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  CloudIcon,
+  ExternalLinkIcon,
+  MonitorIcon,
+  TicketIcon,
+} from "lucide-react";
 import {
   createContext,
   Fragment,
   type ReactNode,
   type RefObject,
   use,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -110,11 +117,25 @@ function AccountName({
   readonly account: LimitAccount;
   readonly className?: string;
 }) {
-  if (account.displayName) return <span className={className}>{account.displayName}</span>;
+  if (account.displayName) {
+    return (
+      <span className={cn("inline-flex min-w-0 items-center gap-1.5", className)}>
+        <span className="truncate">{account.displayName}</span>
+        {account.email ? (
+          <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
+            ({account.email})
+          </span>
+        ) : null}
+      </span>
+    );
+  }
   if (account.email) {
     return (
-      <span className={cn("inline-flex min-w-0 items-center", className)}>
+      <span className={cn("inline-flex min-w-0 items-center gap-1.5", className)}>
         <AccountChip email={account.email} />
+        <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
+          {account.email}
+        </span>
       </span>
     );
   }
@@ -122,6 +143,101 @@ function AccountName({
     <span className={className}>
       {providerClients.get(account.driver)?.label ?? String(account.driver)}
     </span>
+  );
+}
+
+function formatServerEnvironmentWhere(account: LimitAccount): string | null {
+  if (account.environments.length > 0) {
+    return account.environments
+      .map((env) =>
+        env.isLocal === true
+          ? `本机 · ${env.label}`
+          : env.isLocal === false
+            ? `云端 · ${env.label}`
+            : env.label,
+      )
+      .join("，");
+  }
+  return account.sourceLabel;
+}
+
+function AccountServerBadge({ account }: { readonly account: LimitAccount }) {
+  const env = account.environments[0];
+  if (env && env.label.trim().length > 0) {
+    const isLocal = env.isLocal === true;
+    const isRemote = env.isLocal === false;
+    const text = isLocal
+      ? `本机 · ${env.label}`
+      : isRemote
+        ? `云端 · ${env.label}`
+        : env.label;
+    return (
+      <span
+        className={cn(
+          "inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] leading-tight font-medium",
+          isLocal
+            ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-400"
+            : "border-sky-500/28 bg-sky-500/12 text-sky-400",
+        )}
+        title={isLocal ? `本机环境：${env.label}` : `云端服务器：${env.label}`}
+      >
+        {isLocal ? (
+          <MonitorIcon className="size-3 shrink-0" aria-hidden />
+        ) : (
+          <CloudIcon className="size-3 shrink-0" aria-hidden />
+        )}
+        <span>{text}</span>
+      </span>
+    );
+  }
+  if (account.sourceLabel) {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/70 bg-muted/45 px-1.5 py-0.5 text-[11px] leading-tight font-medium text-muted-foreground">
+        <CloudIcon className="size-3 shrink-0" aria-hidden />
+        <span>{account.sourceLabel}</span>
+      </span>
+    );
+  }
+  return null;
+}
+
+function StardustBurnBadge({
+  pool,
+  now,
+}: {
+  readonly pool: LimitPoolWindow;
+  readonly now: number;
+}) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const quotaUi = (
+      globalThis as unknown as {
+        __t3QuotaUi?: {
+          subscribe?: (cb: () => void) => () => void;
+        };
+      }
+    ).__t3QuotaUi;
+    if (!quotaUi?.subscribe) return;
+    return quotaUi.subscribe(() => setTick((x) => x + 1));
+  }, []);
+  const quotaUi = (
+    globalThis as unknown as {
+      __t3QuotaUi?: {
+        computeBurnForecast?: (
+          win: LimitPoolWindow,
+          nowMs: number,
+        ) => { tone: string; text: string; title?: string } | null;
+      };
+    }
+  ).__t3QuotaUi;
+  const fc = quotaUi?.computeBurnForecast?.(pool, now);
+  if (!fc || !fc.text) return null;
+  return (
+    <div className="t3-burn-row" data-quota-ui-managed="true">
+      <span className={cn("t3-burn-badge", `t3-burn-${fc.tone}`)} title={fc.title || fc.text}>
+        {fc.text}
+      </span>
+    </div>
   );
 }
 
@@ -155,10 +271,8 @@ function SegmentPopover({
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsIn = formatResetsIn(window, now, m, "in");
-  const where =
-    account.environments.length > 0
-      ? account.environments.map((environment) => environment.label).join(", ")
-      : account.sourceLabel;
+  const where = formatServerEnvironmentWhere(account);
+  void RedactedSensitiveText;
   const choices =
     redeem && account.redeem && account.limits.resetCredits?.availableCount
       ? resetCreditChoices(account.limits.resetCredits, account.redeem.input, now, true, m)
@@ -173,13 +287,7 @@ function SegmentPopover({
           </span>
         </span>
         {account.email ? (
-          <RedactedSensitiveText
-            value={account.email}
-            ariaLabel={gt("Toggle account email visibility")}
-            revealTooltip={gt("Click to reveal email")}
-            hideTooltip={gt("Click to hide email")}
-            className="w-fit"
-          />
+          <span className="truncate font-mono text-xs text-muted-foreground">{account.email}</span>
         ) : null}
       </div>
       <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
@@ -609,13 +717,13 @@ function PoolWindowCard({
   const m = useMessages();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   return (
-    <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
+    <div className="t3-quota-card grid grid-cols-[8.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 rounded-lg border border-border/60 px-3 py-2">
       <div className="flex flex-col gap-1">
         {label !== null ? (
           <span className="text-sm font-medium text-foreground">{label ?? pool.label}</span>
         ) : null}
         <span className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold text-foreground tabular-nums">
+          <span className="text-xl font-semibold text-foreground tabular-nums">
             {pool.remainingPercent}%
           </span>
           <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
@@ -638,43 +746,68 @@ function PoolWindowCard({
       </div>
       <PoolBar pool={pool} color={color} now={now} />
       {description ? (
-        <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
+        <p className="col-span-2 text-xs text-muted-foreground">{description}</p>
       ) : null}
+      <StardustBurnBadge pool={pool} now={now} />
     </div>
   );
 }
 
 function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
-  const color = barColor(pool.driver);
-  const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
+  const splitAcc = pool.splitAccount;
+  const color = normalizeProviderAccentColor(splitAcc?.accentColor) ?? barColor(pool.driver);
+  const baseLabel = providerClients.get(pool.driver)?.label ?? String(pool.driver);
+  const label = splitAcc
+    ? splitAcc.displayName ||
+      (pool.splitTotal && pool.splitTotal > 1 ? `${baseLabel}_${pool.splitIndex}` : baseLabel)
+    : baseLabel;
+  const authMethodLabel =
+    splitAcc?.plan === "Google account"
+      ? "Google 账号"
+      : splitAcc?.plan && splitAcc.plan !== label
+        ? splitAcc.plan
+        : null;
   const windows = displayLimitWindows(pool);
   const m = useMessages();
   return (
-    <section className="flex flex-col gap-3">
-      <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
+    <section className="t3-quota-section t3-quota-col-1 flex flex-col gap-1.5">
+      <h2 className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
         <ProviderInstanceIcon
           driverKind={pool.driver}
           displayName={label}
+          accentColor={splitAcc?.accentColor}
+          showBadge={Boolean(splitAcc?.accentColor || splitAcc?.displayName)}
           indicatorBackground="var(--background)"
           className="size-5"
           iconClassName="size-4 text-foreground/80"
         />
-        {label}
+        <span>{label}</span>
+        {splitAcc ? <AccountServerBadge account={splitAcc} /> : null}
+        {authMethodLabel ? (
+          <span className="text-xs font-normal text-muted-foreground">{authMethodLabel}</span>
+        ) : null}
+        {splitAcc?.email ? (
+          <span className="truncate rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-normal text-foreground/85">
+            {splitAcc.email}
+          </span>
+        ) : null}
       </h2>
-      {windows.map((window) => {
-        const details =
-          pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
-        return (
-          <PoolWindowCard
-            key={`${window.kind}:${window.id}`}
-            pool={window}
-            color={color}
-            now={now}
-            label={details?.label}
-            description={details?.description}
-          />
-        );
-      })}
+      <div className="t3-quota-grid-1 grid grid-cols-1 gap-2">
+        {windows.map((window) => {
+          const details =
+            pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
+          return (
+            <PoolWindowCard
+              key={`${window.kind}:${window.id}`}
+              pool={window}
+              color={color}
+              now={now}
+              label={details?.label}
+              description={details?.description}
+            />
+          );
+        })}
+      </div>
     </section>
   );
 }
@@ -683,9 +816,14 @@ function collectMissingAntigravityQuotaReminders(
   presentations: Parameters<typeof collectLimitAccounts>[0],
 ): readonly string[] {
   const out: string[] = [];
-  const multiEnv = presentations.size > 1;
   for (const presentation of presentations.values()) {
     const envLabel = presentation.entry.target.label;
+    const isLocal = presentation.entry.target._tag === "PrimaryConnectionTarget";
+    const serverTag = envLabel
+      ? `${isLocal ? "本机" : "云端"} · ${envLabel}`
+      : isLocal
+        ? "本机"
+        : "云端";
     for (const provider of presentation.serverConfig?.providers ?? []) {
       if (provider.driver !== "antigravity" || !provider.enabled || !provider.installed) continue;
       const ul = provider.usageLimits;
@@ -693,8 +831,10 @@ function collectMissingAntigravityQuotaReminders(
       const hasValidWindows = !ul.unavailable && ul.windows.length > 0;
       if (hasValidWindows) continue;
       const instName = provider.displayName?.trim() || "Antigravity";
-      const prefix = multiEnv ? `${envLabel} · ${instName}` : instName;
-      out.push(`${prefix}：配额暂未同步或登录态已过期 · 请使用该模型发送消息以刷新使用量`);
+      const emailPart = provider.auth.email?.trim() ? ` (${provider.auth.email.trim()})` : "";
+      out.push(
+        `${serverTag} · ${instName}${emailPart}：配额暂未同步或登录态已过期 · 请使用该模型发送消息以刷新使用量`,
+      );
     }
   }
   return out;
@@ -721,7 +861,7 @@ export function UsageLimitsPooled({
   ];
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
-    <div className="flex flex-col gap-8">
+    <div className="t3-quota-sections flex flex-col gap-3.5">
       {pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
@@ -732,7 +872,7 @@ export function UsageLimitsPooled({
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (
-          <Fragment key={pool.driver}>
+          <Fragment key={pool.poolKey ?? pool.driver}>
             <PoolSection pool={pool} now={now} />
           </Fragment>
         ))}

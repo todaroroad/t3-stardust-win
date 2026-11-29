@@ -27,23 +27,57 @@ function panelWidthTransitions(element: HTMLElement) {
   );
 }
 
-// Compute narrowest chat width during layout panel transitions without seeking
+function measureInlineClosingWidth(element: HTMLElement): number {
+  const panels = element
+    .closest("[data-panel-animations]")
+    ?.querySelectorAll<HTMLElement>('[data-preview-panel-mode="inline"]');
+  let closingWidth = 0;
+  for (const panel of panels ?? []) {
+    if (panel.hasAttribute("inert") || panel.dataset.workspaceUnavailable === "true") {
+      const w = panel.getBoundingClientRect().width;
+      if (w > 1) closingWidth += w;
+    }
+  }
+  return closingWidth;
+}
+
+// Compute narrowest and settled chat widths during layout panel transitions without seeking
 // CSSTransition.currentTime (seeking forces synchronous 4x reflows and restarts/bounces
 // width transitions in Chromium).
 function measureTransitionWidths(element: HTMLElement, transitions: CSSTransition[]) {
   if (transitions.length === 0) return null;
   let extraFutureShrink = 0;
+  let closingExtraWidth = 0;
+  const rowWidth =
+    element.closest("[data-panel-animations]")?.clientWidth ?? element.clientWidth;
   for (const animation of transitions) {
     const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
     if (!(target instanceof HTMLElement)) continue;
     const currentPanelWidth = target.getBoundingClientRect().width;
+    if (target.dataset.previewPanelMode === "inline") {
+      const isClosing =
+        target.hasAttribute("inert") || target.dataset.workspaceUnavailable === "true";
+      if (isClosing) {
+        closingExtraWidth += currentPanelWidth;
+      } else {
+        const targetOpenWidth =
+          target.dataset.previewPanelMaximized === "true"
+            ? rowWidth
+            : Number.parseFloat(target.style.getPropertyValue("--resizable-width")) ||
+              currentPanelWidth;
+        if (targetOpenWidth > currentPanelWidth) {
+          extraFutureShrink += targetOpenWidth - currentPanelWidth;
+        }
+      }
+      continue;
+    }
     const committedCssWidth = Number.parseFloat(getComputedStyle(target).width);
     if (Number.isFinite(committedCssWidth) && committedCssWidth > currentPanelWidth) {
       extraFutureShrink += committedCssWidth - currentPanelWidth;
     }
   }
   const narrowestWidth = Math.max(0, element.clientWidth - extraFutureShrink);
-  return { transitions, narrowestWidth };
+  return { transitions, narrowestWidth, closingExtraWidth };
 }
 
 export function ChatCanvas({
@@ -70,7 +104,22 @@ export function ChatCanvas({
   const widthProbeRef = useRef<HTMLDivElement | null>(null);
   const htmlPreviewWidthProbeRef = useRef<HTMLDivElement | null>(null);
   const [timelineElement, registerTimeline] = useState<HTMLElement | null>(null);
-  const measurements = useStore(store, (state) => selectCanvasMeasurements(state, rightPanelOpen));
+  const curThreadIdentity = threadRef ? `${threadRef.environmentId}:${threadRef.threadId}` : null;
+  const prevThreadIdentityRef = useRef<string | null>(curThreadIdentity);
+  const prevRightPanelOpenRef = useRef<boolean>(rightPanelOpen);
+  const isSameThreadPanelToggle =
+    prevThreadIdentityRef.current === curThreadIdentity &&
+    prevRightPanelOpenRef.current !== rightPanelOpen;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks previous thread/panel identity so same-thread panel toggles keep live DOM width instead of flashing cached opposite-state width
+  useLayoutEffect(() => {
+    prevThreadIdentityRef.current = curThreadIdentity;
+    prevRightPanelOpenRef.current = rightPanelOpen;
+  }, [curThreadIdentity, rightPanelOpen]);
+  const measurements = useStore(store, (state) =>
+    isSameThreadPanelToggle
+      ? state.measurements
+      : selectCanvasMeasurements(state, rightPanelOpen),
+  );
   const detailsCardMeasurement = useStore(store, (state) => state.detailsCardMeasurement);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes canvas, find bar and timeline resizes and writes the measurements to the canvas store
   useLayoutEffect(() => {
@@ -111,6 +160,10 @@ export function ChatCanvas({
       const canvasBounds = element.getBoundingClientRect();
       const findBarBounds = findBar?.getBoundingClientRect();
       const styles = getComputedStyle(probe);
+      const liveClosingExtra = !rightPanelOpen ? measureInlineClosingWidth(element) : 0;
+      const closingExtra = Math.max(transitionWidths?.closingExtraWidth ?? 0, liveClosingExtra);
+      const effectiveNarrowest =
+        closingExtra > 0 ? width : (transitionWidths?.narrowestWidth ?? width);
       store.getState().setMeasurements(
         {
           findBar:
@@ -122,7 +175,8 @@ export function ChatCanvas({
                 }
               : null,
           width,
-          narrowestWidth: transitionWidths?.narrowestWidth ?? width,
+          narrowestWidth: effectiveNarrowest,
+          settledWidth: closingExtra > 0 ? width + closingExtra : undefined,
           height: element.clientHeight,
           padding: Number.parseFloat(styles.paddingLeft),
           maxChatWidth: Number.parseFloat(styles.width),

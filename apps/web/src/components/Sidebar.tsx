@@ -1,14 +1,12 @@
 import {
   openStardustThreadCategoryPicker,
   usePinnedSectionCollapsed,
-  useSidebarNoAutoLocate,
   useStardustCategorySettings,
 } from "./sidebar/stardustCategories";
 import {
   StardustAllProjectsCategories,
   StardustAllProjectsPinnedHeader,
   StardustAllProjectsTopWorkbench,
-  StardustSidebarLocateLockButton,
 } from "./sidebar/StardustAllProjectsWorkbench";
 import { StardustSidebarCategoryModals } from "./sidebar/StardustSidebarCategoryModals";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -500,7 +498,7 @@ function useSidebarThreads(input: {
   );
   const [workingShelfExpanded, setWorkingShelfExpanded] = useLocalStorage(
     WORKING_SHELF_EXPANDED_KEY,
-    false,
+    true,
     Schema.Boolean,
   );
   // Shared with the old per-project sidebar, so folders keep their open state.
@@ -1418,7 +1416,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const stardustCatSettings = useStardustCategorySettings();
   const isPinnedSectionCollapsed = usePinnedSectionCollapsed();
-  const sidebarNoAutoLocate = useSidebarNoAutoLocate();
   const isAllProjectsSidebarMode = projectScopeKeys.length === 0 && !isSearchingThreads;
   const handleJumpToProjectIcon = useStableCallback(
     (environmentId: EnvironmentId, projectId: ProjectId) => {
@@ -1486,7 +1483,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
-    workingAtTop: isAllProjectsSidebarMode,
+    workingAtTop: true,
     hidePinnedRows: isAllProjectsSidebarMode && isPinnedSectionCollapsed,
   });
 
@@ -2138,7 +2135,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return [];
     }
     const items: SidebarListItem[] = [];
-    if (isAllProjectsSidebarMode && workingThreads.length > 0) {
+    if (workingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
       items.push(...rowsOf(visibleWorkingThreads, "working"));
     }
@@ -2149,10 +2146,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const activeRows = rowsOf(activeThreads, "active");
     items.push({ kind: "marker", marker: "active-placeholder" });
     items.push(...activeRows);
-    if (!isAllProjectsSidebarMode && workingThreads.length > 0) {
-      items.push({ kind: "marker", marker: "working-header" });
-      items.push(...rowsOf(visibleWorkingThreads, "working"));
-    }
     if (snoozedThreads.length > 0) {
       items.push({ kind: "marker", marker: "snoozed-header" });
       items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
@@ -3586,6 +3579,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         environmentMachine={
                           environmentMachineById.get(thread.environmentId) ?? "server"
                         }
+                        isLocalEnvironment={
+                          primaryEnvironmentId !== null
+                            ? thread.environmentId === primaryEnvironmentId
+                            : environmentMachineById.get(thread.environmentId) === "local"
+                        }
                         providerEntryByInstanceId={
                           providerEntriesByEnvironment.get(thread.environmentId) ??
                           EMPTY_PROVIDER_ENTRIES
@@ -3775,9 +3773,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}
                           isActive={routeRowThreadKey === threadKey}
                           revealRef={
-                            !sidebarNoAutoLocate && routeRowThreadKey === threadKey
-                              ? revealActiveRow
-                              : undefined
+                            routeRowThreadKey === threadKey ? revealActiveRow : undefined
                           }
                           isRouteThread={routeThreadKey === threadKey}
                           readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
@@ -3845,11 +3841,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         delegatedUnderParent={delegatedUnderParent}
                         routeRowThreadKey={routeRowThreadKey}
                         isProjectScoped={projectScopeKeys.length === 1}
-                        headerAction={
-                          isAllProjectsWorkbench && workingThreads.length === 0 ? (
-                            <StardustSidebarLocateLockButton />
-                          ) : undefined
-                        }
                         onNavigateToThread={navigateToThread}
                         onThreadContextMenu={handleThreadContextMenu}
                         onProjectClick={handleJumpToProjectIcon}
@@ -3950,7 +3941,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 workingThreads={workingThreads}
                                 routeRowThreadKey={routeRowThreadKey}
                                 projectDisplayNameByKey={projectDisplayNameByKey}
-                                showLocateLockInToolbar={workingThreads.length === 0}
                                 renderThreadRow={(t) => renderThreadRow(t, "active")}
                               />,
                             );
@@ -3977,14 +3967,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="working-shelf-header"
                               marker="working-header"
-                              className={cn(!isAllProjectsWorkbench && "mt-auto")}
                               label={gt("Working", { $context: "sidebar section" })}
                               count={workingThreads.length}
-                              action={
-                                isAllProjectsWorkbench ? (
-                                  <StardustSidebarLocateLockButton />
-                                ) : undefined
-                              }
                               toggle={{
                                 expanded: workingShelfExpanded,
                                 onToggle: toggleWorkingShelf,
@@ -3997,7 +3981,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="snoozed-shelf-header"
                               marker="snoozed-header"
-                              className={cn((workingThreads.length === 0 || isAllProjectsWorkbench) && "mt-auto")}
+                              className="mt-auto"
                               label={gt("Snoozed", { $context: "sidebar section" })}
                               count={snoozedThreads.length}
                               toggle={{
@@ -4012,9 +3996,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="settled-shelf-header"
                               marker="settled-header"
-                              className={cn(
-                                (isAllProjectsWorkbench ? snoozedThreads.length === 0 : workingThreads.length + snoozedThreads.length === 0) && "mt-auto",
-                              )}
+                              className={cn(snoozedThreads.length === 0 && "mt-auto")}
                               label={gt("Settled", { $context: "sidebar section" })}
                               count={settledCount}
                               dragging={from !== null}

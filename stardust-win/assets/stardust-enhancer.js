@@ -19,6 +19,9 @@
     const RAIL_WIDTH = 68;
     const COMPLETED_LIST_KEY = 't3m:completed-threads:v1';
     const RAIL_ORDER_KEY = 't3m:project-rail-order:v1';
+    const RAIL_UTILITY_ORDER_KEY = 't3m:rail-utility-order:v1';
+    const RAIL_UTILITY_TOP_SET_KEY = 't3m:rail-utility-top:v1';
+    const DEFAULT_UTILITY_ORDER = ['__notify__', '__group__', '__manage__', 'add-project'];
     const IS_ELECTRON = Boolean(window.desktopBridge);
 
     const MODEL_NAMES = {
@@ -693,6 +696,140 @@
       } catch {}
     }
 
+    function loadUtilityOrder() {
+      try {
+        const raw = localStorage.getItem(RAIL_UTILITY_ORDER_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        const valid = Array.isArray(parsed)
+          ? parsed.filter((v) => DEFAULT_UTILITY_ORDER.includes(v))
+          : [];
+        for (const id of DEFAULT_UTILITY_ORDER) {
+          if (!valid.includes(id)) valid.push(id);
+        }
+        return valid;
+      } catch {
+        return [...DEFAULT_UTILITY_ORDER];
+      }
+    }
+
+    function saveUtilityOrder(order) {
+      try {
+        localStorage.setItem(RAIL_UTILITY_ORDER_KEY, JSON.stringify(order));
+      } catch {}
+    }
+
+    function loadUtilityTopSet() {
+      try {
+        const raw = localStorage.getItem(RAIL_UTILITY_TOP_SET_KEY);
+        if (!raw) return new Set();
+        const parsed = JSON.parse(raw);
+        return new Set(
+          Array.isArray(parsed) ? parsed.filter((v) => DEFAULT_UTILITY_ORDER.includes(v)) : []
+        );
+      } catch {
+        return new Set();
+      }
+    }
+
+    function saveUtilityTopSet(setObj) {
+      try {
+        localStorage.setItem(RAIL_UTILITY_TOP_SET_KEY, JSON.stringify([...setObj]));
+      } catch {}
+    }
+
+    function moveUtilityItem(targetValue, direction, tierValues) {
+      const pos = tierValues.indexOf(targetValue);
+      const swapPos = pos + direction;
+      if (pos < 0 || swapPos < 0 || swapPos >= tierValues.length) return;
+      const nextTier = [...tierValues];
+      const tmp = nextTier[pos];
+      nextTier[pos] = nextTier[swapPos];
+      nextTier[swapPos] = tmp;
+
+      const full = loadUtilityOrder();
+      const tierSet = new Set(tierValues);
+      let cursor = 0;
+      const merged = full.map((v) => (tierSet.has(v) ? nextTier[cursor++] : v));
+      saveUtilityOrder(merged);
+      lastRailSignature = '';
+      renderProjectRail();
+    }
+
+    function toggleUtilityItemTop(targetValue) {
+      const topSet = loadUtilityTopSet();
+      if (topSet.has(targetValue)) topSet.delete(targetValue);
+      else topSet.add(targetValue);
+      saveUtilityTopSet(topSet);
+      lastRailSignature = '';
+      renderProjectRail();
+    }
+
+    function openUtilityContextMenu(mouseEvent, cfg, tierValues, isAtTop) {
+      mouseEvent.preventDefault();
+      mouseEvent.stopPropagation();
+      hideRailTooltip();
+      closeNotifPopover();
+
+      const idx = tierValues.indexOf(cfg.value);
+      const canMoveUp = idx > 0;
+      const canMoveDown = idx >= 0 && idx < tierValues.length - 1;
+
+      const menu = ensureRailContextMenu();
+      menu.innerHTML = '';
+
+      const titleBar = document.createElement('div');
+      titleBar.className = 't3-rcm-header';
+      titleBar.textContent = cfg.label;
+      menu.appendChild(titleBar);
+
+      const actions = [
+        {
+          id: 'zone',
+          label: isAtTop ? '移回底部栏' : '置顶到最上方',
+          icon: isAtTop ? 'pin-off' : 'pin',
+          disabled: false,
+          onRun: () => toggleUtilityItemTop(cfg.value),
+        },
+        {
+          id: 'up',
+          label: '向上移动',
+          icon: 'arrow-up',
+          disabled: !canMoveUp,
+          onRun: () => moveUtilityItem(cfg.value, -1, tierValues),
+        },
+        {
+          id: 'down',
+          label: '向下移动',
+          icon: 'arrow-down',
+          disabled: !canMoveDown,
+          onRun: () => moveUtilityItem(cfg.value, 1, tierValues),
+        },
+      ];
+
+      for (const act of actions) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 't3-rcm-item';
+        btn.setAttribute('role', 'menuitem');
+        if (act.disabled) btn.disabled = true;
+        btn.innerHTML = `<span class="t3-rcm-icon">${svgIcon(act.icon, 14)}</span><span class="t3-rcm-label"></span>`;
+        btn.querySelector('.t3-rcm-label').textContent = act.label;
+        btn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeRailContextMenu();
+          if (!act.disabled) act.onRun();
+        });
+        menu.appendChild(btn);
+      }
+
+      const x = Math.min(window.innerWidth - 168, Math.max(8, mouseEvent.clientX + 6));
+      const y = Math.min(window.innerHeight - 152, Math.max(8, mouseEvent.clientY - 6));
+      menu.style.left = `${Math.round(x)}px`;
+      menu.style.top = `${Math.round(y)}px`;
+      menu.setAttribute('data-open', '1');
+    }
+
     const optimisticPinMap = new Map();
 
     function isItemEffectivelyPinned(value, rawPinned) {
@@ -925,7 +1062,13 @@
       renderNotifPopoverContent();
       const r = anchorBtn.getBoundingClientRect();
       pop.style.left = `${Math.round(r.right + 10)}px`;
-      pop.style.bottom = `${Math.max(12, Math.round(window.innerHeight - r.bottom))}px`;
+      if (r.top < window.innerHeight * 0.5) {
+        pop.style.top = `${Math.max(12, Math.round(r.top))}px`;
+        pop.style.bottom = 'auto';
+      } else {
+        pop.style.top = 'auto';
+        pop.style.bottom = `${Math.max(12, Math.round(window.innerHeight - r.bottom))}px`;
+      }
       pop.setAttribute('data-open', '1');
     }
 
@@ -1210,6 +1353,39 @@
 
         .t3-rail-btn:active {
           transform: scale(0.95);
+        }
+
+        .t3-rail-btn[data-dragging="1"] {
+          opacity: 0.32 !important;
+          transform: scale(0.93) !important;
+        }
+
+        #t3-rail-drag-ghost {
+          position: fixed;
+          z-index: 2147483647;
+          width: 62px;
+          pointer-events: none !important;
+          opacity: 0.94;
+          border-radius: 11px;
+          background: color-mix(in srgb, var(--t3-float-bg) 88%, var(--primary) 12%);
+          border: 1px solid color-mix(in srgb, var(--primary) 45%, var(--t3-float-border));
+          box-shadow: 0 14px 32px rgba(0, 0, 0, 0.48);
+          transform: scale(1.03);
+          user-select: none;
+        }
+
+        #t3-rail-drop-line {
+          position: fixed;
+          z-index: 2147483646;
+          height: 2.5px;
+          border-radius: 999px;
+          background: var(--primary, #38bdf8);
+          box-shadow: 0 0 8px color-mix(in srgb, var(--primary, #38bdf8) 80%, transparent);
+          pointer-events: none !important;
+          display: none;
+        }
+        #t3-rail-drop-line[data-visible="1"] {
+          display: block;
         }
 
         .t3-rail-btn:focus-visible {
@@ -1792,6 +1968,315 @@
 
     let latestSidebarCtx = null;
     let lastRailSignature = '';
+    let activeRailDrag = null;
+    let suppressRailClickUntil = 0;
+
+    function ensureDragOverlays() {
+      let line = document.getElementById('t3-rail-drop-line');
+      if (!line) {
+        line = document.createElement('div');
+        line.id = 't3-rail-drop-line';
+        line.setAttribute('data-quota-ui-managed', 'true');
+        document.body.appendChild(line);
+      }
+      return line;
+    }
+
+    function cleanupRailDragVisuals() {
+      const ghost = document.getElementById('t3-rail-drag-ghost');
+      if (ghost) ghost.remove();
+      const line = document.getElementById('t3-rail-drop-line');
+      if (line) line.setAttribute('data-visible', '0');
+      document.querySelectorAll('.t3-rail-btn[data-dragging="1"]').forEach((el) => {
+        el.removeAttribute('data-dragging');
+      });
+      if (activeRailDrag?.scrollRaf) {
+        cancelAnimationFrame(activeRailDrag.scrollRaf);
+      }
+      activeRailDrag = null;
+    }
+
+    function computeRailDropTarget(drag, clientY) {
+      const rail = document.getElementById('t3-project-rail');
+      if (!rail) return null;
+      const railRect = rail.getBoundingClientRect();
+
+      if (drag.kind === 'project') {
+        const scrollBox = rail.querySelector('.t3-rail-scroll');
+        if (!scrollBox) return null;
+        const divider = scrollBox.querySelector('.t3-rail-divider');
+        const allBtns = [...scrollBox.querySelectorAll('button.t3-rail-btn[data-rail-kind="project"]')];
+        if (!allBtns.length) return null;
+
+        let targetPinned = drag.pinned;
+        if (divider) {
+          const divRect = divider.getBoundingClientRect();
+          targetPinned = clientY < divRect.top + divRect.height / 2;
+        }
+
+        const tierBtns = divider
+          ? allBtns.filter((b) => (b.getAttribute('data-rail-pinned') === '1') === targetPinned)
+          : allBtns;
+
+        let insertIndex = tierBtns.length;
+        let indicatorY = scrollBox.getBoundingClientRect().top + 4;
+
+        if (tierBtns.length > 0) {
+          for (let i = 0; i < tierBtns.length; i++) {
+            const r = tierBtns[i].getBoundingClientRect();
+            const mid = r.top + r.height / 2;
+            if (clientY < mid) {
+              insertIndex = i;
+              indicatorY = r.top - 1;
+              break;
+            }
+          }
+          if (insertIndex === tierBtns.length) {
+            const lastRect = tierBtns[tierBtns.length - 1].getBoundingClientRect();
+            indicatorY = lastRect.bottom + 1;
+          }
+        } else if (divider) {
+          const divRect = divider.getBoundingClientRect();
+          indicatorY = targetPinned ? divRect.top - 3 : divRect.bottom + 3;
+        }
+
+        const scRect = scrollBox.getBoundingClientRect();
+        indicatorY = Math.max(scRect.top + 2, Math.min(scRect.bottom - 2, indicatorY));
+
+        return {
+          kind: 'project',
+          targetPinned,
+          insertIndex,
+          indicatorLeft: railRect.left + 8,
+          indicatorWidth: railRect.width - 16,
+          indicatorY,
+        };
+      }
+
+      if (drag.kind === 'utility') {
+        const topBox = rail.querySelector('.t3-rail-top');
+        const bottomBox = rail.querySelector('.t3-rail-bottom');
+        const topRect = topBox?.getBoundingClientRect();
+        const targetTop = Boolean(topRect && clientY <= topRect.bottom + 12);
+        const zoneEl = targetTop ? topBox : bottomBox;
+        const zoneBtns = zoneEl
+          ? [...zoneEl.querySelectorAll('button.t3-rail-btn[data-rail-kind="utility"]')]
+          : [];
+
+        let insertIndex = zoneBtns.length;
+        let indicatorY = zoneEl
+          ? targetTop
+            ? zoneEl.getBoundingClientRect().bottom - 4
+            : zoneEl.getBoundingClientRect().top + 3
+          : clientY;
+
+        for (let i = 0; i < zoneBtns.length; i++) {
+          const r = zoneBtns[i].getBoundingClientRect();
+          if (clientY < r.top + r.height / 2) {
+            insertIndex = i;
+            indicatorY = r.top - 1;
+            break;
+          }
+        }
+        if (zoneBtns.length > 0 && insertIndex === zoneBtns.length) {
+          indicatorY = zoneBtns[zoneBtns.length - 1].getBoundingClientRect().bottom + 1;
+        }
+
+        return {
+          kind: 'utility',
+          targetTop,
+          insertIndex,
+          indicatorLeft: railRect.left + 10,
+          indicatorWidth: railRect.width - 20,
+          indicatorY,
+        };
+      }
+
+      return null;
+    }
+
+    function commitRailDrop(drag, dropTarget) {
+      if (!dropTarget) return;
+
+      if (drag.kind === 'project' && dropTarget.kind === 'project') {
+        const pinnedValues = (drag.pinnedTierValues || []).filter((v) => v !== drag.value);
+        const unpinnedValues = (drag.unpinnedTierValues || []).filter((v) => v !== drag.value);
+        const targetArr = dropTarget.targetPinned ? pinnedValues : unpinnedValues;
+
+        // Adjust insertIndex if moving downward within the same tier after removing self
+        const origTier = drag.pinned ? drag.pinnedTierValues || [] : drag.unpinnedTierValues || [];
+        const origIdx = origTier.indexOf(drag.value);
+        let adjIdx = dropTarget.insertIndex;
+        if (drag.pinned === dropTarget.targetPinned && origIdx >= 0 && origIdx < adjIdx) {
+          adjIdx -= 1;
+        }
+        adjIdx = Math.max(0, Math.min(targetArr.length, adjIdx));
+        targetArr.splice(adjIdx, 0, drag.value);
+
+        if (dropTarget.targetPinned !== drag.pinned) {
+          optimisticPinMap.set(drag.value, {
+            pinned: dropTarget.targetPinned,
+            until: Date.now() + 2200,
+          });
+          const bridge = window.__t3mProjectRailBridge;
+          if (bridge && typeof bridge.setProjectPinned === 'function') {
+            bridge.setProjectPinned(drag.value, dropTarget.targetPinned);
+          }
+        }
+
+        const combinedNew = [...pinnedValues, ...unpinnedValues];
+        const existingRest = loadRailOrder().filter((v) => !combinedNew.includes(v));
+        saveRailOrder([...combinedNew, ...existingRest]);
+        window.dispatchEvent(new CustomEvent('t3m:rail-order-updated'));
+        lastRailSignature = '';
+        renderProjectRail();
+        return;
+      }
+
+      if (drag.kind === 'utility' && dropTarget.kind === 'utility') {
+        const curTopSet = loadUtilityTopSet();
+        const curOrder = loadUtilityOrder();
+        const topVals = curOrder.filter((v) => curTopSet.has(v) && v !== drag.value);
+        const botVals = curOrder.filter((v) => !curTopSet.has(v) && v !== drag.value);
+        const targetArr = dropTarget.targetTop ? topVals : botVals;
+
+        const origTier = drag.isAtTop
+          ? curOrder.filter((v) => curTopSet.has(v))
+          : curOrder.filter((v) => !curTopSet.has(v));
+        const origIdx = origTier.indexOf(drag.value);
+        let adjIdx = dropTarget.insertIndex;
+        if (drag.isAtTop === dropTarget.targetTop && origIdx >= 0 && origIdx < adjIdx) {
+          adjIdx -= 1;
+        }
+        adjIdx = Math.max(0, Math.min(targetArr.length, adjIdx));
+        targetArr.splice(adjIdx, 0, drag.value);
+
+        if (dropTarget.targetTop) curTopSet.add(drag.value);
+        else curTopSet.delete(drag.value);
+
+        saveUtilityTopSet(curTopSet);
+        saveUtilityOrder([...topVals, ...botVals]);
+        lastRailSignature = '';
+        renderProjectRail();
+      }
+    }
+
+    function attachRailDragBehavior(btn, dragMeta) {
+      btn.setAttribute('data-rail-kind', dragMeta.kind);
+      if (dragMeta.kind === 'project') {
+        btn.setAttribute('data-rail-pinned', dragMeta.pinned ? '1' : '0');
+      }
+
+      btn.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        const rect = btn.getBoundingClientRect();
+        const drag = {
+          ...dragMeta,
+          btn,
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          lastY: e.clientY,
+          offsetY: e.clientY - rect.top,
+          railLeft: rect.left,
+          started: false,
+          dropTarget: null,
+          scrollRaf: 0,
+        };
+        activeRailDrag = drag;
+
+        const tickAutoScroll = () => {
+          if (!activeRailDrag || activeRailDrag !== drag || !drag.started) return;
+          if (drag.kind === 'project') {
+            const scrollBox = document.querySelector('#t3-project-rail .t3-rail-scroll');
+            if (scrollBox) {
+              const sr = scrollBox.getBoundingClientRect();
+              const edge = 28;
+              if (drag.lastY < sr.top + edge && scrollBox.scrollTop > 0) {
+                scrollBox.scrollTop -= Math.ceil(((sr.top + edge - drag.lastY) / edge) * 7);
+              } else if (
+                drag.lastY > sr.bottom - edge &&
+                scrollBox.scrollTop < scrollBox.scrollHeight - scrollBox.clientHeight
+              ) {
+                scrollBox.scrollTop += Math.ceil(((drag.lastY - (sr.bottom - edge)) / edge) * 7);
+              }
+            }
+          }
+          drag.scrollRaf = requestAnimationFrame(tickAutoScroll);
+        };
+
+        const onMove = (ev) => {
+          if (activeRailDrag !== drag || ev.pointerId !== drag.pointerId) return;
+          drag.lastY = ev.clientY;
+          if (!drag.started) {
+            if (Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY) < 6) return;
+            drag.started = true;
+            hideRailTooltip();
+            closeRailContextMenu();
+            closeNotifPopover();
+            btn.setAttribute('data-dragging', '1');
+            try {
+              btn.setPointerCapture(ev.pointerId);
+            } catch {}
+
+            const ghost = btn.cloneNode(true);
+            ghost.id = 't3-rail-drag-ghost';
+            ghost.removeAttribute('data-dragging');
+            ghost.style.left = `${Math.round(drag.railLeft)}px`;
+            ghost.style.top = `${Math.round(ev.clientY - drag.offsetY)}px`;
+            document.body.appendChild(ghost);
+            drag.scrollRaf = requestAnimationFrame(tickAutoScroll);
+          }
+
+          ev.preventDefault();
+          const ghost = document.getElementById('t3-rail-drag-ghost');
+          if (ghost) {
+            ghost.style.top = `${Math.round(ev.clientY - drag.offsetY)}px`;
+          }
+          const target = computeRailDropTarget(drag, ev.clientY);
+          drag.dropTarget = target;
+          const line = ensureDragOverlays();
+          if (target) {
+            line.style.left = `${Math.round(target.indicatorLeft)}px`;
+            line.style.width = `${Math.round(target.indicatorWidth)}px`;
+            line.style.top = `${Math.round(target.indicatorY)}px`;
+            line.setAttribute('data-visible', '1');
+          } else {
+            line.setAttribute('data-visible', '0');
+          }
+        };
+
+        const onEnd = (ev) => {
+          if (ev.pointerId !== drag.pointerId) return;
+          window.removeEventListener('pointermove', onMove, true);
+          window.removeEventListener('pointerup', onEnd, true);
+          window.removeEventListener('pointercancel', onEnd, true);
+          try {
+            if (btn.hasPointerCapture?.(ev.pointerId)) {
+              btn.releasePointerCapture(ev.pointerId);
+            }
+          } catch {}
+
+          const wasStarted = drag.started;
+          const finalTarget = drag.dropTarget;
+          cleanupRailDragVisuals();
+
+          if (wasStarted) {
+            suppressRailClickUntil = Date.now() + 280;
+            if (ev.type === 'pointerup' && finalTarget) {
+              commitRailDrop(drag, finalTarget);
+            } else {
+              lastRailSignature = '';
+              renderProjectRail();
+            }
+          }
+        };
+
+        window.addEventListener('pointermove', onMove, true);
+        window.addEventListener('pointerup', onEnd, true);
+        window.addEventListener('pointercancel', onEnd, true);
+      });
+    }
 
     function ensureTooltipEl() {
       let tip = document.getElementById('t3-rail-tooltip');
@@ -1921,10 +2406,18 @@
       });
       btn.addEventListener('blur', hideRailTooltip);
       btn.addEventListener('click', (e) => {
+        if (Date.now() < suppressRailClickUntil) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         hideRailTooltip();
         closeRailContextMenu();
         cfg.onClick(e, btn);
       });
+      if (cfg.dragMeta) {
+        attachRailDragBehavior(btn, cfg.dragMeta);
+      }
       if (typeof cfg.onContextMenu === 'function') {
         btn.addEventListener('contextmenu', (e) => {
           cfg.onContextMenu(e, btn);
@@ -1945,6 +2438,7 @@
     }
 
     function renderProjectRail() {
+      if (activeRailDrag && activeRailDrag.started) return;
       const ctx = findSidebarState();
       if (!ctx) {
         unmountRailCleanly();
@@ -2017,12 +2511,16 @@
 
       const { pinnedTier, unpinnedTier, combined: enriched } = sortRailItemsWithOrder(rawEnriched);
       const allCombinedValues = enriched.map((e) => e.value);
+      const utilityOrder = loadUtilityOrder();
+      const utilityTopSet = loadUtilityTopSet();
 
       const sig = JSON.stringify({
         sel: [...selectedSet],
         totalA: stats.totalActive,
         totalR: stats.totalRunning,
         doneN: completedCount,
+        uOrd: utilityOrder,
+        uTop: [...utilityTopSet],
         list: enriched.map((e) => [
           e.value,
           e.label,
@@ -2076,7 +2574,76 @@
         rail.appendChild(dragCap);
       }
 
-      // 1. Top sticky "所有项目"
+      const utilitySpecs = {
+        __notify__: {
+          value: '__notify__',
+          label: '提醒',
+          shortLabel: '提醒',
+          ariaLabel: `已完成对话列表${completedCount > 0 ? `，共 ${completedCount} 条` : ''}`,
+          tipTitle: '已完成对话列表',
+          tipSub:
+            (completedCount > 0
+              ? `${completedCount} 条记录 · 点击查看或移除`
+              : '仅汇总已完成会话，可随时移除') + ' · 右键可上下移动/置顶',
+          compact: true,
+          utility: true,
+          notifActive: completedCount > 0,
+          iconSvg: svgIcon('bell', 16),
+          badgeCount: completedCount,
+          badgeVariant: 'done',
+          onClick: (_e, btnEl) => toggleNotifPopover(btnEl),
+        },
+        __group__: {
+          value: '__group__',
+          label: '分组',
+          shortLabel: '分组',
+          ariaLabel: '自定义侧边栏分类与关键词',
+          tipTitle: '侧边栏分类设置',
+          tipSub: '自定义标签 · 关键词 · 右键可上下移动',
+          compact: true,
+          utility: true,
+          iconSvg: svgIcon('layers', 16),
+          badgeCount: 0,
+          onClick: () => {
+            window.dispatchEvent(new CustomEvent('t3m:open-category-settings'));
+          },
+        },
+        __manage__: {
+          value: '__manage__',
+          label: '管理',
+          shortLabel: '管理',
+          ariaLabel: '搜索、置顶与管理项目',
+          tipTitle: '搜索与管理项目',
+          tipSub: '置顶排序 · 项目设置 · 右键可上下移动',
+          compact: true,
+          utility: true,
+          iconSvg: svgIcon('sliders-horizontal', 16),
+          badgeCount: 0,
+          onClick: () => {
+            const curTrigger =
+              document.querySelector('[data-slot="sidebar"] [data-slot="combobox-trigger"]') || triggerBtn;
+            curTrigger?.click();
+          },
+        },
+        'add-project': {
+          value: 'add-project',
+          label: '添加',
+          shortLabel: '添加',
+          ariaLabel: '添加新项目',
+          tipTitle: '添加项目',
+          tipSub: '注册本地目录或克隆仓库 · 右键可上下移动',
+          compact: true,
+          utility: true,
+          iconSvg: svgIcon('folder-plus', 16),
+          badgeCount: 0,
+          onClick: (e) => invokeProjectSelection('add-project', e),
+        },
+      };
+
+      const topUtilityValues = utilityOrder.filter((id) => utilityTopSet.has(id));
+      const bottomUtilityValues = utilityOrder.filter((id) => !utilityTopSet.has(id));
+
+      // 1. Top sticky "所有项目" (+ any top-pinned utility actions such as "提醒")
       const topBox = document.createElement('div');
       topBox.className = 't3-rail-top';
       const allSelected = selectedSet.has('all');
@@ -2103,6 +2670,20 @@
           onClick: (e) => invokeProjectSelection('all', e),
         })
       );
+      const pinnedTierValues = pinnedTier.map((e) => e.value);
+      const unpinnedTierValues = unpinnedTier.map((e) => e.value);
+
+      for (const id of topUtilityValues) {
+        const spec = utilitySpecs[id];
+        if (!spec) continue;
+        topBox.appendChild(
+          createRailButton({
+            ...spec,
+            dragMeta: { kind: 'utility', value: spec.value, isAtTop: true },
+            onContextMenu: (e) => openUtilityContextMenu(e, spec, topUtilityValues, true),
+          })
+        );
+      }
       const topDiv = document.createElement('div');
       topDiv.className = 't3-rail-divider';
       topBox.appendChild(topDiv);
@@ -2131,7 +2712,7 @@
         if (item.pinned) subParts.push('已置顶');
         if (item.runningCount > 0) subParts.push(`${item.runningCount} 运行中`);
         else if (item.activeCount > 0) subParts.push(`${item.activeCount} 活跃`);
-        subParts.push('右键可置顶/上下移动');
+        subParts.push('支持直接拖动排序 · 右键可置顶');
 
         const tierForItem = item.pinned ? pinnedTier : unpinnedTier;
         scrollBox.appendChild(
@@ -2149,6 +2730,13 @@
             monogram: item.monogram,
             badgeCount: item.activeCount,
             badgeRunning: item.runningCount > 0,
+            dragMeta: {
+              kind: 'project',
+              value: item.value,
+              pinned: item.pinned,
+              pinnedTierValues,
+              unpinnedTierValues,
+            },
             onClick: (e) => invokeProjectSelection(item.value, e),
             onContextMenu: (e) => openRailContextMenu(e, item, tierForItem, allCombinedValues),
           })
@@ -2158,83 +2746,23 @@
       rail.appendChild(scrollBox);
       if (prevScrollTop > 0) scrollBox.scrollTop = prevScrollTop;
 
-      // 3. Bottom sticky utility actions ("分组" + "提醒" + "管理" + "添加")
-      const bottomBox = document.createElement('div');
-      bottomBox.className = 't3-rail-bottom';
-
-      bottomBox.appendChild(
-        createRailButton({
-          value: '__group__',
-          label: '分组',
-          shortLabel: '分组',
-          ariaLabel: '自定义侧边栏分类与关键词',
-          tipTitle: '侧边栏分类设置',
-          tipSub: '自定义标签 · 关键词 · 星标模型建议',
-          compact: true,
-          utility: true,
-          iconSvg: svgIcon('layers', 16),
-          badgeCount: 0,
-          onClick: () => {
-            window.dispatchEvent(new CustomEvent('t3m:open-category-settings'));
-          },
-        })
-      );
-
-      bottomBox.appendChild(
-        createRailButton({
-          value: '__notify__',
-          label: '提醒',
-          shortLabel: '提醒',
-          ariaLabel: `已完成对话列表${completedCount > 0 ? `，共 ${completedCount} 条` : ''}`,
-          tipTitle: '已完成对话列表',
-          tipSub: completedCount > 0 ? `${completedCount} 条记录 · 点击查看或移除` : '仅汇总已完成会话，可随时移除',
-          compact: true,
-          utility: true,
-          notifActive: completedCount > 0,
-          iconSvg: svgIcon('bell', 16),
-          badgeCount: completedCount,
-          badgeVariant: 'done',
-          onClick: (_e, btnEl) => toggleNotifPopover(btnEl),
-        })
-      );
-
-      bottomBox.appendChild(
-        createRailButton({
-          value: '__manage__',
-          label: '管理',
-          shortLabel: '管理',
-          ariaLabel: '搜索、置顶与管理项目',
-          tipTitle: '搜索与管理项目',
-          tipSub: '置顶排序 · 项目设置',
-          compact: true,
-          utility: true,
-          iconSvg: svgIcon('sliders-horizontal', 16),
-          badgeCount: 0,
-          onClick: () => {
-            const curTrigger =
-              document.querySelector('[data-slot="sidebar"] [data-slot="combobox-trigger"]') || triggerBtn;
-            curTrigger?.click();
-          },
-        })
-      );
-
-      bottomBox.appendChild(
-        createRailButton({
-          value: 'add-project',
-          label: '添加',
-          shortLabel: '添加',
-          ariaLabel: '添加新项目',
-          tipTitle: '添加项目',
-          tipSub: '注册本地目录或克隆仓库',
-          compact: true,
-          utility: true,
-          iconSvg: svgIcon('folder-plus', 16),
-          badgeCount: 0,
-          onClick: (e) => invokeProjectSelection('add-project', e),
-        })
-      );
-
-      rail.appendChild(bottomBox);
+      // 3. Bottom sticky utility actions (supports right-click move up/down & pin to top)
+      if (bottomUtilityValues.length > 0) {
+        const bottomBox = document.createElement('div');
+        bottomBox.className = 't3-rail-bottom';
+        for (const id of bottomUtilityValues) {
+          const spec = utilitySpecs[id];
+          if (!spec) continue;
+          bottomBox.appendChild(
+            createRailButton({
+              ...spec,
+              dragMeta: { kind: 'utility', value: spec.value, isAtTop: false },
+              onContextMenu: (e) => openUtilityContextMenu(e, spec, bottomUtilityValues, false),
+            })
+          );
+        }
+        rail.appendChild(bottomBox);
+      }
     }
 
     function renderAll() {
@@ -2351,6 +2879,7 @@
       hideRailTooltip();
       closeNotifPopover();
       closeRailContextMenu();
+      cleanupRailDragVisuals();
     };
   };
 

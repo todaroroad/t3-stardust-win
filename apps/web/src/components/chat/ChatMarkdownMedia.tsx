@@ -619,8 +619,25 @@ export const StardustMediaFileLinkCard = memo(function StardustMediaFileLinkCard
           />
         </button>
       )}
-      <span className="flex min-w-0 items-center border-t border-border/50 bg-background/65 px-2 py-1 text-xs">
-        {props.chip}
+      <span className="flex min-w-0 items-center justify-between gap-1.5 border-t border-border/50 bg-background/65 px-2 py-1 text-xs">
+        <span className="min-w-0 flex-1 truncate">{props.chip}</span>
+        <button
+          type="button"
+          title="收起工作区图片预览（可在顶部栏「预览图」随时重新开启）"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            try {
+              window.localStorage.setItem("t3m:inline-media-preview:v1", "0");
+              window.dispatchEvent(new CustomEvent("t3m:sidebar-categories-change"));
+            } catch {
+              // ignore
+            }
+          }}
+          className="shrink-0 cursor-pointer rounded px-1 py-0.5 text-[10.5px] text-muted-foreground/75 transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
+        >
+          收起预览
+        </button>
       </span>
     </span>
   );

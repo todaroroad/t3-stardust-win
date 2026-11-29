@@ -14,6 +14,7 @@ interface CanvasEdges {
 export interface ChatCanvasMeasurements {
   readonly width: number;
   readonly narrowestWidth?: number;
+  readonly settledWidth?: number | undefined;
   readonly height: number;
   readonly padding: number;
   readonly maxChatWidth: number;
@@ -60,6 +61,7 @@ const sameEdges = (a: CanvasEdges | null, b: CanvasEdges | null) =>
 const sameMeasurements = (a: ChatCanvasMeasurements, b: ChatCanvasMeasurements) =>
   a.width === b.width &&
   a.narrowestWidth === b.narrowestWidth &&
+  a.settledWidth === b.settledWidth &&
   a.height === b.height &&
   a.padding === b.padding &&
   a.maxChatWidth === b.maxChatWidth &&
@@ -155,9 +157,25 @@ export function resolveChatCanvasModel({
             Math.min(detailsCardMeasured.fullContentHeight, preferredDetailsCard.height),
         }
       : null;
+  const settledDetailsCard =
+    detailsCard === null &&
+    detailsCardInlineOpen &&
+    measurements.settledWidth !== undefined &&
+    measurements.settledWidth > container.width
+      ? resolveThreadDetailsCardLayout({
+          container: { width: measurements.settledWidth, height: container.height },
+          narrowestWidth: measurements.settledWidth,
+          lane,
+          frame: null,
+          topInset: detailsCardTopInset,
+        })
+      : null;
   const layout = resolveChatCanvasLayout({
     container,
     preview,
+    settledLaneRight: settledDetailsCard
+      ? settledDetailsCard.x - 32
+      : undefined,
     padding: measurements.padding,
     maxChatWidth: measurements.maxChatWidth,
     maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,

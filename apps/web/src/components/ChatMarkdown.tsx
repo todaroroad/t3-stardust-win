@@ -221,6 +221,7 @@ import {
   markdownImageCopy,
   StardustMediaFileLinkCard,
 } from "./chat/ChatMarkdownMedia";
+import { useInlineMediaPreviewEnabled } from "./sidebar/stardustCategories";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
@@ -1612,8 +1613,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
       copyMarkdown,
       isSandboxLink ? undefined : normalizedHref,
     );
+    const inlineMediaPreviewEnabled = useInlineMediaPreviewEnabled();
     const linkMediaKind = mediaKindFromPath(fileLinkMeta.filePath);
     const shouldRenderMediaCard =
+      inlineMediaPreviewEnabled &&
       !inline &&
       !isSandboxLink &&
       threadRef !== undefined &&

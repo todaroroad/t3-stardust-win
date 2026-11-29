@@ -58,7 +58,13 @@ const TokenResponse = Schema.Struct({
   expires_in: Schema.Number.check(Schema.isGreaterThan(0)),
 });
 
-const UserInfo = Schema.Struct({ id: Schema.NonEmptyString });
+const UserInfo = Schema.Struct({
+  id: Schema.NonEmptyString,
+  email: Schema.optional(Schema.String),
+});
+const TokenInfo = Schema.Struct({
+  email: Schema.optional(Schema.String),
+});
 const Quota = Schema.Struct({
   remainingFraction: Schema.optional(Schema.Number),
   resetTime: Schema.optional(Schema.String),
@@ -97,8 +103,57 @@ const decodeTokenFile = Schema.decodeEffect(Schema.fromJsonString(TokenFile));
 const decodeCliToken = Schema.decodeEffect(Schema.fromJsonString(CliToken));
 const decodeTokenResponse = Schema.decodeUnknownEffect(TokenResponse);
 const decodeUserInfo = Schema.decodeUnknownEffect(UserInfo);
+const decodeTokenInfo = Schema.decodeUnknownEffect(TokenInfo);
 const decodeSummary = Schema.decodeUnknownEffect(Summary);
 const decodeModels = Schema.decodeUnknownEffect(Models);
+
+function normalizeEmailCandidate(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.includes("@") && trimmed.length <= 254 ? trimmed : undefined;
+}
+
+function discoverLocalProfileEmail(profileDirectory: string): string | undefined {
+  const candidates = [
+    NodePath.join(profileDirectory, "google_accounts.json"),
+    NodePath.join(profileDirectory, ".gemini", "google_accounts.json"),
+    NodePath.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+    NodePath.join(profileDirectory, "antigravity-acp", "acp_token.json"),
+    NodePath.join(profileDirectory, "antigravity-acp", "t3-account-email.json"),
+  ];
+  for (const filePath of candidates) {
+    try {
+      if (!NodeFS.existsSync(filePath)) continue;
+      const parsed = JSON.parse(NodeFS.readFileSync(filePath, "utf8")) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== "object") continue;
+      const direct =
+        normalizeEmailCandidate(parsed.email) ??
+        normalizeEmailCandidate(parsed.active) ??
+        normalizeEmailCandidate(parsed.account) ??
+        (parsed.token && typeof parsed.token === "object"
+          ? normalizeEmailCandidate((parsed.token as Record<string, unknown>).email)
+          : undefined);
+      if (direct) return direct;
+    } catch {
+      // Ignore unreadable or non-JSON candidate
+    }
+  }
+  return undefined;
+}
+
+function persistLocalProfileEmail(profileDirectory: string, email: string): void {
+  try {
+    const dir = NodePath.join(profileDirectory, "antigravity-acp");
+    if (!NodeFS.existsSync(dir)) return;
+    NodeFS.writeFileSync(
+      NodePath.join(dir, "t3-account-email.json"),
+      JSON.stringify({ email }),
+      "utf8",
+    );
+  } catch {
+    // Best-effort cache
+  }
+}
 
 let cachedLocalOAuthClient: { readonly id: string; readonly secret: string } | null | undefined;
 
@@ -414,8 +469,15 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   );
   const readKeyringSecret = input.readKeyringSecret ?? readCliKeyringSecret(platform, architecture);
   let cached:
-    | { fingerprint: string; account: string; accessToken: string; expiresAt: number }
+    | {
+        fingerprint: string;
+        account: string;
+        email?: string | undefined;
+        accessToken: string;
+        expiresAt: number;
+      }
     | undefined;
+  let cachedEmail: string | undefined = discoverLocalProfileEmail(input.profileDirectory);
   let generation = 0;
 
   const request = (req: HttpClientRequest.HttpClientRequest) =>
@@ -428,6 +490,40 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         Effect.timeout("8 seconds"),
       );
     }).pipe(Effect.provide(FetchHttpClient.layer));
+
+  const resolveAccountIdentity = (tokenValue: string, fallbackFingerprint: string) =>
+    Effect.gen(function* () {
+      const userInfoOpt = yield* request(
+        HttpClientRequest.get("https://www.googleapis.com/oauth2/v2/userinfo").pipe(
+          HttpClientRequest.setHeaders({ Authorization: `Bearer ${tokenValue}` }),
+        ),
+      ).pipe(Effect.flatMap(decodeUserInfo), Effect.option);
+      let resolvedFingerprint = fallbackFingerprint;
+      let resolvedEmail: string | undefined;
+      if (Option.isSome(userInfoOpt)) {
+        resolvedFingerprint = yield* sha256(`google-account\0${userInfoOpt.value.id}`);
+        resolvedEmail = normalizeEmailCandidate(userInfoOpt.value.email);
+      }
+      if (!resolvedEmail) {
+        const tokenInfoOpt = yield* request(
+          HttpClientRequest.get(
+            `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(tokenValue)}`,
+          ),
+        ).pipe(Effect.flatMap(decodeTokenInfo), Effect.option);
+        if (Option.isSome(tokenInfoOpt)) {
+          resolvedEmail = normalizeEmailCandidate(tokenInfoOpt.value.email);
+        }
+      }
+      if (!resolvedEmail) {
+        resolvedEmail = discoverLocalProfileEmail(input.profileDirectory);
+      } else {
+        persistLocalProfileEmail(input.profileDirectory, resolvedEmail);
+      }
+      if (resolvedEmail) {
+        cachedEmail = resolvedEmail;
+      }
+      return { account: resolvedFingerprint, email: resolvedEmail };
+    });
 
   const read = Effect.gen(function* () {
     const startedGeneration = generation;
@@ -462,6 +558,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       } else if (cached && cached.fingerprint === cliFingerprint && cached.expiresAt > now + 60_000) {
         accessToken = cached.accessToken;
         account = cached.account;
+        if (cached.email) cachedEmail = cached.email;
       } else if (token.refresh_token) {
         const candidates = discoverLocalAntigravityOAuthClient(input.profileDirectory);
         for (const cand of candidates) {
@@ -481,19 +578,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           if (Option.isSome(refreshed)) {
             cachedLocalOAuthClient = cand;
             accessToken = refreshed.value.access_token;
-            const resolvedAcc = yield* request(
-              HttpClientRequest.get("https://www.googleapis.com/oauth2/v2/userinfo").pipe(
-                HttpClientRequest.setHeaders({ Authorization: `Bearer ${accessToken}` }),
-              ),
-            ).pipe(
-              Effect.flatMap(antigravityAccountFingerprint),
-              Effect.orElseSucceed(() => cliFingerprint),
-            );
-            account = resolvedAcc;
+            const identity = yield* resolveAccountIdentity(accessToken, cliFingerprint);
+            account = identity.account;
             if (generation === startedGeneration) {
               cached = {
                 fingerprint: cliFingerprint,
-                account: resolvedAcc,
+                account: identity.account,
+                email: identity.email,
                 accessToken,
                 expiresAt: now + refreshed.value.expires_in * 1000,
               };
@@ -511,14 +602,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         });
       }
       if (!account) {
-        account = yield* request(
-          HttpClientRequest.get("https://www.googleapis.com/oauth2/v2/userinfo").pipe(
-            HttpClientRequest.setHeaders({ Authorization: `Bearer ${accessToken}` }),
-          ),
-        ).pipe(
-          Effect.flatMap(antigravityAccountFingerprint),
-          Effect.catch(() => Effect.succeed(cliFingerprint)),
-        );
+        const identity = yield* resolveAccountIdentity(accessToken, cliFingerprint);
+        account = identity.account;
       }
     } else {
       const token = yield* fs.readFileString(tokenPath).pipe(Effect.flatMap(decodeTokenFile));
@@ -539,18 +624,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           ),
         ).pipe(Effect.flatMap(decodeTokenResponse));
         accessToken = refreshed.access_token;
-        account = yield* request(
-          HttpClientRequest.get("https://www.googleapis.com/oauth2/v2/userinfo").pipe(
-            HttpClientRequest.setHeaders({ Authorization: `Bearer ${accessToken}` }),
-          ),
-        ).pipe(
-          Effect.flatMap(antigravityAccountFingerprint),
-          Effect.orElseSucceed(() => fingerprint),
-        );
+        const identity = yield* resolveAccountIdentity(accessToken, fingerprint);
+        account = identity.account;
         if (generation === startedGeneration) {
           cached = {
             fingerprint,
-            account,
+            account: identity.account,
+            email: identity.email,
             accessToken,
             expiresAt: now + refreshed.expires_in * 1000,
           };
@@ -558,6 +638,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       } else {
         accessToken = cached.accessToken;
         account = cached.account;
+        if (cached.email) cachedEmail = cached.email;
       }
     }
 
@@ -631,8 +712,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
 
   return {
     probe,
+    getEmail: Effect.sync(() => cachedEmail ?? discoverLocalProfileEmail(input.profileDirectory)),
     clear: Effect.sync(() => {
       cached = undefined;
+      cachedEmail = undefined;
       generation++;
     }),
   };

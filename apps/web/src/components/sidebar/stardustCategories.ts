@@ -430,6 +430,43 @@ export function usePendingEditsCollapsed(): boolean {
   return useSyncExternalStore(subscribeStore, readPendingEditsCollapsed, () => false);
 }
 
+// -------------------- Inline Workspace Image / Video Preview Toggle --------------------
+const INLINE_MEDIA_PREVIEW_STORAGE_KEY = "t3m:inline-media-preview:v1";
+let cachedInlineMediaPreviewRaw: string | null | undefined;
+let cachedInlineMediaPreview = true;
+
+export function readInlineMediaPreviewEnabled(): boolean {
+  let raw: string | null = null;
+  try {
+    raw = window.localStorage.getItem(INLINE_MEDIA_PREVIEW_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  if (raw !== cachedInlineMediaPreviewRaw) {
+    cachedInlineMediaPreviewRaw = raw;
+    cachedInlineMediaPreview = raw === null ? true : raw !== "0" && raw !== "false";
+  }
+  return cachedInlineMediaPreview;
+}
+
+export function setInlineMediaPreviewEnabled(enabled: boolean) {
+  try {
+    window.localStorage.setItem(INLINE_MEDIA_PREVIEW_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+    // ignore
+  }
+  cachedInlineMediaPreviewRaw = undefined;
+  notifyStoreChange();
+}
+
+export function toggleInlineMediaPreviewEnabled() {
+  setInlineMediaPreviewEnabled(!readInlineMediaPreviewEnabled());
+}
+
+export function useInlineMediaPreviewEnabled(): boolean {
+  return useSyncExternalStore(subscribeStore, readInlineMediaPreviewEnabled, () => true);
+}
+
 // -------------------- Classification logic --------------------
 export function getEditableCategories(
   settings: StardustCategorySettings,

@@ -56,7 +56,13 @@ export function createSidebarCollisionDetection(
       if (pointer.x >= boundary.left && pointer.x <= boundary.right) {
         if (pointer.y < previousY && pointer.y <= boundary.bottom) boundarySection = "pinned";
         else if (pointer.y > previousY && pointer.y >= boundary.top) boundarySection = "active";
-        const nextHeader = (["working-header", "snoozed-header", "settled-header"] as const)
+        const workingAtTop =
+          items[0]?.kind === "marker" && items[0].marker === "working-header";
+        const nextHeader = (
+          workingAtTop
+            ? (["snoozed-header", "settled-header"] as const)
+            : (["working-header", "snoozed-header", "settled-header"] as const)
+        )
           .map((marker) =>
             args.droppableContainers.find((container) => container.id === sidebarMarkerId(marker)),
           )
@@ -172,11 +178,20 @@ export function createSidebarSortingStrategy(input: {
       if (groups[name].length > 0) projected.push(...groups[name]);
       else marker(`${name}-placeholder`);
     };
+    const workingAtTop =
+      items[0]?.kind === "marker" && items[0].marker === "working-header";
+    const hasWorkingHeader = items.some(
+      (item) => item.kind === "marker" && item.marker === "working-header",
+    );
+    if (workingAtTop && hasWorkingHeader) {
+      marker("working-header");
+      projected.push(...groups.working);
+    }
     marker("pinned-header");
     projected.push(...groups.pinned);
     marker("pinned-divider");
     section("active");
-    if (items.some((item) => item.kind === "marker" && item.marker === "working-header")) {
+    if (!workingAtTop && hasWorkingHeader) {
       marker("working-header");
       projected.push(...groups.working);
     }

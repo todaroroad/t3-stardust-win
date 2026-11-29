@@ -158,11 +158,18 @@ function extractMarkdownPaths(markdown: string): readonly string[] {
   return out;
 }
 
+const sessionArtifactsCache = new WeakMap<
+  ThreadStructure,
+  { readonly cwd: string | null; readonly items: readonly StardustArtifactItem[] }
+>();
+
 function collectSessionArtifacts(
   projection: ThreadStructure | null | undefined,
   cwd: string | null,
 ): readonly StardustArtifactItem[] {
   if (!projection) return [];
+  const cached = sessionArtifactsCache.get(projection);
+  if (cached && cached.cwd === cwd) return cached.items;
   const byKey = new Map<string, StardustArtifactItem>();
 
   const upsert = (
@@ -294,7 +301,9 @@ function collectSessionArtifacts(
     }
   }
 
-  return [...byKey.values()].reverse();
+  const items = [...byKey.values()].reverse();
+  sessionArtifactsCache.set(projection, { cwd, items });
+  return items;
 }
 
 function ArtifactKindGlyph({ kind }: { readonly kind: ArtifactKind }) {
@@ -439,7 +448,7 @@ export const StardustThreadArtifactsSection = memo(function StardustThreadArtifa
     if (wasOpen) {
       (
         window as unknown as { __t3mKeepDetailsPopoverUntil?: number }
-      ).__t3mKeepDetailsPopoverUntil = Date.now() + 650;
+      ).__t3mKeepDetailsPopoverUntil = Date.now() + 2000;
     }
     if (item.attachment) {
       store.openAttachment(threadRef, item.attachment);
@@ -447,15 +456,19 @@ export const StardustThreadArtifactsSection = memo(function StardustThreadArtifa
       store.openFile(threadRef, item.openPath);
     }
     if (wasOpen) {
-      // Keep the details card open if opening the preview transitions it from inline -> popover
+      // Keep the details card open both when transitioning inline -> popover and when already in popover mode
       store.setThreadPanelOpen(threadRef, "popover", true);
-      if (buttonEl) {
-        window.requestAnimationFrame(() => {
-          if (buttonEl.isConnected) {
-            buttonEl.focus({ preventScroll: true });
-          }
-        });
-      }
+      window.requestAnimationFrame(() => {
+        const keepUntil =
+          (window as unknown as { __t3mKeepDetailsPopoverUntil?: number })
+            .__t3mKeepDetailsPopoverUntil ?? 0;
+        if (keepUntil > Date.now()) {
+          useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", true);
+        }
+        if (buttonEl?.isConnected) {
+          buttonEl.focus({ preventScroll: true });
+        }
+      });
     }
   };
 

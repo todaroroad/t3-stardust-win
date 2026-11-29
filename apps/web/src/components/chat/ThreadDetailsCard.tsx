@@ -66,7 +66,10 @@ export function ThreadDetailsCard({
   // when the card returns to popover mode.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the popover flag in the right panel store when the derived mode turns inline
   useLayoutEffect(() => {
-    if (mode === "inline" && popoverOpen)
+    const keepUntil =
+      (window as unknown as { __t3mKeepDetailsPopoverUntil?: number })
+        .__t3mKeepDetailsPopoverUntil ?? 0;
+    if (mode === "inline" && popoverOpen && keepUntil <= Date.now())
       useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", false);
   }, [mode, popoverOpen, threadRef]);
   const [contentElement, setContentElement] = useState<HTMLDivElement | null>(null);
@@ -147,7 +150,16 @@ export function ThreadDetailsCard({
         if (
           !open &&
           ((target instanceof Element && target.closest("[data-thread-find-bar]")) ||
-            (details.reason === "focus-out" && keepUntil > Date.now()))
+            (keepUntil > Date.now() &&
+              details.reason !== "escape-key" &&
+              details.reason !== "trigger-press" &&
+              (details.reason !== "outside-press" ||
+                (target instanceof Element &&
+                  Boolean(
+                    target.closest(
+                      "[data-thread-artifacts-list], [data-thread-details-panel], [data-preview-panel-mode]",
+                    ),
+                  )))))
         ) {
           details.cancel();
           return;
