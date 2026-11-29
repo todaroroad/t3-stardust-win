@@ -250,14 +250,14 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
     const latestTodo = runItems.findLast((item) => item.type === "todo_list");
     const steps =
       latestTodo && latestTodo.type === "todo_list"
-        ? latestTodo.steps.map((s) => ({ step: s.step, status: s.status }))
+        ? latestTodo.steps.map((s) => ({ step: s.text, status: s.status }))
         : [];
     const entries = runItems
       .map(summarizeTurnItem)
       .filter((entry): entry is CapsuleActionEntry => entry !== null);
     const grouped = groupConsecutiveEntries(entries);
     const doneTotal = entries.filter((e) => e.status === "done").length;
-    const activeStep = steps.find((s) => s.status === "in_progress");
+    const activeStep = steps.find((s) => s.status === "running");
     const lastEntry = entries.at(-1);
     const headline =
       activeStep?.step ||
@@ -357,7 +357,7 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
                   <div key={`${idx}:${step.step}`} className="flex items-center gap-2 px-1 py-0.5">
                     {step.status === "completed" ? (
                       <CheckCircle2Icon className="size-3.5 shrink-0 text-emerald-400" />
-                    ) : step.status === "in_progress" ? (
+                    ) : step.status === "running" ? (
                       <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-sky-400" />
                     ) : (
                       <span className="size-2 shrink-0 rounded-full bg-muted-foreground/45" />

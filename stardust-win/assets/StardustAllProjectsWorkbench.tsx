@@ -108,7 +108,7 @@ function writeAckAttentionMap(next: Readonly<Record<string, string>>) {
 }
 
 function attentionFailureToken(t: EnvironmentThreadShell): string {
-  return t.latestRun?.id ?? t.latestRun?.completedAt ?? "failed";
+  return t.latestRun?.runId ?? t.latestRun?.completedAt ?? "failed";
 }
 
 function getThreadAttentionKind(

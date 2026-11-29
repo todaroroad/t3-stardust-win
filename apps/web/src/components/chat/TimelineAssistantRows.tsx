@@ -91,7 +91,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const collapseState = useThreadResponseCollapseState(collapseThreadKey);
   const hasCollapsibleText = Boolean(text && text.trim().length > 0);
   const forceExpanded =
-    Boolean(ctx.findActive) || ctx.citationRequest?.messageId === row.message.id;
+    Boolean(ctx.findActive) || ctx.citationRequest?.citation.messageId === row.message.id;
   const isCollapsed =
     hasCollapsibleText &&
     !forceExpanded &&
@@ -337,7 +337,7 @@ function AssistantMessageMeta({
   const isMetaCollapsed =
     hasMetaCollapsibleText &&
     !ctx.findActive &&
-    ctx.citationRequest?.messageId !== message.id &&
+    ctx.citationRequest?.citation.messageId !== message.id &&
     isAssistantResponseCollapsed(
       collapseState,
       message.id,

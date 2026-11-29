@@ -2125,7 +2125,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             const isLocal =
               props.isLocalEnvironment !== undefined
                 ? props.isLocalEnvironment
-                : props.environmentMachine === "local";
+                : props.environmentMachine === "desktop" || props.environmentMachine === "laptop";
             const envName = props.environmentLabel?.trim() || null;
             const envText = isLocal
               ? envName

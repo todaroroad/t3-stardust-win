@@ -3355,6 +3355,7 @@ export default function ChatView(props: ChatViewProps) {
   const headerAssistantMessages = useMemo(
     () =>
       timelineEntries.flatMap((entry) =>
+        entry.kind === "message" &&
         entry.message.role === "assistant" &&
         !entry.message.streaming &&
         entry.message.text.trim().length > 0

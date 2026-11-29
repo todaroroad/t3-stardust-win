@@ -1123,7 +1123,6 @@ function useChatMarkdownState(
     resolvedTheme,
     pullRequestsEnabled,
     issuesEnabled,
-    inline,
     skills,
     threadRef,
     updateThreadPullRequestLink,

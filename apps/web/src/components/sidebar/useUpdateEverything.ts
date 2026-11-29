@@ -82,7 +82,7 @@ export function useUpdateEverything(
   // A track switch moves app and servers only; provider updates stay a separate choice.
   // stardust: keep CLI provider updates separate in SidebarProviderUpdatePill so T3M one-click update updates Local + Cloud T3M directly
   void providerUpdates;
-  const providers = { machines: [] as typeof providerUpdates.machines, updateAll: async () => [] };
+  const providers: typeof providerUpdates = { machines: [], updateAll: async () => [] };
   const updateServer = useServerUpdate();
   const stageServerUpdate = useAtomCommand(serverEnvironment.stageServerUpdate, {
     reportFailure: false,

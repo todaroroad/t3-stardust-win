@@ -3582,7 +3582,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         isLocalEnvironment={
                           primaryEnvironmentId !== null
                             ? thread.environmentId === primaryEnvironmentId
-                            : environmentMachineById.get(thread.environmentId) === "local"
+                            : environmentMachineById.get(thread.environmentId) === "desktop" ||
+                              environmentMachineById.get(thread.environmentId) === "laptop"
                         }
                         providerEntryByInstanceId={
                           providerEntriesByEnvironment.get(thread.environmentId) ??

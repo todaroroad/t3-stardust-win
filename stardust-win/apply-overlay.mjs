@@ -605,7 +605,7 @@ function toOfficialCompatVersion(version: string): string {`,
     );
     ueSrc = ueSrc.replace(
       "  const providers = channelSwitch ? { machines: [], updateAll: async () => [] } : providerUpdates;",
-      "  // stardust: keep CLI provider updates separate in SidebarProviderUpdatePill so T3M one-click update updates Local + Cloud T3M directly\n  void providerUpdates;\n  const providers = { machines: [] as typeof providerUpdates.machines, updateAll: async () => [] };",
+      "  // stardust: keep CLI provider updates separate in SidebarProviderUpdatePill so T3M one-click update updates Local + Cloud T3M directly\n  void providerUpdates;\n  const providers: typeof providerUpdates = { machines: [], updateAll: async () => [] };",
     );
     writeText(ueRel, ueSrc);
   }
@@ -2434,6 +2434,7 @@ function countMarkdownWords(text: string | null | undefined): number | null {
       `  const headerAssistantMessages = useMemo(
     () =>
       timelineEntries.flatMap((entry) =>
+        entry.kind === "message" &&
         entry.message.role === "assistant" &&
         !entry.message.streaming &&
         entry.message.text.trim().length > 0
@@ -2621,7 +2622,7 @@ function toggleAssistantCollapseFromBottom(
   const collapseState = useThreadResponseCollapseState(collapseThreadKey);
   const hasCollapsibleText = Boolean(text && text.trim().length > 0);
   const forceExpanded =
-    Boolean(ctx.findActive) || ctx.citationRequest?.messageId === row.message.id;
+    Boolean(ctx.findActive) || ctx.citationRequest?.citation.messageId === row.message.id;
   const isCollapsed =
     hasCollapsibleText &&
     !forceExpanded &&
@@ -2745,7 +2746,7 @@ function toggleAssistantCollapseFromBottom(
   const isMetaCollapsed =
     hasMetaCollapsibleText &&
     !ctx.findActive &&
-    ctx.citationRequest?.messageId !== message.id &&
+    ctx.citationRequest?.citation.messageId !== message.id &&
     isAssistantResponseCollapsed(
       collapseState,
       message.id,
