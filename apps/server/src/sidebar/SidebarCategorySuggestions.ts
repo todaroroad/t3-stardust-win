@@ -5,14 +5,15 @@ import {
   SidebarCategorySuggestionRow,
   type ServerProvider,
   type SidebarCategorySuggestionInput,
+  type SidebarCategorySuggestionOutput,
 } from "@t3tools/contracts";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
+import type * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import type { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
-import type { UsageService } from "../usage/UsageService.ts";
 
 const encodePromptData = Schema.encodeEffect(
   Schema.fromJsonString(
@@ -31,12 +32,20 @@ const decodeReply = Schema.decodeUnknownEffect(
   ),
 );
 
+function fastModelRank(slug: string): number {
+  const s = slug.toLowerCase();
+  if (/flash-lite|nano|haiku/.test(s)) return 0;
+  if (/flash|mini|carbon/.test(s)) return 1;
+  if (/sonnet|argon/.test(s)) return 2;
+  return 3;
+}
+
 export const suggestSidebarCategories = Effect.fn("SidebarCategorySuggestions.suggest")(function* (
   input: SidebarCategorySuggestionInput,
   providers: readonly ServerProvider[],
   instances: ProviderInstanceRegistry["Service"],
-  usage: UsageService["Service"],
-) {
+  fileSystem: FileSystem.FileSystem,
+): Effect.fn.Return<SidebarCategorySuggestionOutput, SidebarCategorySuggestionError> {
   const candidates = providers
     .filter(
       (provider) =>
@@ -65,24 +74,16 @@ export const suggestSidebarCategories = Effect.fn("SidebarCategorySuggestions.su
     return yield* new SidebarCategorySuggestionError({ reason: "noModel" });
   }
 
-  const rates =
-    !requested && candidates.length > 1
-      ? yield* usage.modelRates([...new Set(candidates.map((choice) => choice.model))])
-      : new Map<string, number>();
-
   const selected =
     requested ??
     (candidates.length === 1
       ? candidates[0]
-      : candidates
-          .filter((choice) => rates.has(choice.model))
-          .toSorted((a, b) => rates.get(a.model)! - rates.get(b.model)!)[0] ?? candidates[0]);
+      : candidates.toSorted((a, b) => fastModelRank(a.model) - fastModelRank(b.model))[0]);
 
   if (!selected) return yield* new SidebarCategorySuggestionError({ reason: "noPrice" });
   const instance = yield* instances.getInstance(selected.instanceId);
   if (!instance) return yield* new SidebarCategorySuggestionError({ reason: "noModel" });
 
-  const fileSystem = yield* FileSystem.FileSystem;
   const reply = yield* Effect.scoped(
     Effect.gen(function* () {
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-category-suggestions-" });
@@ -102,7 +103,10 @@ export const suggestSidebarCategories = Effect.fn("SidebarCategorySuggestions.su
       });
     }),
   ).pipe(
-    Effect.timeout("120 seconds"),
+    Effect.timeoutOrElse({
+      duration: Duration.seconds(120),
+      orElse: () => Effect.fail(new SidebarCategorySuggestionError({ reason: "generationFailed" })),
+    }),
     Effect.mapError(() => new SidebarCategorySuggestionError({ reason: "generationFailed" })),
   );
 

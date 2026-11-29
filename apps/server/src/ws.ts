@@ -1626,6 +1626,7 @@ export const layerWsRpc = (
       const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
       const textGenerators = yield* TextGenerators.TextGenerators;
+      const suggestionFileSystem = yield* FileSystem.FileSystem;
       const sourceControlRepositories =
         yield* SourceControlRepositoryService.SourceControlRepositoryService;
       const sourceControlSignIn = yield* SourceControlSignIn.SourceControlSignIn;
@@ -2894,7 +2895,7 @@ export const layerWsRpc = (
         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
         [WS_METHODS.serverSuggestSidebarCategories]: (input) =>
           Effect.flatMap(providerRegistry.getProviders, (providers) =>
-            suggestSidebarCategories(input, providers, providerInstances, usage),
+            suggestSidebarCategories(input, providers, providerInstances, suggestionFileSystem),
           ),
         [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
         [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),

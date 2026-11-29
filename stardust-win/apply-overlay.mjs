@@ -1290,6 +1290,11 @@ export const WsSubscribeServerConfigRpc =`,
   let src = readText(rel);
   if (!src.includes("suggestSidebarCategories")) {
     src = `import { suggestSidebarCategories } from "./sidebar/SidebarCategorySuggestions.ts";\n${src}`;
+    assertIncludes(src, "      const textGenerators = yield* TextGenerators.TextGenerators;", rel);
+    src = src.replace(
+      "      const textGenerators = yield* TextGenerators.TextGenerators;",
+      "      const textGenerators = yield* TextGenerators.TextGenerators;\n      const suggestionFileSystem = yield* FileSystem.FileSystem;",
+    );
     assertIncludes(
       src,
       "[WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),",
@@ -1300,12 +1305,12 @@ export const WsSubscribeServerConfigRpc =`,
       `[WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
         [WS_METHODS.serverSuggestSidebarCategories]: (input) =>
           Effect.flatMap(providerRegistry.getProviders, (providers) =>
-            suggestSidebarCategories(input, providers, providerInstances, usage),
+            suggestSidebarCategories(input, providers, providerInstances, suggestionFileSystem),
           ),`,
     );
     writeText(rel, src);
   }
-  assertIncludes(src, "suggestSidebarCategories", rel);
+  assertIncludes(src, "suggestionFileSystem", rel);
 }
 
 // ---------------------------------------------------------------------------
