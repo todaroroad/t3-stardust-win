@@ -6,7 +6,12 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, GitForkIcon, ReplyIcon } from "lucide-react";
+import {
+  isAssistantResponseCollapsed,
+  setAssistantResponseCollapsed,
+  useThreadResponseCollapseState,
+} from "../sidebar/stardustCategories";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -25,6 +30,50 @@ import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./time
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+function summarizeCollapsedAssistantText(text: string): {
+  readonly preview: string;
+  readonly countLabel: string;
+} {
+  const cleaned = text
+    .replace(/```[\s\S]*?```/g, " [代码块] ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " [媒体] ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^[#>\-*+\s]+/gm, " ")
+    .replace(/[`*_~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const preview = cleaned ? (cleaned.length > 96 ? `${cleaned.slice(0, 96)}…` : cleaned) : "已折叠回答内容";
+  const charCount = text.trim().length;
+  return {
+    preview,
+    countLabel: `${charCount.toLocaleString()} 字`,
+  };
+}
+
+function toggleAssistantCollapseFromBottom(
+  threadKey: string,
+  messageId: string,
+  nextCollapsed: boolean,
+): void {
+  const rowEl =
+    typeof document !== "undefined"
+      ? document.querySelector<HTMLElement>(
+          `[data-message-role="assistant"][data-message-id="${CSS.escape(messageId)}"]`,
+        )
+      : null;
+  const scroller = rowEl?.closest<HTMLElement>(".overflow-y-auto, [data-timeline-viewport]");
+  const wasScrolledPastTop =
+    nextCollapsed && rowEl && scroller
+      ? rowEl.getBoundingClientRect().top < scroller.getBoundingClientRect().top
+      : false;
+  setAssistantResponseCollapsed(threadKey, messageId, nextCollapsed);
+  if (wasScrolledPastTop && rowEl) {
+    requestAnimationFrame(() => {
+      rowEl.scrollIntoView({ block: "nearest" });
+    });
+  }
+}
+
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -36,40 +85,110 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const text = liveText ?? row.message.text;
   const messageText =
     text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
+  const collapseThreadKey = ctx.threadRef
+    ? `${ctx.threadRef.environmentId}:${ctx.threadRef.threadId}`
+    : `${ctx.activeThreadEnvironmentId}:readonly`;
+  const collapseState = useThreadResponseCollapseState(collapseThreadKey);
+  const hasCollapsibleText = Boolean(text && text.trim().length > 0);
+  const forceExpanded =
+    Boolean(ctx.findActive) || ctx.citationRequest?.messageId === row.message.id;
+  const isCollapsed =
+    hasCollapsibleText &&
+    !forceExpanded &&
+    isAssistantResponseCollapsed(
+      collapseState,
+      row.message.id,
+      row.message.createdAt,
+      Boolean(row.message.streaming),
+    );
+  const collapsedSummary = isCollapsed ? summarizeCollapsedAssistantText(messageText) : null;
 
   return (
     <>
       <div className="relative min-w-0 px-1 py-0.5">
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
-        <div data-thread-find-text="true">
-          <AssistantCitationSource
-            messageId={row.message.id}
-            {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
-            itemKey={row.id}
-            request={ctx.citationRequest}
-            listRef={ctx.listRef}
-          >
-            <ChatMarkdown
-              text={messageText}
-              renderInsights
-              cwd={ctx.markdownCwd}
-              agentDirectories={() =>
-                ctx.threadRef && row.projectedItem
-                  ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
-                  : []
+        {hasCollapsibleText && !isCollapsed ? (
+          <div className="mb-1 flex items-center gap-2 select-none">
+            <button
+              type="button"
+              onClick={() => setAssistantResponseCollapsed(collapseThreadKey, row.message.id, true)}
+              title="折叠收起这条回答"
+              className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border border-border/55 bg-muted/30 px-1.5 text-[11px] font-medium text-muted-foreground transition-colors duration-150 hover:border-border hover:bg-muted/65 hover:text-foreground active:scale-[0.98]"
+            >
+              <ChevronUpIcon className="size-3 shrink-0" aria-hidden />
+              <span>收起回答</span>
+            </button>
+          </div>
+        ) : null}
+        {isCollapsed && collapsedSummary ? (
+          <div className="my-0.5 flex min-w-0 items-center gap-2 rounded-lg border border-border/65 bg-muted/30 px-2.5 py-1.5 text-xs select-none transition-colors duration-150 hover:border-border hover:bg-muted/50">
+            <button
+              type="button"
+              onClick={() => setAssistantResponseCollapsed(collapseThreadKey, row.message.id, false)}
+              title="展开完整回答内容"
+              className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 text-[11px] font-medium text-foreground/90 transition-colors duration-150 hover:bg-primary/18 active:scale-[0.98]"
+            >
+              <ChevronDownIcon className="size-3 shrink-0 text-primary" aria-hidden />
+              <span>展开回答</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAssistantResponseCollapsed(collapseThreadKey, row.message.id, false)}
+              title="点击展开完整回答"
+              className="min-w-0 flex-1 cursor-pointer truncate text-left text-xs text-muted-foreground hover:text-foreground"
+            >
+              {collapsedSummary.preview}
+            </button>
+            <span className="shrink-0 text-[11px] text-muted-foreground/75 tabular-nums">
+              {collapsedSummary.countLabel}
+            </span>
+          </div>
+        ) : (
+          <div data-thread-find-text="true">
+            <AssistantCitationSource
+              messageId={row.message.id}
+              {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+              itemKey={row.id}
+              request={ctx.citationRequest}
+              listRef={ctx.listRef}
+            >
+              <ChatMarkdown
+                text={messageText}
+                renderInsights
+                cwd={ctx.markdownCwd}
+                agentDirectories={() =>
+                  ctx.threadRef && row.projectedItem
+                    ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
+                    : []
+                }
+                threadRef={ctx.threadRef ?? undefined}
+                isStreaming={Boolean(row.message.streaming)}
+                streamingId={row.message.id}
+                lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
+                skills={ctx.skills}
+                headingLevelOffset={MESSAGE_HEADING_LEVEL}
+                onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+                onRunShellCommand={ctx.onRunShellCommand}
+                onImageExpand={ctx.onImageExpand}
+              />
+            </AssistantCitationSource>
+          </div>
+        )}
+        {!isCollapsed && !row.showAssistantMeta && !row.message.streaming && hasCollapsibleText ? (
+          <div className="mt-1.5 flex items-center select-none">
+            <button
+              type="button"
+              onClick={() =>
+                toggleAssistantCollapseFromBottom(collapseThreadKey, row.message.id, true)
               }
-              threadRef={ctx.threadRef ?? undefined}
-              isStreaming={Boolean(row.message.streaming)}
-              streamingId={row.message.id}
-              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
-              skills={ctx.skills}
-              headingLevelOffset={MESSAGE_HEADING_LEVEL}
-              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-              onRunShellCommand={ctx.onRunShellCommand}
-              onImageExpand={ctx.onImageExpand}
-            />
-          </AssistantCitationSource>
-        </div>
+              title="折叠收起这条回答"
+              className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border border-border/55 bg-muted/30 px-1.5 text-[11px] font-medium text-muted-foreground transition-colors duration-150 hover:border-border hover:bg-muted/65 hover:text-foreground active:scale-[0.98]"
+            >
+              <ChevronUpIcon className="size-3 shrink-0" aria-hidden />
+              <span>收起回答</span>
+            </button>
+          </div>
+        ) : null}
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />
@@ -210,13 +329,28 @@ function AssistantMessageMeta({
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
+  const collapseThreadKey = ctx.threadRef
+    ? `${ctx.threadRef.environmentId}:${ctx.threadRef.threadId}`
+    : `${ctx.activeThreadEnvironmentId}:readonly`;
+  const collapseState = useThreadResponseCollapseState(collapseThreadKey);
+  const hasMetaCollapsibleText = Boolean(message.text && message.text.trim().length > 0);
+  const isMetaCollapsed =
+    hasMetaCollapsibleText &&
+    !ctx.findActive &&
+    ctx.citationRequest?.messageId !== message.id &&
+    isAssistantResponseCollapsed(
+      collapseState,
+      message.id,
+      message.createdAt,
+      Boolean(message.streaming),
+    );
 
   return (
     <div
       className={cn(
         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
-        alwaysVisible
-          ? "opacity-100"
+        alwaysVisible || !message.streaming
+          ? "opacity-95 hover:opacity-100"
           : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
         className,
       )}
@@ -243,6 +377,33 @@ function AssistantMessageMeta({
           {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}
         </SharedTooltipTrigger>
       )}
+      {!message.streaming && hasMetaCollapsibleText ? (
+        <button
+          type="button"
+          onClick={() =>
+            toggleAssistantCollapseFromBottom(collapseThreadKey, message.id, !isMetaCollapsed)
+          }
+          title={isMetaCollapsed ? "展开这条回答" : "折叠收起这条回答"}
+          className={cn(
+            "inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors duration-150 select-none active:scale-[0.98]",
+            isMetaCollapsed
+              ? "border-primary/25 bg-primary/10 text-foreground/90 hover:bg-primary/18"
+              : "border-border/55 bg-muted/30 text-muted-foreground hover:border-border hover:bg-muted/65 hover:text-foreground",
+          )}
+        >
+          {isMetaCollapsed ? (
+            <>
+              <ChevronDownIcon className="size-3 shrink-0 text-primary" aria-hidden />
+              <span>展开回答</span>
+            </>
+          ) : (
+            <>
+              <ChevronUpIcon className="size-3 shrink-0" aria-hidden />
+              <span>收起回答</span>
+            </>
+          )}
+        </button>
+      ) : null}
     </div>
   );
 }

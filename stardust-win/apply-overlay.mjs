@@ -23,7 +23,7 @@ const TARGET_APP_ID = "com.todaroroad.t3stardust";
 const DISPLAY_BRAND_NAME = "T3M版";
 
 function readText(relPath) {
-  return fs.readFileSync(path.join(repoRoot, relPath), "utf8");
+  return fs.readFileSync(path.join(repoRoot, relPath), "utf8").replace(/\r\n/g, "\n");
 }
 
 function writeText(relPath, content) {
@@ -256,59 +256,373 @@ if (fs.existsSync(iconsDir)) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Remote Server Version-Skew & Update Capsule Suppression (`gcp-tw-agent`)
+// 3. Unified T3M版 Local + Remote Cloud Server Self-Update (`todaroroad/t3-stardust-win`)
 // ---------------------------------------------------------------------------
 {
-  const rel = "apps/web/src/versionSkew.ts";
-  let src = readText(rel);
-  if (!src.includes("toOfficialCompatVersion")) {
-    const helper = `function toOfficialCompatVersion(version: string): string {
+  // 3a. packages/shared/src/cliRelease.ts -> Point CLI/Server release assets & SHA256SUMS.txt to todaroroad/t3-stardust-win
+  const cliRel = "packages/shared/src/cliRelease.ts";
+  let cliSrc = readText(cliRel);
+  cliSrc = cliSrc.replace(
+    /const CLI_RELEASE_REPOSITORY = "[^"]+";/,
+    `const CLI_RELEASE_REPOSITORY = "${TARGET_REPO}";`,
+  );
+  cliSrc = cliSrc.replace(
+    /export const CLI_RELEASE_CHECKSUMS_FILE = "[^"]+";/,
+    'export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS.txt";',
+  );
+  cliSrc = cliSrc.replace(
+    /export function cliArchiveFileName\(version: string, platformKey: CliArchivePlatformKey\): string \{\r?\n  return `[^`]+`;\r?\n\}/,
+    `export function cliArchiveFileName(version: string, platformKey: CliArchivePlatformKey): string {\n  return \`T3-Stardust-\${version}-\${platformKey}.\${platformKey.startsWith("win32") ? "zip" : "tar.gz"}\`;\n}`,
+  );
+  assertIncludes(cliSrc, `const CLI_RELEASE_REPOSITORY = "${TARGET_REPO}";`, cliRel);
+  assertIncludes(cliSrc, 'CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS.txt"', cliRel);
+  assertIncludes(cliSrc, "T3-Stardust-${version}-${platformKey}", cliRel);
+  writeText(cliRel, cliSrc);
+
+  // 3b. packages/ssh/src/tunnel.ts -> Align SSH remote bootstrap archive name with T3-Stardust
+  const sshRel = "packages/ssh/src/tunnel.ts";
+  if (fs.existsSync(path.join(repoRoot, sshRel))) {
+    let sshSrc = readText(sshRel);
+    sshSrc = sshSrc.replace(
+      'T3_ARCHIVE="t3-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz"',
+      'T3_ARCHIVE="T3-Stardust-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz"',
+    );
+    assertIncludes(
+      sshSrc,
+      'T3_ARCHIVE="T3-Stardust-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz"',
+      sshRel,
+    );
+    writeText(sshRel, sshSrc);
+  }
+
+  // 3c. apps/desktop/src/app/DesktopStartupRecovery.ts -> Point recovery link to T3M releases
+  const recRel = "apps/desktop/src/app/DesktopStartupRecovery.ts";
+  if (fs.existsSync(path.join(repoRoot, recRel))) {
+    let recSrc = readText(recRel);
+    recSrc = recSrc.replaceAll(
+      "https://github.com/pingdotgg/t3code/releases",
+      `https://github.com/${TARGET_REPO}/releases`,
+    );
+    assertIncludes(recSrc, `https://github.com/${TARGET_REPO}/releases`, recRel);
+    writeText(recRel, recSrc);
+  }
+
+  // 3d. apps/server/src/cloud/selfUpdate.ts & ServerEnvironment.ts -> Support Linux standalone T3M (`t3m.service`) self-update
+  const selfUpdRel = "apps/server/src/cloud/selfUpdate.ts";
+  let selfUpdSrc = readText(selfUpdRel);
+  if (!selfUpdSrc.includes("detectStandaloneT3mInstallDir")) {
+    selfUpdSrc = selfUpdSrc.replace(
+      "  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,",
+      "  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,\n  DESKTOP_UPDATE_RESTART_MARKER_FILE,",
+    );
+    selfUpdSrc = selfUpdSrc.replace(
+      'import * as Context from "effect/Context";',
+      'import * as Context from "effect/Context";\nimport * as Duration from "effect/Duration";',
+    );
+    selfUpdSrc = selfUpdSrc.replace(
+      "  ensurePinnedRuntimeInstalled,\n  isUnpublishedRelease,",
+      "  ensurePinnedRuntimeInstalled,\n  isUnpublishedRelease,\n  PinnedRuntimeInstallError,",
+    );
+    selfUpdSrc = selfUpdSrc.replace(
+      `export function resolveServerSelfUpdateCapability(input: {
+  readonly desktopManaged: boolean;
+  readonly launcherManaged: boolean;
+}): ServerSelfUpdateCapability | null {
+  if (input.desktopManaged) return "desktop-managed" as const;
+  return input.launcherManaged ? ("boot-service" as const) : null;
+}`,
+      `export const detectStandaloneT3mInstallDir = Effect.fn(
+  "cloud.server_self_update.detect_standalone_t3m",
+)(function* (input: { readonly desktopManaged: boolean; readonly launcherManaged: boolean }) {
+  if (input.desktopManaged || input.launcherManaged) return null;
+  const platform = yield* HostProcess.Platform;
+  if (platform !== "linux") return null;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const executablePath = yield* HostProcess.ExecutablePath;
+  if (path.basename(executablePath) !== "t3") return null;
+  const installDir = path.dirname(executablePath);
+  if (installDir.includes("/.t3/runtime/versions/")) return null;
+  const hasSentinel = yield* fs
+    .exists(path.join(installDir, ".install-complete"))
+    .pipe(Effect.orElseSucceed(() => false));
+  return hasSentinel ? installDir : null;
+});
+
+export function resolveServerSelfUpdateCapability(input: {
+  readonly desktopManaged: boolean;
+  readonly launcherManaged: boolean;
+  readonly standaloneManaged?: boolean | undefined;
+}): ServerSelfUpdateCapability | null {
+  if (input.desktopManaged) return "desktop-managed" as const;
+  return input.launcherManaged || input.standaloneManaged === true
+    ? ("boot-service" as const)
+    : null;
+}`,
+    );
+    selfUpdSrc = selfUpdSrc.replace(
+      `  const capability: ServerSelfUpdateCapability | null =
+    serverConfig.mode === "desktop" ? "desktop-managed" : launcher.managed ? "boot-service" : null;`,
+      `  const standaloneInstallDir = yield* detectStandaloneT3mInstallDir({
+    desktopManaged: serverConfig.mode === "desktop",
+    launcherManaged: launcher.managed,
+  });
+  const capability: ServerSelfUpdateCapability | null = resolveServerSelfUpdateCapability({
+    desktopManaged: serverConfig.mode === "desktop",
+    launcherManaged: launcher.managed,
+    standaloneManaged: standaloneInstallDir !== null,
+  });`,
+    );
+    selfUpdSrc = selfUpdSrc.replace(
+      `    const launcherProtocol = launcher.protocol;
+    if (capability === null || launcherProtocol === undefined) {
+      return yield* failWith(
+        "Remote updates require the T3 Code background service. Run \`t3 service install\` on the server machine.",
+      );
+    }`,
+      `    const launcherProtocol = launcher.protocol;
+    if (
+      capability === null ||
+      (launcherProtocol === undefined && standaloneInstallDir === null)
+    ) {
+      return yield* failWith(
+        "Remote updates require the T3M systemd service or T3 background service.",
+      );
+    }`,
+    );
+    selfUpdSrc = selfUpdSrc.replace(
+      `        validate: (runtime) =>
+          runStagedServicePreflight({
+            runner,
+            runtime,
+            targetVersion,
+            databasePath: serverConfig.dbPath,
+            launcherProtocol,
+          }),`,
+      `        validate: (runtime) =>
+          launcherProtocol !== undefined
+            ? runStagedServicePreflight({
+                runner,
+                runtime,
+                targetVersion,
+                databasePath: serverConfig.dbPath,
+                launcherProtocol,
+              })
+            : runner
+                .run({
+                  command: runtime.entryPath,
+                  args: ["--version"],
+                  timeout: Duration.seconds(20),
+                })
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new PinnedRuntimeInstallError({
+                        step: "validating staged T3M standalone binary",
+                        cause,
+                      }),
+                  ),
+                  Effect.filterOrFail(
+                    (res) => res.code === 0 && res.stdout.includes(targetVersion),
+                    (res) =>
+                      new PinnedRuntimeInstallError({
+                        step: "validating staged T3M standalone binary",
+                        exitCode: Number(res.code),
+                      }),
+                  ),
+                  Effect.asVoid,
+                ),`,
+    );
+    selfUpdSrc = selfUpdSrc.replace(
+      `      if (input.stageOnly === true) {
+        yield* Ref.set(inFlight, false);
+        return { targetVersion, method: "boot-service" as const };
+      }
+      yield* reportProgress("installing");`,
+      `      if (input.stageOnly === true) {
+        yield* Ref.set(inFlight, false);
+        return { targetVersion, method: "boot-service" as const };
+      }
+      yield* reportProgress("installing");
+      if (launcherProtocol === undefined && standaloneInstallDir !== null) {
+        const runtimeDir = path.join(serverConfig.baseDir, "runtime");
+        yield* fs.makeDirectory(runtimeDir, { recursive: true }).pipe(Effect.ignore);
+        yield* DesktopUpdateMarker.publish(
+          path.join(runtimeDir, DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE),
+        ).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.ignore({ log: true }));
+        yield* fs
+          .writeFileString(path.join(runtimeDir, DESKTOP_UPDATE_RESTART_MARKER_FILE), \`\${targetVersion}\\n\`)
+          .pipe(Effect.ignore);
+        const swapScript = [
+          "set -eu",
+          'SRC_DIR="$1"',
+          'DST_DIR="$2"',
+          'VER="$3"',
+          'NEXT_DIR="\${DST_DIR}.next"',
+          'PREV_DIR="\${DST_DIR}.prev"',
+          'rm -rf "$NEXT_DIR" "$PREV_DIR"',
+          'cp -a "$SRC_DIR" "$NEXT_DIR"',
+          'chmod +x "$NEXT_DIR/t3" 2>/dev/null || true',
+          'ln -sf t3 "$NEXT_DIR/t3m"',
+          'printf "%s\\\\n" "$VER" > "$NEXT_DIR/.install-complete"',
+          'if [ -d "$DST_DIR" ]; then mv "$DST_DIR" "$PREV_DIR"; fi',
+          'mv "$NEXT_DIR" "$DST_DIR" || { if [ -d "$PREV_DIR" ]; then mv "$PREV_DIR" "$DST_DIR"; fi; exit 1; }',
+          'rm -rf "$PREV_DIR"',
+          'rm -rf "$SRC_DIR" 2>/dev/null || true',
+          'UNIT_FILE="$HOME/.config/systemd/user/t3m.service"',
+          'if [ -f "$UNIT_FILE" ] && [ ! -L "$UNIT_FILE" ]; then sed -i "s|^Description=.*|Description=T3M Server (Stardust Edition v\${VER})|" "$UNIT_FILE" 2>/dev/null || true; fi',
+          'UID_NUM="$(id -u)"',
+          'export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$UID_NUM}"',
+          'export DBUS_SESSION_BUS_ADDRESS="\${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"',
+          "if command -v systemd-run >/dev/null 2>&1 && systemctl --user is-active --quiet t3m.service 2>/dev/null; then",
+          '  systemd-run --user --collect /bin/sh -c "sleep 0.8; systemctl --user daemon-reload >/dev/null 2>&1 || true; systemctl --user restart t3m.service" >/dev/null 2>&1 || (sleep 0.8; systemctl --user restart t3m.service 2>/dev/null || kill -TERM "$PPID" 2>/dev/null || true) >/dev/null 2>&1 </dev/null &',
+          "else",
+          '  (sleep 0.8; systemctl --user daemon-reload >/dev/null 2>&1 || true; systemctl --user restart t3m.service 2>/dev/null || kill -TERM "$PPID" 2>/dev/null || true) >/dev/null 2>&1 </dev/null &',
+          "fi",
+        ].join("\\n");
+        yield* Effect.uninterruptible(
+          runner
+            .run({
+              command: "/bin/sh",
+              args: ["-c", swapScript, "t3m-self-update", paths.versionDir, standaloneInstallDir, targetVersion],
+              timeout: Duration.minutes(2),
+            })
+            .pipe(
+              Effect.mapError((cause) =>
+                failWith("Could not swap and restart the standalone T3M service.", cause),
+              ),
+              Effect.filterOrFail(
+                (res) => res.code === 0,
+                (res) =>
+                  failWith(
+                    \`Standalone T3M update activation exited with code \${String(res.code)}: \${res.stderr.trim()}\`,
+                  ),
+              ),
+              Effect.tap(() => onHandoffAccepted()),
+            ),
+        );
+        const standaloneUpdateId = \`t3m-\${targetVersion}\`;
+        yield* Effect.logInfo("Standalone T3M server update installed; restarting t3m.service.", {
+          updateId: standaloneUpdateId,
+          targetVersion,
+          installDir: standaloneInstallDir,
+        });
+        return { targetVersion, method: "boot-service" as const, updateId: standaloneUpdateId };
+      }`,
+    );
+    writeText(selfUpdRel, selfUpdSrc);
+  }
+  assertIncludes(selfUpdSrc, "detectStandaloneT3mInstallDir", selfUpdRel);
+
+  const srvEnvRel = "apps/server/src/environment/ServerEnvironment.ts";
+  let srvEnvSrc = readText(srvEnvRel);
+  if (!srvEnvSrc.includes("detectStandaloneT3mInstallDir")) {
+    srvEnvSrc = srvEnvSrc.replace(
+      'import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";',
+      'import {\n  detectStandaloneT3mInstallDir,\n  resolveServerSelfUpdateCapability,\n} from "../cloud/selfUpdate.ts";',
+    );
+    srvEnvSrc = srvEnvSrc.replace(
+      `  const serverSelfUpdate = resolveServerSelfUpdateCapability({
+    desktopManaged: serverConfig.mode === "desktop",
+    launcherManaged: launcher.managed,
+  });`,
+      `  const standaloneInstallDir = yield* detectStandaloneT3mInstallDir({
+    desktopManaged: serverConfig.mode === "desktop",
+    launcherManaged: launcher.managed,
+  });
+  const serverSelfUpdate = resolveServerSelfUpdateCapability({
+    desktopManaged: serverConfig.mode === "desktop",
+    launcherManaged: launcher.managed,
+    standaloneManaged: standaloneInstallDir !== null,
+  });`,
+    );
+    writeText(srvEnvRel, srvEnvSrc);
+  }
+  assertIncludes(srvEnvSrc, "detectStandaloneT3mInstallDir", srvEnvRel);
+
+  // 3e. apps/web/src/versionSkew.ts -> Direct T3M 1.13.x semver comparison + official 0.1.x compat + enable remote self-update
+  const skewRel = "apps/web/src/versionSkew.ts";
+  let skewSrc = readText(skewRel);
+  if (!skewSrc.includes("function isStardustVersion")) {
+    if (!skewSrc.includes("function toOfficialCompatVersion")) {
+      skewSrc = skewSrc.replace(
+        "export function resolveVersionMismatch(",
+        `function isStardustVersion(version: string): boolean {
+  return /^1\\.\\d+\\.\\d+(?:[-+].*)?$/.test(version.trim());
+}
+
+function toOfficialCompatVersion(version: string): string {
   const m = /^1\\.(\\d+)\\.\\d+(?:[-+].*)?$/.exec(version.trim());
   return m ? \`0.1.\${m[1]}\` : version;
 }
 
-`;
-    src = src.replace(
-      "export function resolveVersionMismatch(",
-      `${helper}export function resolveVersionMismatch(`,
+export function resolveVersionMismatch(`,
+      );
+    } else {
+      skewSrc = skewSrc.replace(
+        "function toOfficialCompatVersion(version: string): string {",
+        `function isStardustVersion(version: string): boolean {
+  return /^1\\.\\d+\\.\\d+(?:[-+].*)?$/.test(version.trim());
+}
+
+function toOfficialCompatVersion(version: string): string {`,
+      );
+    }
+    skewSrc = skewSrc.replace(
+      /  const normalizedClientVersion = normalizeVersion\([^\n]+\);\r?\n  const normalizedServerVersion = normalizeVersion\(serverVersion\);/,
+      `  const rawClientVersion = normalizeVersion(clientVersion);
+  const normalizedServerVersion = normalizeVersion(serverVersion);
+  const normalizedClientVersion =
+    rawClientVersion &&
+    normalizedServerVersion &&
+    isStardustVersion(rawClientVersion) &&
+    !isStardustVersion(normalizedServerVersion)
+      ? toOfficialCompatVersion(rawClientVersion)
+      : rawClientVersion;`,
     );
-    src = src.replace(
-      "const normalizedClientVersion = normalizeVersion(clientVersion);",
-      "const normalizedClientVersion = normalizeVersion(clientVersion ? toOfficialCompatVersion(clientVersion) : clientVersion);",
-    );
-    src = src.replace(
+    skewSrc = skewSrc.replace(
       /export function resolveServerSelfUpdateCapability\([\s\S]*?\): ServerSelfUpdateCapability \| null \{\r?\n  return [^\n]+\r?\n\}/,
-      `export function resolveServerSelfUpdateCapability(\n  _serverConfig: Pick<ServerConfig, "environment"> | null | undefined,\n): ServerSelfUpdateCapability | null {\n  return null;\n}`,
+      `export function resolveServerSelfUpdateCapability(\n  serverConfig: Pick<ServerConfig, "environment"> | null | undefined,\n): ServerSelfUpdateCapability | null {\n  return serverConfig?.environment.capabilities.serverSelfUpdate ?? null;\n}`,
     );
-    writeText(rel, src);
+    writeText(skewRel, skewSrc);
   }
-  assertIncludes(src, "toOfficialCompatVersion", rel);
-}
+  assertIncludes(skewSrc, "function isStardustVersion", skewRel);
+  assertIncludes(skewSrc, "serverConfig?.environment.capabilities.serverSelfUpdate ?? null", skewRel);
 
-{
-  const rel = "apps/web/src/components/sidebar/useUpdateEverything.ts";
-  let src = readText(rel);
-  if (!src.includes("// stardust: remote server updates suppressed")) {
-    src = src.replace(
-      /const \{ targets: servers, skipped \} = channelSwitch\r?\n\s*\? collectChannelSwitchTargets\(machines, channelSwitch, resolve\)\r?\n\s*: collectServerUpdateTargets\(machines, targetVersion, resolve\);/,
-      `// stardust: remote server updates suppressed\n  void channelSwitch;\n  void targetVersion;\n  void collectChannelSwitchTargets;\n  void collectServerUpdateTargets;\n  const { targets: servers, skipped } = { targets: [] as ReturnType<typeof collectServerUpdateTargets>["targets"], skipped: [] as ReturnType<typeof collectServerUpdateTargets>["skipped"] };`,
+  // 3f. apps/web/src/components/sidebar/useUpdateEverything.ts -> Enable unified Local + Remote Cloud T3M updates
+  const ueRel = "apps/web/src/components/sidebar/useUpdateEverything.ts";
+  let ueSrc = readText(ueRel);
+  if (ueSrc.includes("// stardust: remote server updates suppressed")) {
+    ueSrc = ueSrc.replace(
+      /\/\/ stardust: remote server updates suppressed[\s\S]*?const \{ targets: servers, skipped \} = [^\n]+;/,
+      `const { targets: servers, skipped } = channelSwitch\n    ? collectChannelSwitchTargets(machines, channelSwitch, resolve)\n    : collectServerUpdateTargets(machines, targetVersion, resolve);`,
     );
-    writeText(rel, src);
   }
-  assertIncludes(src, "stardust: remote server updates suppressed", rel);
-}
+  if (!ueSrc.includes("// stardust: keep CLI provider updates separate")) {
+    ueSrc = ueSrc.replace(
+      "const UPDATE_RESTART_DELAY_MS = 5_000;",
+      "const UPDATE_RESTART_DELAY_MS = 1_500;",
+    );
+    ueSrc = ueSrc.replace(
+      "  const providers = channelSwitch ? { machines: [], updateAll: async () => [] } : providerUpdates;",
+      "  // stardust: keep CLI provider updates separate in SidebarProviderUpdatePill so T3M one-click update updates Local + Cloud T3M directly\n  void providerUpdates;\n  const providers = { machines: [] as typeof providerUpdates.machines, updateAll: async () => [] };",
+    );
+    writeText(ueRel, ueSrc);
+  }
+  assertIncludes(ueSrc, "collectServerUpdateTargets(machines, targetVersion, resolve)", ueRel);
+  assertIncludes(ueSrc, "const UPDATE_RESTART_DELAY_MS = 1_500;", ueRel);
 
-{
-  const rel = "apps/web/src/components/sidebar/SidebarUpdatePill.tsx";
-  let src = readText(rel);
-  if (!src.includes("stardust: suppress remote server update capsule")) {
-    src = src.replace(
+  // 3g. apps/web/src/components/sidebar/SidebarUpdatePill.tsx -> Restore live UpdateEverything progress capsule
+  const pillRel = "apps/web/src/components/sidebar/SidebarUpdatePill.tsx";
+  let pillSrc = readText(pillRel);
+  if (pillSrc.includes("stardust: suppress remote server update capsule")) {
+    pillSrc = pillSrc.replace(
+      /\/\/ stardust: suppress remote server update capsule\r?\n\s*void useUpdateEverythingRun;\r?\n\s*const run = null as UpdateEverythingRun \| null;/,
       "const run = useUpdateEverythingRun();",
-      "// stardust: suppress remote server update capsule\n  void useUpdateEverythingRun;\n  const run = null as UpdateEverythingRun | null;",
     );
-    writeText(rel, src);
+    writeText(pillRel, pillSrc);
   }
-  assertIncludes(src, "stardust: suppress remote server update capsule", rel);
+  assertIncludes(pillSrc, "const run = useUpdateEverythingRun();", pillRel);
 }
 
 // ---------------------------------------------------------------------------
@@ -2046,6 +2360,685 @@ function countMarkdownWords(text: string | null | undefined): number | null {
     writeText(attRel, attSrc);
   }
   assertIncludes(attSrc, 'aria-label="Markdown 视图模式"', attRel);
+}
+
+// ---------------------------------------------------------------------------
+// 7h. v1.13.15 UX & Reliability Enhancements:
+//     - Always-visible ScrollToEndButton ("滚动到最新一步 / Scroll to end")
+//     - Full video playback controls on inline workspace video preview cards
+//     - Per-response top & bottom collapse/expand + ChatHeader 全部折叠/全部展开
+//     - Reliable Windows bottom-right toast notification click-to-jump + foreground reveal
+// ---------------------------------------------------------------------------
+{
+  // 7h-1. apps/web/src/components/chat/TimelineOverlays.tsx -> isAtEnd styling on ScrollToEndButton
+  const ovRel = "apps/web/src/components/chat/TimelineOverlays.tsx";
+  let ovSrc = readText(ovRel);
+  if (!ovSrc.includes("readonly isAtEnd?:")) {
+    ovSrc = ovSrc.replace(
+      'import { Button } from "../ui/button";',
+      'import { cn } from "~/lib/utils";\nimport { Button } from "../ui/button";',
+    );
+    ovSrc = ovSrc.replace(
+      `export function ScrollToEndButton(props: {
+  readonly bottom: number;
+  readonly summary: string | null;
+  readonly onScrollToEnd: () => void;
+}) {`,
+      `export function ScrollToEndButton(props: {
+  readonly bottom: number;
+  readonly summary: string | null;
+  readonly isAtEnd?: boolean | undefined;
+  readonly onScrollToEnd: () => void;
+}) {`,
+    );
+    ovSrc = ovSrc.replace(
+      '        className="pointer-events-auto"',
+      '        className={cn("pointer-events-auto transition-opacity duration-150", props.isAtEnd && "opacity-75 hover:opacity-100")}',
+    );
+    writeText(ovRel, ovSrc);
+  }
+  assertIncludes(ovSrc, "readonly isAtEnd?:", ovRel);
+
+  // 7h-2. apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx -> Always-visible ScrollToEndButton
+  const roRel = "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx";
+  let roSrc = readText(roRel);
+  if (roSrc.includes("{follow.showScrollToBottom ? (")) {
+    roSrc = roSrc.replace(
+      `        {follow.showScrollToBottom ? (
+          <ScrollToEndButton
+            summary={null}
+            bottom={4}
+            onScrollToEnd={() => follow.scrollToEnd(true)}
+          />
+        ) : null}`,
+      `        {items.length > 0 ? (
+          <ScrollToEndButton
+            summary={null}
+            bottom={4}
+            isAtEnd={!follow.showScrollToBottom}
+            onScrollToEnd={() => follow.scrollToEnd(true)}
+          />
+        ) : null}`,
+    );
+    writeText(roRel, roSrc);
+  }
+  assertIncludes(roSrc, "isAtEnd={!follow.showScrollToBottom}", roRel);
+
+  // 7h-3. apps/web/src/components/ChatView.tsx -> Always-visible ScrollToEndButton + assistantMessages for ChatHeader
+  const cvRel = "apps/web/src/components/ChatView.tsx";
+  let cvSrc = readText(cvRel);
+  if (!cvSrc.includes("const headerAssistantMessages = useMemo(")) {
+    assertIncludes(cvSrc, "  const scrollToEndSummary =", cvRel);
+    cvSrc = cvSrc.replace(
+      "  const scrollToEndSummary =",
+      `  const headerAssistantMessages = useMemo(
+    () =>
+      timelineEntries.flatMap((entry) =>
+        entry.message.role === "assistant" &&
+        !entry.message.streaming &&
+        entry.message.text.trim().length > 0
+          ? [{ id: entry.message.id, createdAt: entry.message.createdAt }]
+          : [],
+      ),
+    [timelineEntries],
+  );
+  const scrollToEndSummary =`,
+    );
+    assertIncludes(cvSrc, "              rightPanelOpen={inlineRightPanelOwnsTitleBar}", cvRel);
+    cvSrc = cvSrc.replace(
+      "              rightPanelOpen={inlineRightPanelOwnsTitleBar}",
+      "              rightPanelOpen={inlineRightPanelOwnsTitleBar}\n              assistantMessages={headerAssistantMessages}",
+    );
+    cvSrc = cvSrc.replace(
+      `              {showScrollToBottom && !isThreadFindActive && (
+                <ScrollToEndButton
+                  bottom={scrollToEndClearance + 4}
+                  summary={scrollToEndSummary}
+                  onScrollToEnd={() => scrollToEnd(true)}
+                />
+              )}`,
+      `              {!isDraftHeroState &&
+                !threadDetailLoading &&
+                (timelineEntries.length > 0 || hasThreadNow) && (
+                  <ScrollToEndButton
+                    bottom={scrollToEndClearance + 4}
+                    summary={scrollToEndSummary}
+                    isAtEnd={!showScrollToBottom}
+                    onScrollToEnd={() => scrollToEnd(true)}
+                  />
+                )}`,
+    );
+    writeText(cvRel, cvSrc);
+  }
+  assertIncludes(cvSrc, "headerAssistantMessages", cvRel);
+  assertIncludes(cvSrc, "isAtEnd={!showScrollToBottom}", cvRel);
+
+  // 7h-4. apps/web/src/components/chat/ChatMarkdownMedia.tsx -> Full video playback controls on StardustMediaFileLinkCard
+  const mediaRel = "apps/web/src/components/chat/ChatMarkdownMedia.tsx";
+  let mediaSrc = readText(mediaRel);
+  if (!mediaSrc.includes("block max-h-80 w-full bg-black object-contain")) {
+    mediaSrc = mediaSrc.replace(
+      '      className="my-1.5 mr-2 inline-flex max-w-[min(100%,19.5rem)] flex-col overflow-hidden rounded-xl border border-border/65 bg-card/65 align-top shadow-xs transition-colors duration-150 hover:border-border"',
+      `      className={cn(
+        "my-1.5 mr-2 inline-flex flex-col overflow-hidden rounded-xl border border-border/65 bg-card/65 align-top shadow-xs transition-colors duration-150 hover:border-border",
+        props.kind === "video"
+          ? "w-[min(100%,30rem)] max-w-full"
+          : "max-w-[min(100%,19.5rem)]",
+      )}`,
+    );
+    mediaSrc = mediaSrc.replace(
+      `      ) : props.kind === "video" ? (
+        <span className="relative flex max-h-56 items-center justify-center overflow-hidden bg-black/45">
+          <video
+            src={src}
+            controls
+            preload="metadata"
+            onError={() => setDecodeFailed(true)}
+            className="block max-h-56 w-auto max-w-full object-contain"
+          />
+        </span>`,
+      `      ) : props.kind === "video" ? (
+        <span className="relative flex max-h-80 w-full items-center justify-center overflow-hidden bg-black">
+          <video
+            src={src}
+            controls
+            playsInline
+            preload="metadata"
+            onError={() => setDecodeFailed(true)}
+            className="block max-h-80 w-full bg-black object-contain"
+          />
+        </span>`,
+    );
+    mediaSrc = mediaSrc.replace(
+      'title="收起工作区图片预览（可在顶部栏「预览图」随时重新开启）"',
+      'title="收起工作区图片/视频直接预览（可在顶部栏「预览图」随时重新开启）"',
+    );
+    writeText(mediaRel, mediaSrc);
+  }
+  assertIncludes(mediaSrc, "w-[min(100%,30rem)]", mediaRel);
+  assertIncludes(mediaSrc, "block max-h-80 w-full bg-black object-contain", mediaRel);
+
+  // 7h-5. apps/web/src/components/chat/TimelineAssistantRows.tsx -> Per-response top & bottom collapse/expand controls
+  const assistRel = "apps/web/src/components/chat/TimelineAssistantRows.tsx";
+  let assistSrc = readText(assistRel);
+  if (!assistSrc.includes("summarizeCollapsedAssistantText")) {
+    assistSrc = assistSrc.replace(
+      'import { GitForkIcon, ReplyIcon } from "lucide-react";',
+      'import { ChevronDownIcon, ChevronUpIcon, GitForkIcon, ReplyIcon } from "lucide-react";\nimport {\n  isAssistantResponseCollapsed,\n  setAssistantResponseCollapsed,\n  useThreadResponseCollapseState,\n} from "../sidebar/stardustCategories";',
+    );
+    const collapseHelpers = `function summarizeCollapsedAssistantText(text: string): {
+  readonly preview: string;
+  readonly countLabel: string;
+} {
+  const cleaned = text
+    .replace(/\`\`\`[\\s\\S]*?\`\`\`/g, " [代码块] ")
+    .replace(/!\\[[^\\]]*\\]\\([^)]*\\)/g, " [媒体] ")
+    .replace(/\\[([^\\]]+)\\]\\([^)]*\\)/g, "$1")
+    .replace(/^[#>\\-*+\\s]+/gm, " ")
+    .replace(/[\`*_~]/g, "")
+    .replace(/\\s+/g, " ")
+    .trim();
+  const preview = cleaned ? (cleaned.length > 96 ? \`\${cleaned.slice(0, 96)}…\` : cleaned) : "已折叠回答内容";
+  const charCount = text.trim().length;
+  return {
+    preview,
+    countLabel: \`\${charCount.toLocaleString()} 字\`,
+  };
+}
+
+function toggleAssistantCollapseFromBottom(
+  threadKey: string,
+  messageId: string,
+  nextCollapsed: boolean,
+): void {
+  const rowEl =
+    typeof document !== "undefined"
+      ? document.querySelector<HTMLElement>(
+          \`[data-message-role="assistant"][data-message-id="\${CSS.escape(messageId)}"]\`,
+        )
+      : null;
+  const scroller = rowEl?.closest<HTMLElement>(".overflow-y-auto, [data-timeline-viewport]");
+  const wasScrolledPastTop =
+    nextCollapsed && rowEl && scroller
+      ? rowEl.getBoundingClientRect().top < scroller.getBoundingClientRect().top
+      : false;
+  setAssistantResponseCollapsed(threadKey, messageId, nextCollapsed);
+  if (wasScrolledPastTop && rowEl) {
+    requestAnimationFrame(() => {
+      rowEl.scrollIntoView({ block: "nearest" });
+    });
+  }
+}
+
+`;
+    assistSrc = assistSrc.replace(
+      "export function AssistantTimelineRow(",
+      `${collapseHelpers}export function AssistantTimelineRow(`,
+    );
+    assistSrc = assistSrc.replace(
+      `  const messageText =
+    text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
+
+  return (
+    <>
+      <div className="relative min-w-0 px-1 py-0.5">
+        <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        <div data-thread-find-text="true">
+          <AssistantCitationSource
+            messageId={row.message.id}
+            {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+            itemKey={row.id}
+            request={ctx.citationRequest}
+            listRef={ctx.listRef}
+          >
+            <ChatMarkdown
+              text={messageText}
+              renderInsights
+              cwd={ctx.markdownCwd}
+              agentDirectories={() =>
+                ctx.threadRef && row.projectedItem
+                  ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
+                  : []
+              }
+              threadRef={ctx.threadRef ?? undefined}
+              isStreaming={Boolean(row.message.streaming)}
+              streamingId={row.message.id}
+              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
+              skills={ctx.skills}
+              headingLevelOffset={MESSAGE_HEADING_LEVEL}
+              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+              onRunShellCommand={ctx.onRunShellCommand}
+              onImageExpand={ctx.onImageExpand}
+            />
+          </AssistantCitationSource>
+        </div>
+        {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (`,
+      `  const messageText =
+    text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
+  const collapseThreadKey = ctx.threadRef
+    ? \`\${ctx.threadRef.environmentId}:\${ctx.threadRef.threadId}\`
+    : \`\${ctx.activeThreadEnvironmentId}:readonly\`;
+  const collapseState = useThreadResponseCollapseState(collapseThreadKey);
+  const hasCollapsibleText = Boolean(text && text.trim().length > 0);
+  const forceExpanded =
+    Boolean(ctx.findActive) || ctx.citationRequest?.messageId === row.message.id;
+  const isCollapsed =
+    hasCollapsibleText &&
+    !forceExpanded &&
+    isAssistantResponseCollapsed(
+      collapseState,
+      row.message.id,
+      row.message.createdAt,
+      Boolean(row.message.streaming),
+    );
+  const collapsedSummary = isCollapsed ? summarizeCollapsedAssistantText(messageText) : null;
+
+  return (
+    <>
+      <div className="relative min-w-0 px-1 py-0.5">
+        <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        {hasCollapsibleText && !isCollapsed ? (
+          <div className="mb-1 flex items-center gap-2 select-none">
+            <button
+              type="button"
+              onClick={() => setAssistantResponseCollapsed(collapseThreadKey, row.message.id, true)}
+              title="折叠收起这条回答"
+              className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border border-border/55 bg-muted/30 px-1.5 text-[11px] font-medium text-muted-foreground transition-colors duration-150 hover:border-border hover:bg-muted/65 hover:text-foreground active:scale-[0.98]"
+            >
+              <ChevronUpIcon className="size-3 shrink-0" aria-hidden />
+              <span>收起回答</span>
+            </button>
+          </div>
+        ) : null}
+        {isCollapsed && collapsedSummary ? (
+          <div className="my-0.5 flex min-w-0 items-center gap-2 rounded-lg border border-border/65 bg-muted/30 px-2.5 py-1.5 text-xs select-none transition-colors duration-150 hover:border-border hover:bg-muted/50">
+            <button
+              type="button"
+              onClick={() => setAssistantResponseCollapsed(collapseThreadKey, row.message.id, false)}
+              title="展开完整回答内容"
+              className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 text-[11px] font-medium text-foreground/90 transition-colors duration-150 hover:bg-primary/18 active:scale-[0.98]"
+            >
+              <ChevronDownIcon className="size-3 shrink-0 text-primary" aria-hidden />
+              <span>展开回答</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAssistantResponseCollapsed(collapseThreadKey, row.message.id, false)}
+              title="点击展开完整回答"
+              className="min-w-0 flex-1 cursor-pointer truncate text-left text-xs text-muted-foreground hover:text-foreground"
+            >
+              {collapsedSummary.preview}
+            </button>
+            <span className="shrink-0 text-[11px] text-muted-foreground/75 tabular-nums">
+              {collapsedSummary.countLabel}
+            </span>
+          </div>
+        ) : (
+          <div data-thread-find-text="true">
+            <AssistantCitationSource
+              messageId={row.message.id}
+              {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+              itemKey={row.id}
+              request={ctx.citationRequest}
+              listRef={ctx.listRef}
+            >
+              <ChatMarkdown
+                text={messageText}
+                renderInsights
+                cwd={ctx.markdownCwd}
+                agentDirectories={() =>
+                  ctx.threadRef && row.projectedItem
+                    ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
+                    : []
+                }
+                threadRef={ctx.threadRef ?? undefined}
+                isStreaming={Boolean(row.message.streaming)}
+                streamingId={row.message.id}
+                lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
+                skills={ctx.skills}
+                headingLevelOffset={MESSAGE_HEADING_LEVEL}
+                onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+                onRunShellCommand={ctx.onRunShellCommand}
+                onImageExpand={ctx.onImageExpand}
+              />
+            </AssistantCitationSource>
+          </div>
+        )}
+        {!isCollapsed && !row.showAssistantMeta && !row.message.streaming && hasCollapsibleText ? (
+          <div className="mt-1.5 flex items-center select-none">
+            <button
+              type="button"
+              onClick={() =>
+                toggleAssistantCollapseFromBottom(collapseThreadKey, row.message.id, true)
+              }
+              title="折叠收起这条回答"
+              className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border border-border/55 bg-muted/30 px-1.5 text-[11px] font-medium text-muted-foreground transition-colors duration-150 hover:border-border hover:bg-muted/65 hover:text-foreground active:scale-[0.98]"
+            >
+              <ChevronUpIcon className="size-3 shrink-0" aria-hidden />
+              <span>收起回答</span>
+            </button>
+          </div>
+        ) : null}
+        {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (`,
+    );
+    assistSrc = assistSrc.replace(
+      `  const ctx = use(TimelineRowCtx);
+  const m = useMessages();
+
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
+        alwaysVisible
+          ? "opacity-100"
+          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
+        className,
+      )}
+    >`,
+      `  const ctx = use(TimelineRowCtx);
+  const m = useMessages();
+  const collapseThreadKey = ctx.threadRef
+    ? \`\${ctx.threadRef.environmentId}:\${ctx.threadRef.threadId}\`
+    : \`\${ctx.activeThreadEnvironmentId}:readonly\`;
+  const collapseState = useThreadResponseCollapseState(collapseThreadKey);
+  const hasMetaCollapsibleText = Boolean(message.text && message.text.trim().length > 0);
+  const isMetaCollapsed =
+    hasMetaCollapsibleText &&
+    !ctx.findActive &&
+    ctx.citationRequest?.messageId !== message.id &&
+    isAssistantResponseCollapsed(
+      collapseState,
+      message.id,
+      message.createdAt,
+      Boolean(message.streaming),
+    );
+
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
+        alwaysVisible || !message.streaming
+          ? "opacity-95 hover:opacity-100"
+          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
+        className,
+      )}
+    >`,
+    );
+    assistSrc = assistSrc.replace(
+      `          {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}
+        </SharedTooltipTrigger>
+      )}
+    </div>`,
+      `          {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}
+        </SharedTooltipTrigger>
+      )}
+      {!message.streaming && hasMetaCollapsibleText ? (
+        <button
+          type="button"
+          onClick={() =>
+            toggleAssistantCollapseFromBottom(collapseThreadKey, message.id, !isMetaCollapsed)
+          }
+          title={isMetaCollapsed ? "展开这条回答" : "折叠收起这条回答"}
+          className={cn(
+            "inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors duration-150 select-none active:scale-[0.98]",
+            isMetaCollapsed
+              ? "border-primary/25 bg-primary/10 text-foreground/90 hover:bg-primary/18"
+              : "border-border/55 bg-muted/30 text-muted-foreground hover:border-border hover:bg-muted/65 hover:text-foreground",
+          )}
+        >
+          {isMetaCollapsed ? (
+            <>
+              <ChevronDownIcon className="size-3 shrink-0 text-primary" aria-hidden />
+              <span>展开回答</span>
+            </>
+          ) : (
+            <>
+              <ChevronUpIcon className="size-3 shrink-0" aria-hidden />
+              <span>收起回答</span>
+            </>
+          )}
+        </button>
+      ) : null}
+    </div>`,
+    );
+    writeText(assistRel, assistSrc);
+  }
+  assertIncludes(assistSrc, "summarizeCollapsedAssistantText", assistRel);
+  assertIncludes(assistSrc, "toggleAssistantCollapseFromBottom", assistRel);
+
+  // 7h-6. apps/web/src/components/chat/ChatHeader.tsx -> Global 全部折叠 / 全部展开 button
+  const hdrRel = "apps/web/src/components/chat/ChatHeader.tsx";
+  let hdrSrc = readText(hdrRel);
+  if (!hdrSrc.includes("collapseAllAssistantResponses")) {
+    hdrSrc = hdrSrc.replace(
+      'import { ChevronDownIcon, EyeOffIcon, ImageIcon } from "lucide-react";',
+      'import {\n  ChevronDownIcon,\n  ChevronsDownUpIcon,\n  ChevronsUpDownIcon,\n  EyeOffIcon,\n  ImageIcon,\n} from "lucide-react";',
+    );
+    hdrSrc = hdrSrc.replace(
+      `import {
+  toggleInlineMediaPreviewEnabled,
+  useInlineMediaPreviewEnabled,
+} from "../sidebar/stardustCategories";`,
+      `import {
+  collapseAllAssistantResponses,
+  expandAllAssistantResponses,
+  isAssistantResponseCollapsed,
+  toggleInlineMediaPreviewEnabled,
+  useInlineMediaPreviewEnabled,
+  useThreadResponseCollapseState,
+} from "../sidebar/stardustCategories";`,
+    );
+    hdrSrc = hdrSrc.replace(
+      "  onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;\n}",
+      `  onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  assistantMessages?:
+    | ReadonlyArray<{ readonly id: string; readonly createdAt: string }>
+    | undefined;
+}`,
+    );
+    hdrSrc = hdrSrc.replace(
+      "  onOpenProjectSettings,\n  onFindInThread,\n}: ChatHeaderProps) {",
+      "  onOpenProjectSettings,\n  onFindInThread,\n  assistantMessages,\n}: ChatHeaderProps) {",
+    );
+    hdrSrc = hdrSrc.replace(
+      "  const inlineMediaPreviewEnabled = useInlineMediaPreviewEnabled();",
+      `  const inlineMediaPreviewEnabled = useInlineMediaPreviewEnabled();
+  const collapseThreadKey = \`\${activeThreadEnvironmentId}:\${activeThreadId}\`;
+  const collapseState = useThreadResponseCollapseState(collapseThreadKey);
+  const hasAssistantResponses = (assistantMessages?.length ?? 0) > 0;
+  const allResponsesCollapsed = hasAssistantResponses
+    ? assistantMessages!.every((item) =>
+        isAssistantResponseCollapsed(collapseState, item.id, item.createdAt, false),
+      )
+    : collapseState.collapsedBeforeMs > 0;`,
+    );
+    hdrSrc = hdrSrc.replace(
+      '        <span className="hidden sm:inline">预览图</span>\n      </SharedTooltipTrigger>',
+      `        <span className="hidden sm:inline">预览图</span>
+      </SharedTooltipTrigger>
+      {hasAssistantResponses || collapseState.collapsedBeforeMs > 0 ? (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-pressed={allResponsesCollapsed}
+              aria-label={allResponsesCollapsed ? "全部展开本会话所有回答" : "全部折叠本会话所有回答"}
+              onClick={() => {
+                if (allResponsesCollapsed) {
+                  expandAllAssistantResponses(collapseThreadKey);
+                } else {
+                  collapseAllAssistantResponses(
+                    collapseThreadKey,
+                    assistantMessages?.map((item) => item.id),
+                  );
+                }
+              }}
+              className={cn(
+                "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors duration-150 select-none [-webkit-app-region:no-drag] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]",
+                allResponsesCollapsed
+                  ? "border-primary/25 bg-primary/10 text-foreground/90 hover:bg-primary/16"
+                  : "border-border/60 bg-muted/35 text-muted-foreground hover:bg-muted/65 hover:text-foreground",
+              )}
+            />
+          }
+          label={
+            allResponsesCollapsed
+              ? "当前已折叠全部回答 · 点击一键展开本会话所有回答"
+              : "一键折叠收起本会话所有回答（新生成的回答仍默认展开）"
+          }
+        >
+          {allResponsesCollapsed ? (
+            <ChevronsUpDownIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
+          ) : (
+            <ChevronsDownUpIcon className="size-3.5 shrink-0" aria-hidden />
+          )}
+          <span className="hidden sm:inline">{allResponsesCollapsed ? "全部展开" : "全部折叠"}</span>
+        </SharedTooltipTrigger>
+      ) : null}`,
+    );
+    writeText(hdrRel, hdrSrc);
+  }
+  assertIncludes(hdrSrc, "collapseAllAssistantResponses", hdrRel);
+  assertIncludes(hdrSrc, '"全部展开" : "全部折叠"', hdrRel);
+
+  // 7h-7. apps/web/src/components/ThreadNotificationCoordinator.tsx & apps/desktop/src/electron/ElectronWindow.ts -> Reliable Windows Toast Click-to-Jump
+  const notifRel = "apps/web/src/components/ThreadNotificationCoordinator.tsx";
+  let notifSrc = readText(notifRel);
+  if (!notifSrc.includes("const liveNotifications = new Set<Notification>();")) {
+    notifSrc = notifSrc.replace(
+      "  const watched = new Map<EnvironmentId, WatchedEnvironment>();",
+      "  const watched = new Map<EnvironmentId, WatchedEnvironment>();\n  // Pin live Notification instances so V8 GC never drops click listeners before user clicks Windows toast.\n  const liveNotifications = new Set<Notification>();",
+    );
+    notifSrc = notifSrc.replace(
+      `  const trackNotification = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    notification: Notification,
+  ) => {
+    pending.get(notification.tag)?.notification.close();
+    pending.set(notification.tag, { environmentId, threadId, notification });
+    setNotificationBadge(pending.size);
+  };`,
+      `  const trackNotification = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    notification: Notification,
+  ) => {
+    const prev = pending.get(notification.tag);
+    if (prev && prev.notification !== notification) {
+      liveNotifications.delete(prev.notification);
+      prev.notification.close();
+    }
+    liveNotifications.add(notification);
+    const release = () => {
+      liveNotifications.delete(notification);
+    };
+    notification.addEventListener("close", release, { once: true });
+    notification.addEventListener("error", release, { once: true });
+    pending.set(notification.tag, { environmentId, threadId, notification });
+    setNotificationBadge(pending.size);
+  };`,
+    );
+    notifSrc = notifSrc.replace(
+      `  const closeOpenedThreadToasts = () => {
+    const { environmentId, threadId } = activeThread();
+    if (environmentId === undefined || threadId === undefined) return;
+    const opened = threadKey({ environmentId, threadId });
+    closeToasts((key) => key === opened);
+  };`,
+      `  const closeOpenedThreadToasts = () => {
+    const { environmentId, threadId } = activeThread();
+    if (environmentId === undefined || threadId === undefined) return;
+    const opened = threadKey({ environmentId, threadId });
+    closeToasts((key) => key === opened);
+    const count = pending.size;
+    for (const [tag, entry] of pending) {
+      if (threadKey(entry) !== opened) continue;
+      liveNotifications.delete(entry.notification);
+      entry.notification.close();
+      pending.delete(tag);
+    }
+    if (count !== pending.size) setNotificationBadge(pending.size);
+  };
+  // On Windows, clicking a corner toast often delivers WM_ACTIVATE / window focus right BEFORE
+  // Chromium dispatches notification.onclick. Closing unread other-thread notifications on focus
+  // aborts the click callback before router.navigate runs! Only clear badge & active-thread toast.
+  const handleWindowFocus = () => {
+    setNotificationBadge(0);
+    closeOpenedThreadToasts();
+  };`,
+    );
+    notifSrc = notifSrc.replace(
+      `        // Windows drops clicks after a toast moves into Notification Center.
+        requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
+      });
+      trackNotification(environmentId, thread.id, notification);
+      notification.addEventListener("click", () => {
+        notification.close();
+        window.focus();
+        void window.desktopBridge?.revealWindow().catch(() => undefined);
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId, threadId: thread.id },
+        });
+      });`,
+      `        // Windows drops clicks after a toast moves into Notification Center; keep all actionable alerts interactive.
+        requireInteraction: isWindowsPlatform(navigator.platform),
+      });
+      trackNotification(environmentId, thread.id, notification);
+      notification.addEventListener("click", () => {
+        liveNotifications.delete(notification);
+        if (pending.get(notification.tag)?.notification === notification) {
+          pending.delete(notification.tag);
+          setNotificationBadge(pending.size);
+        }
+        void window.desktopBridge?.revealWindow().catch(() => undefined);
+        window.focus();
+        void router
+          .navigate({
+            to: "/$environmentId/$threadId",
+            params: { environmentId, threadId: thread.id },
+          })
+          .finally(() => {
+            notification.close();
+          });
+      });`,
+    );
+    notifSrc = notifSrc.replace(
+      '      window.addEventListener("focus", clearPending);\n      stops.push(() => {\n        unsubscribeBadgeClear?.();\n        window.removeEventListener("focus", clearPending);',
+      '      window.addEventListener("focus", handleWindowFocus);\n      stops.push(() => {\n        unsubscribeBadgeClear?.();\n        window.removeEventListener("focus", handleWindowFocus);',
+    );
+    writeText(notifRel, notifSrc);
+  }
+  assertIncludes(notifSrc, "const liveNotifications = new Set<Notification>();", notifRel);
+  assertIncludes(notifSrc, 'window.addEventListener("focus", handleWindowFocus);', notifRel);
+
+  const ewRel = "apps/desktop/src/electron/ElectronWindow.ts";
+  let ewSrc = readText(ewRel);
+  if (ewSrc.includes('const captureReveal = platform === "win32" && captureRevealWindows.delete(window.id);')) {
+    ewSrc = ewSrc.replace(
+      '          const captureReveal = platform === "win32" && captureRevealWindows.delete(window.id);',
+      `          // Always run full Win32 foreground activation on revealWindow (including toast clicks & tray restore).
+          captureRevealWindows.delete(window.id);
+          const captureReveal = platform === "win32";`,
+    );
+    ewSrc = ewSrc.replace(
+      `              if (!window.isDestroyed()) {
+                await activateWindowsForeground(window.getNativeWindowHandle());
+              }`,
+      `              if (!window.isDestroyed()) {
+                await activateWindowsForeground(window.getNativeWindowHandle()).catch(() => {
+                  if (!window.isDestroyed() && !window.isAlwaysOnTop()) {
+                    window.setAlwaysOnTop(true);
+                    window.focus();
+                    window.setAlwaysOnTop(false);
+                  }
+                });
+              }`,
+    );
+    writeText(ewRel, ewSrc);
+  }
+  assertIncludes(ewSrc, 'const captureReveal = platform === "win32";', ewRel);
 }
 
 // ---------------------------------------------------------------------------

@@ -57,6 +57,7 @@ import {
   UNSORTED_CATEGORY_ID,
   useCollapsedCategories,
   usePinnedSectionCollapsed,
+  useSidebarNoAutoLocate,
   useStardustCategorySettings,
   useThreadCategoryOverrides,
 } from "./stardustCategories";

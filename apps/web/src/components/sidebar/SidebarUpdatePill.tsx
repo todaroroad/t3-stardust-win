@@ -242,9 +242,7 @@ function SidebarUpdateControl() {
   const everything = useUpdateEverything(localUpdateVersion);
   const checkProviderUpdates = useCheckProviderUpdates();
   const runsEverything = everything.hasUpdates && !isDownloading;
-  // stardust: suppress remote server update capsule
-  void useUpdateEverythingRun;
-  const run = null as UpdateEverythingRun | null;
+  const run = useUpdateEverythingRun();
   const isRunningEverything = run !== null;
   const showCheckIcon = shouldShowDesktopUpdateCheckIcon({
     isAnimationLatched: isCheckAnimationLatched,

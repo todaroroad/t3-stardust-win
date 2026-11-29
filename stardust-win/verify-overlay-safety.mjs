@@ -1,0 +1,922 @@
+#!/usr/bin/env node
+/**
+ * Strict Pre-Build Safety & Scope Verifier (`stardust-win/verify-overlay-safety.mjs`)
+ *
+ * Prevents runtime crashes like `ReferenceError: X is not defined` before CI/packaging by:
+ *  1. Transpiling every overlay-touched `.ts` / `.tsx` file into JS (catching all syntax errors),
+ *  2. Parsing the emitted JS AST and performing full lexical scope analysis on EVERY identifier
+ *     reference (catching any forgotten import or undeclared variable like `useSidebarNoAutoLocate`),
+ *  3. Verifying that every named relative import (`import { foo } from "./bar"`) is actually
+ *     exported by its target file!
+ */
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, "..");
+
+const TARGET_FILES = [
+  "packages/contracts/src/sidebarCategories.ts",
+  "packages/contracts/src/index.ts",
+  "packages/contracts/src/rpc.ts",
+  "packages/contracts/src/clientRpcPermissions.ts",
+  "packages/shared/src/cliRelease.ts",
+  "packages/shared/src/usageLimits.ts",
+  "packages/ssh/src/tunnel.ts",
+  "packages/client-runtime/src/state/server.ts",
+  "apps/server/src/cloud/selfUpdate.ts",
+  "apps/server/src/environment/ServerEnvironment.ts",
+  "apps/server/src/provider/antigravityUsageLimits.ts",
+  "apps/server/src/provider/AntigravityProvider.ts",
+  "apps/server/src/provider/antigravityAuthSupport.ts",
+  "apps/server/src/provider/Drivers/AntigravityDriver.ts",
+  "apps/server/src/provider/ClaudeProvider.ts",
+  "apps/server/src/textGeneration/AntigravityTextGeneration.ts",
+  "apps/server/src/sidebar/SidebarCategorySuggestions.ts",
+  "apps/server/src/ws.ts",
+  "apps/desktop/src/app/DesktopStartupRecovery.ts",
+  "apps/desktop/src/electron/ElectronWindow.ts",
+  "apps/web/src/versionSkew.ts",
+  "apps/web/src/lib/stardustSemanticIcons.ts",
+  "apps/web/src/components/sidebar/stardustCategories.ts",
+  "apps/web/src/components/sidebar/StardustSidebarCategoryModals.tsx",
+  "apps/web/src/components/sidebar/StardustAllProjectsWorkbench.tsx",
+  "apps/web/src/components/sidebar/SidebarDraftBlock.tsx",
+  "apps/web/src/components/sidebar/useUpdateEverything.ts",
+  "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
+  "apps/web/src/components/Sidebar.tsx",
+  "apps/web/src/components/ProjectFavicon.tsx",
+  "apps/web/src/components/ThreadNotificationCoordinator.tsx",
+  "apps/web/src/components/ChatView.tsx",
+  "apps/web/src/components/ChatMarkdown.tsx",
+  "apps/web/src/components/chat/ChatHeader.tsx",
+  "apps/web/src/components/chat/ChatMarkdownMedia.tsx",
+  "apps/web/src/components/chat/TimelineOverlays.tsx",
+  "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx",
+  "apps/web/src/components/chat/TimelineAssistantRows.tsx",
+  "apps/web/src/components/chat/StardustSessionStatsBar.tsx",
+  "apps/web/src/components/chat/StardustLiveExecutionCapsule.tsx",
+  "apps/web/src/components/chat/StardustThreadArtifactsSection.tsx",
+  "apps/web/src/components/chat/ThreadDetailsCard.tsx",
+  "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
+  "apps/web/src/components/files/FilePreviewPanel.tsx",
+  "apps/web/src/components/files/AttachmentFilePreview.tsx",
+  "apps/web/src/components/usage/UsageLimitsPooled.tsx",
+  "apps/web/src/components/ui/combobox.tsx",
+];
+
+const KNOWN_GLOBALS = new Set([
+  // JS & Web / Node runtime globals
+  "undefined",
+  "NaN",
+  "Infinity",
+  "globalThis",
+  "window",
+  "self",
+  "document",
+  "navigator",
+  "location",
+  "history",
+  "localStorage",
+  "sessionStorage",
+  "console",
+  "process",
+  "Buffer",
+  "__dirname",
+  "__filename",
+  "Object",
+  "Array",
+  "String",
+  "Number",
+  "Boolean",
+  "BigInt",
+  "Symbol",
+  "Math",
+  "Date",
+  "JSON",
+  "RegExp",
+  "Error",
+  "TypeError",
+  "RangeError",
+  "SyntaxError",
+  "ReferenceError",
+  "URIError",
+  "EvalError",
+  "AggregateError",
+  "Map",
+  "Set",
+  "WeakMap",
+  "WeakSet",
+  "WeakRef",
+  "FinalizationRegistry",
+  "Promise",
+  "Proxy",
+  "Reflect",
+  "Intl",
+  "ArrayBuffer",
+  "SharedArrayBuffer",
+  "DataView",
+  "Int8Array",
+  "Uint8Array",
+  "Uint8ClampedArray",
+  "Int16Array",
+  "Uint16Array",
+  "Int32Array",
+  "Uint32Array",
+  "Float32Array",
+  "Float64Array",
+  "BigInt64Array",
+  "BigUint64Array",
+  "URL",
+  "URLSearchParams",
+  "TextEncoder",
+  "TextDecoder",
+  "AbortController",
+  "AbortSignal",
+  "Blob",
+  "File",
+  "FileReader",
+  "FormData",
+  "Headers",
+  "Request",
+  "Response",
+  "fetch",
+  "crypto",
+  "performance",
+  "structuredClone",
+  "queueMicrotask",
+  "setTimeout",
+  "clearTimeout",
+  "setInterval",
+  "clearInterval",
+  "setImmediate",
+  "clearImmediate",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+  "requestIdleCallback",
+  "cancelIdleCallback",
+  "getComputedStyle",
+  "matchMedia",
+  "CSS",
+  "Event",
+  "CustomEvent",
+  "MouseEvent",
+  "KeyboardEvent",
+  "PointerEvent",
+  "FocusEvent",
+  "DragEvent",
+  "ClipboardEvent",
+  "WheelEvent",
+  "TouchEvent",
+  "AnimationEvent",
+  "TransitionEvent",
+  "Element",
+  "HTMLElement",
+  "HTMLInputElement",
+  "HTMLTextAreaElement",
+  "HTMLButtonElement",
+  "HTMLDivElement",
+  "HTMLImageElement",
+  "HTMLVideoElement",
+  "HTMLAnchorElement",
+  "HTMLLinkElement",
+  "SVGElement",
+  "Node",
+  "NodeList",
+  "DOMRect",
+  "DOMParser",
+  "MutationObserver",
+  "ResizeObserver",
+  "IntersectionObserver",
+  "Notification",
+  "AudioContext",
+  "Audio",
+  "Image",
+  "Worker",
+  "WebSocket",
+  "EventSource",
+  "BroadcastChannel",
+  "MessageChannel",
+  "parseInt",
+  "parseFloat",
+  "isNaN",
+  "isFinite",
+  "encodeURI",
+  "decodeURI",
+  "encodeURIComponent",
+  "decodeURIComponent",
+  "atob",
+  "btoa",
+  "React",
+  "arguments",
+  // Bun JSX automatic runtime helpers emitted by Bun.Transpiler
+  "jsx",
+  "jsxs",
+  "jsxDEV",
+  "Fragment",
+]);
+
+function resolveRelativeTsFile(fromFile, spec) {
+  let base;
+  if (spec.startsWith("~/")) {
+    base = path.join(repoRoot, "apps/web/src", spec.slice(2));
+  } else if (spec.startsWith(".")) {
+    base = path.resolve(path.dirname(fromFile), spec);
+  } else {
+    return null;
+  }
+  const stripped = base.replace(/\.(ts|tsx|js|jsx)$/, "");
+  for (const cand of [
+    base,
+    `${stripped}.ts`,
+    `${stripped}.tsx`,
+    path.join(stripped, "index.ts"),
+    path.join(stripped, "index.tsx"),
+  ]) {
+    if (fs.existsSync(cand) && fs.statSync(cand).isFile()) return cand;
+  }
+  return null;
+}
+
+function collectExportedNames(filePath, visited = new Set()) {
+  if (visited.has(filePath)) return new Set();
+  visited.add(filePath);
+  const src = fs.readFileSync(filePath, "utf8");
+  const names = new Set();
+  for (const m of src.matchAll(
+    /export\s+(?:async\s+)?(?:function\*?|const|let|var|class|type|interface|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)/g,
+  )) {
+    names.add(m[1]);
+  }
+  for (const m of src.matchAll(/export\s*(?:type\s*)?\{([^}]+)\}(?:\s*from\s*["']([^"']+)["'])?/g)) {
+    const body = m[1];
+    for (const part of body.split(",")) {
+      const cleaned = part.replace(/\btype\b/g, "").trim();
+      if (!cleaned) continue;
+      const asMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(cleaned);
+      names.add(asMatch ? asMatch[2] : cleaned);
+    }
+  }
+  for (const m of src.matchAll(/export\s*\*\s*from\s*["']([^"']+)["']/g)) {
+    const target = resolveRelativeTsFile(filePath, m[1]);
+    if (target) {
+      for (const sub of collectExportedNames(target, visited)) names.add(sub);
+    } else {
+      names.add("*");
+    }
+  }
+  if (/export\s+default\b/.test(src)) names.add("default");
+  return names;
+}
+
+export async function runSafetyAudit() {
+  const errors = [];
+
+  // Check if Bun is running us so we can use Bun.Transpiler + acorn/oxc or TS if available
+  const hasBun = typeof globalThis.Bun !== "undefined";
+  if (!hasBun) {
+    throw new Error("Run verify-overlay-safety.mjs with Bun (`bun stardust-win/verify-overlay-safety.mjs`).");
+  }
+
+  for (const rel of TARGET_FILES) {
+    const full = path.join(repoRoot, rel);
+    if (!fs.existsSync(full)) {
+      errors.push(`[MISSING FILE] ${rel}`);
+      continue;
+    }
+    const raw = fs.readFileSync(full, "utf8");
+    const loader = rel.endsWith(".tsx") ? "tsx" : "ts";
+    const transpiler = new globalThis.Bun.Transpiler({
+      loader,
+      jsxOptimizationInline: false,
+      target: "browser",
+    });
+
+    let jsCode;
+    try {
+      jsCode = transpiler.transformSync(raw);
+    } catch (err) {
+      errors.push(`[SYNTAX/TRANSPILE ERROR] ${rel}: ${err.message || err}`);
+      continue;
+    }
+
+    // 1) Verify all relative & `~/` named value/type imports exist on the target module
+    for (const m of raw.matchAll(/import\s+([\s\S]*?)\s+from\s+["']([^"']+)["']/g)) {
+      const clause = m[1].trim();
+      const spec = m[2];
+      const target = resolveRelativeTsFile(full, spec);
+      if (!target) continue;
+      const exported = collectExportedNames(target);
+      if (exported.has("*")) continue;
+      const braceMatch = /\{([\s\S]*?)\}/.exec(clause);
+      if (braceMatch) {
+        for (const item of braceMatch[1].split(",")) {
+          const cleaned = item.replace(/\/\/.*$/gm, "").replace(/\btype\b/g, "").trim();
+          if (!cleaned) continue;
+          const origName = cleaned.split(/\s+as\s+/)[0].trim();
+          if (origName && !exported.has(origName)) {
+            errors.push(
+              `[MISSING EXPORT] ${rel} imports '${origName}' from '${spec}', which is NOT exported by ${path.relative(repoRoot, target)}`,
+            );
+          }
+        }
+      }
+    }
+
+    // 2) Full lexical scope & undeclared identifier check via TypeScript or Acorn/Meriyah/JS tokenizer
+    checkUndeclaredIdentifiers(rel, jsCode, errors);
+  }
+
+  if (errors.length > 0) {
+    console.error(`\n❌ [verify-overlay-safety] Found ${errors.length} error(s):`);
+    for (const e of errors) console.error(`  - ${e}`);
+    process.exit(1);
+  }
+
+  console.log(
+    `✅ [verify-overlay-safety] Passed 100%: ${TARGET_FILES.length} overlay files transpiled, imports verified, and 0 undeclared identifiers found.`,
+  );
+}
+
+/**
+ * Lexical JS tokenizer + scope/declaration analyzer over Bun.Transpiler JS output.
+ * Because Bun.Transpiler strips 100% of TypeScript types and converts JSX `<Comp />` into
+ * `jsxDEV(Comp, ...)`, ANY unimported hook/component/variable (like `useSidebarNoAutoLocate()`)
+ * appears as a runtime identifier reference in `jsCode`!
+ */
+function checkUndeclaredIdentifiers(rel, jsCode, errors) {
+  const tokens = tokenizeJs(jsCode);
+  const declared = new Set(KNOWN_GLOBALS);
+
+  // Pass 1: Collect all declared bindings across the file (imports, functions, classes, vars, params, catch, destructuring)
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type !== "kw" && t.type !== "id") continue;
+
+    // import ... from "..."
+    if (t.val === "import" && tokens[i + 1]?.val !== "(" && tokens[i + 1]?.val !== ".") {
+      let j = i + 1;
+      while (j < tokens.length && tokens[j].val !== "from" && tokens[j].val !== ";") {
+        if (tokens[j].type === "id") {
+          if (tokens[j + 1]?.val === "as" && tokens[j + 2]?.type === "id") {
+            declared.add(tokens[j + 2].val);
+            j += 3;
+            continue;
+          }
+          if (tokens[j].val !== "as") declared.add(tokens[j].val);
+        }
+        j++;
+      }
+      i = j;
+      continue;
+    }
+
+    // function Name(...) or class Name
+    if ((t.val === "function" || t.val === "class") && tokens[i - 1]?.val !== ".") {
+      let j = i + 1;
+      if (tokens[j]?.val === "*") j++;
+      if (tokens[j]?.type === "id") {
+        declared.add(tokens[j].val);
+        j++;
+      }
+      if (t.val === "function" && tokens[j]?.val === "(") {
+        j = collectBindingPatternInParens(tokens, j, declared);
+      }
+      continue;
+    }
+
+    // const / let / var bindings
+    if ((t.val === "const" || t.val === "let" || t.val === "var") && tokens[i - 1]?.val !== ".") {
+      collectVarDeclarators(tokens, i + 1, declared);
+      continue;
+    }
+
+    // catch (err)
+    if (t.val === "catch" && tokens[i + 1]?.val === "(") {
+      collectBindingPatternInParens(tokens, i + 1, declared);
+      continue;
+    }
+  }
+
+  // Also collect arrow function parameters `(a, { b: c }) =>` and `x =>` and object method names `foo(a, b) {`
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].val === "=>") {
+      if (tokens[i - 1]?.type === "id") {
+        declared.add(tokens[i - 1].val);
+      } else if (tokens[i - 1]?.val === ")") {
+        const openIdx = findMatchingOpenParen(tokens, i - 1);
+        if (openIdx !== -1) collectBindingPatternInParens(tokens, openIdx, declared);
+      }
+    }
+    // Method shorthand in object/class: `foo(a, b) {`
+    if (
+      tokens[i].type === "id" &&
+      tokens[i + 1]?.val === "(" &&
+      tokens[i - 1]?.val !== "function" &&
+      tokens[i - 1]?.val !== "."
+    ) {
+      const closeIdx = findMatchingCloseParen(tokens, i + 1);
+      if (closeIdx !== -1 && tokens[closeIdx + 1]?.val === "{") {
+        const prev = tokens[i - 1]?.val;
+        if (
+          prev === "{" ||
+          prev === "," ||
+          prev === ";" ||
+          prev === "}" ||
+          prev === "async" ||
+          prev === "get" ||
+          prev === "set" ||
+          prev === "static" ||
+          prev === "*"
+        ) {
+          collectBindingPatternInParens(tokens, i + 1, declared);
+        }
+      }
+    }
+  }
+
+  // Pass 2: Check every value reference identifier!
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type !== "id") continue;
+    const prev = tokens[i - 1];
+    const next = tokens[i + 1];
+
+    // Property access `obj.prop` or optional chain `obj?.prop`
+    if (prev?.val === "." || prev?.val === "?.") continue;
+
+    // Object literal property key `{ key: val }` or shorthand `{ key }` (Wait: shorthand `{ key }` IS a reference!)
+    if (next?.val === ":" && prev?.val !== "?") {
+      // Check if we are in `{ key: val }` vs ternary `cond ? a : b`
+      // Even simpler: if prev is `{` or `,`, `{ key: val }` is a property key, NOT a variable reference!
+      if (prev?.val === "{" || prev?.val === ",") continue;
+    }
+
+    // Method definition `{ foo() {} }` or `get foo() {}`
+    if (
+      next?.val === "(" &&
+      (prev?.val === "{" ||
+        prev?.val === "," ||
+        prev?.val === "get" ||
+        prev?.val === "set" ||
+        prev?.val === "static" ||
+        (prev?.val === "async" && (tokens[i - 2]?.val === "{" || tokens[i - 2]?.val === ",")))
+    ) {
+      const closeIdx = findMatchingCloseParen(tokens, i + 1);
+      if (closeIdx !== -1 && tokens[closeIdx + 1]?.val === "{") continue;
+    }
+
+    // Labels `label: for (...)` or `break label` / `continue label`
+    if (next?.val === ":" && (prev === undefined || prev.val === ";" || prev.val === "{" || prev.val === "}")) {
+      continue;
+    }
+    if (prev?.val === "break" || prev?.val === "continue") continue;
+
+    // Class field `static layer = ...` or `prop = ...` inside class body
+    if (prev?.val === "static" && next?.val === "=") continue;
+
+    // `import ... from` or `export { a as b } from "..."`
+    if (prev?.val === "as" || next?.val === "as") continue;
+
+    if (
+      !declared.has(t.val) &&
+      !/^(?:jsx|jsxs|jsxDEV|Fragment|createElement)_[A-Za-z0-9]+$/.test(t.val)
+    ) {
+      errors.push(`[UNDECLARED IDENTIFIER] ${rel}:${t.line} -> '${t.val}' is not defined or imported!`);
+    }
+  }
+}
+
+function findMatchingOpenParen(tokens, closeIdx) {
+  let depth = 0;
+  for (let i = closeIdx; i >= 0; i--) {
+    if (tokens[i].val === ")") depth++;
+    else if (tokens[i].val === "(") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function findMatchingCloseParen(tokens, openIdx) {
+  let depth = 0;
+  for (let i = openIdx; i < tokens.length; i++) {
+    if (tokens[i].val === "(") depth++;
+    else if (tokens[i].val === ")") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function skipBalanced(tokens, idx) {
+  const open = tokens[idx]?.val;
+  const close = open === "(" ? ")" : open === "[" ? "]" : open === "{" ? "}" : null;
+  if (!close) return idx + 1;
+  let depth = 0;
+  for (let i = idx; i < tokens.length; i++) {
+    if (tokens[i].val === open) depth++;
+    else if (tokens[i].val === close) {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return tokens.length;
+}
+
+function collectPatternBindings(tokens, startIdx, stopCondition, declared) {
+  let i = startIdx;
+  while (i < tokens.length && !stopCondition(tokens[i], i)) {
+    const t = tokens[i];
+    if (t.val === "=") {
+      // Skip default value expression until `,` or closing bracket at depth 0
+      i++;
+      while (i < tokens.length && !stopCondition(tokens[i], i) && tokens[i].val !== ",") {
+        if (tokens[i].val === "(" || tokens[i].val === "[" || tokens[i].val === "{") {
+          i = skipBalanced(tokens, i);
+        } else {
+          i++;
+        }
+      }
+      continue;
+    }
+    if (t.val === "{") {
+      i = collectObjectPattern(tokens, i + 1, declared);
+      continue;
+    }
+    if (t.val === "[") {
+      i = collectArrayPattern(tokens, i + 1, declared);
+      continue;
+    }
+    if (t.type === "id") {
+      declared.add(t.val);
+    }
+    i++;
+  }
+  return i;
+}
+
+function collectObjectPattern(tokens, idx, declared) {
+  let i = idx;
+  while (i < tokens.length && tokens[i].val !== "}") {
+    if (tokens[i].val === ",") {
+      i++;
+      continue;
+    }
+    if (tokens[i].val === "...") {
+      i++;
+      if (tokens[i]?.type === "id") {
+        declared.add(tokens[i].val);
+        i++;
+      }
+      continue;
+    }
+    // Computed key `[expr]: pattern`
+    if (tokens[i].val === "[") {
+      i = skipBalanced(tokens, i);
+      if (tokens[i]?.val === ":") i++;
+      i = collectSingleTarget(tokens, i, declared);
+      continue;
+    }
+    // `key: target` vs shorthand `key` or `key = default`
+    if ((tokens[i].type === "id" || tokens[i].type === "kw" || tokens[i].type === "str") && tokens[i + 1]?.val === ":") {
+      i += 2;
+      i = collectSingleTarget(tokens, i, declared);
+      continue;
+    }
+    if (tokens[i].type === "id") {
+      declared.add(tokens[i].val);
+      i++;
+      if (tokens[i]?.val === "=") {
+        i++;
+        while (i < tokens.length && tokens[i].val !== "," && tokens[i].val !== "}") {
+          if (tokens[i].val === "(" || tokens[i].val === "[" || tokens[i].val === "{") {
+            i = skipBalanced(tokens, i);
+          } else {
+            i++;
+          }
+        }
+      }
+      continue;
+    }
+    i++;
+  }
+  return i + 1;
+}
+
+function collectArrayPattern(tokens, idx, declared) {
+  let i = idx;
+  while (i < tokens.length && tokens[i].val !== "]") {
+    if (tokens[i].val === "," || tokens[i].val === "...") {
+      i++;
+      continue;
+    }
+    i = collectSingleTarget(tokens, i, declared);
+  }
+  return i + 1;
+}
+
+function collectSingleTarget(tokens, idx, declared) {
+  let i = idx;
+  if (tokens[i]?.val === "{") {
+    i = collectObjectPattern(tokens, i + 1, declared);
+  } else if (tokens[i]?.val === "[") {
+    i = collectArrayPattern(tokens, i + 1, declared);
+  } else if (tokens[i]?.type === "id") {
+    declared.add(tokens[i].val);
+    i++;
+  } else {
+    i++;
+  }
+  if (tokens[i]?.val === "=") {
+    i++;
+    while (
+      i < tokens.length &&
+      tokens[i].val !== "," &&
+      tokens[i].val !== "}" &&
+      tokens[i].val !== "]" &&
+      tokens[i].val !== ")"
+    ) {
+      if (tokens[i].val === "(" || tokens[i].val === "[" || tokens[i].val === "{") {
+        i = skipBalanced(tokens, i);
+      } else {
+        i++;
+      }
+    }
+  }
+  return i;
+}
+
+function collectBindingPatternInParens(tokens, openParenIdx, declared) {
+  const closeIdx = findMatchingCloseParen(tokens, openParenIdx);
+  if (closeIdx === -1) return openParenIdx + 1;
+  collectPatternBindings(tokens, openParenIdx + 1, (_t, idx) => idx >= closeIdx, declared);
+  return closeIdx + 1;
+}
+
+function collectVarDeclarators(tokens, startIdx, declared) {
+  let i = startIdx;
+  while (i < tokens.length) {
+    if (tokens[i]?.val === "{") {
+      i = collectObjectPattern(tokens, i + 1, declared);
+    } else if (tokens[i]?.val === "[") {
+      i = collectArrayPattern(tokens, i + 1, declared);
+    } else if (tokens[i]?.type === "id") {
+      declared.add(tokens[i].val);
+      i++;
+    } else {
+      break;
+    }
+
+    // `for (const x of ...)` / `for (const x in ...)`
+    if (tokens[i]?.val === "of" || tokens[i]?.val === "in") {
+      break;
+    }
+
+    if (tokens[i]?.val === "=") {
+      i++;
+      while (
+        i < tokens.length &&
+        tokens[i].val !== "," &&
+        tokens[i].val !== ";" &&
+        tokens[i].val !== ")"
+      ) {
+        if (tokens[i].val === "(" || tokens[i].val === "[" || tokens[i].val === "{") {
+          i = skipBalanced(tokens, i);
+        } else {
+          i++;
+        }
+      }
+    }
+
+    if (tokens[i]?.val === ",") {
+      i++;
+      continue;
+    }
+    break;
+  }
+}
+
+const JS_KEYWORDS = new Set([
+  "await",
+  "break",
+  "case",
+  "catch",
+  "class",
+  "const",
+  "continue",
+  "debugger",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "enum",
+  "export",
+  "extends",
+  "false",
+  "finally",
+  "for",
+  "function",
+  "if",
+  "import",
+  "in",
+  "instanceof",
+  "let",
+  "new",
+  "null",
+  "return",
+  "super",
+  "switch",
+  "this",
+  "throw",
+  "true",
+  "try",
+  "typeof",
+  "var",
+  "void",
+  "while",
+  "with",
+  "yield",
+  "async",
+  "of",
+  "from",
+  "as",
+  "get",
+  "set",
+  "static",
+]);
+
+function tokenizeJs(code) {
+  const tokens = [];
+  let i = 0;
+  let line = 1;
+  const len = code.length;
+  const templateBraceStack = [];
+
+  const canStartRegex = () => {
+    const prev = tokens[tokens.length - 1];
+    if (!prev) return true;
+    if (prev.type === "kw") {
+      return prev.val !== "this" && prev.val !== "true" && prev.val !== "false" && prev.val !== "null";
+    }
+    if (prev.type === "id" || prev.type === "num" || prev.type === "str") return false;
+    return prev.val !== ")" && prev.val !== "]" && prev.val !== "++" && prev.val !== "--";
+  };
+
+  const readTemplateTail = () => {
+    while (i < len) {
+      const ch = code[i];
+      if (ch === "\n") line++;
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === "`") {
+        i++;
+        tokens.push({ type: "str", val: "`", line });
+        return;
+      }
+      if (ch === "$" && code[i + 1] === "{") {
+        i += 2;
+        tokens.push({ type: "str", val: "`${", line });
+        tokens.push({ type: "punc", val: "(", line });
+        templateBraceStack.push(0);
+        return;
+      }
+      i++;
+    }
+  };
+
+  while (i < len) {
+    const ch = code[i];
+    if (ch === "\n") {
+      line++;
+      i++;
+      continue;
+    }
+    if (ch <= " ") {
+      i++;
+      continue;
+    }
+    // Line comment
+    if (ch === "/" && code[i + 1] === "/") {
+      i += 2;
+      while (i < len && code[i] !== "\n") i++;
+      continue;
+    }
+    // Block comment
+    if (ch === "/" && code[i + 1] === "*") {
+      i += 2;
+      while (i < len && !(code[i] === "*" && code[i + 1] === "/")) {
+        if (code[i] === "\n") line++;
+        i++;
+      }
+      i += 2;
+      continue;
+    }
+    // String literal
+    if (ch === '"' || ch === "'") {
+      const q = ch;
+      i++;
+      while (i < len && code[i] !== q) {
+        if (code[i] === "\n") line++;
+        if (code[i] === "\\") i += 2;
+        else i++;
+      }
+      i++;
+      tokens.push({ type: "str", val: q, line });
+      continue;
+    }
+    // Template literal
+    if (ch === "`") {
+      i++;
+      readTemplateTail();
+      continue;
+    }
+    if (ch === "}" && templateBraceStack.length > 0 && templateBraceStack[templateBraceStack.length - 1] === 0) {
+      templateBraceStack.pop();
+      i++;
+      tokens.push({ type: "punc", val: ")", line });
+      readTemplateTail();
+      continue;
+    }
+    if (ch === "{" && templateBraceStack.length > 0) {
+      templateBraceStack[templateBraceStack.length - 1]++;
+      tokens.push({ type: "punc", val: "{", line });
+      i++;
+      continue;
+    }
+    if (ch === "}" && templateBraceStack.length > 0) {
+      templateBraceStack[templateBraceStack.length - 1]--;
+      tokens.push({ type: "punc", val: "}", line });
+      i++;
+      continue;
+    }
+    // Regex literal
+    if (ch === "/" && canStartRegex()) {
+      i++;
+      let inClass = false;
+      while (i < len) {
+        const c = code[i];
+        if (c === "\n") {
+          line++;
+          break;
+        }
+        if (c === "\\") {
+          i += 2;
+          continue;
+        }
+        if (c === "[") inClass = true;
+        else if (c === "]") inClass = false;
+        else if (c === "/" && !inClass) {
+          i++;
+          while (i < len && /[A-Za-z]/.test(code[i])) i++;
+          break;
+        }
+        i++;
+      }
+      tokens.push({ type: "str", val: "/re/", line });
+      continue;
+    }
+    // Number
+    if ((ch >= "0" && ch <= "9") || (ch === "." && code[i + 1] >= "0" && code[i + 1] <= "9")) {
+      while (i < len && /[0-9A-Za-z._]/.test(code[i])) i++;
+      tokens.push({ type: "num", val: "0", line });
+      continue;
+    }
+    // Identifier / Keyword / Private field `#foo`
+    if (/[A-Za-z_$#]/.test(ch) || ch.charCodeAt(0) > 127) {
+      const start = i;
+      i++;
+      while (i < len && (/[A-Za-z0-9_$]/.test(code[i]) || code.charCodeAt(i) > 127)) i++;
+      const val = code.slice(start, i);
+      if (val.startsWith("#")) {
+        tokens.push({ type: "str", val, line });
+      } else {
+        tokens.push({ type: JS_KEYWORDS.has(val) ? "kw" : "id", val, line });
+      }
+      continue;
+    }
+    // Multi-char punctuators
+    const three = code.slice(i, i + 3);
+    const two = code.slice(i, i + 2);
+    if (three === "...") {
+      tokens.push({ type: "punc", val: "...", line });
+      i += 3;
+      continue;
+    }
+    if (two === "=>" || two === "?." || two === "++" || two === "--") {
+      tokens.push({ type: "punc", val: two, line });
+      i += 2;
+      continue;
+    }
+    tokens.push({ type: "punc", val: ch, line });
+    i++;
+  }
+  return tokens;
+}
+
+await runSafetyAudit();

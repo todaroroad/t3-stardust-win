@@ -72,13 +72,25 @@ export function startThreadNotifications(
     { environmentId: EnvironmentId; threadId: ThreadId; notification: Notification }
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
+  // Pin live Notification instances so V8 GC never drops click listeners before user clicks Windows toast.
+  const liveNotifications = new Set<Notification>();
 
   const trackNotification = (
     environmentId: EnvironmentId,
     threadId: ThreadId,
     notification: Notification,
   ) => {
-    pending.get(notification.tag)?.notification.close();
+    const prev = pending.get(notification.tag);
+    if (prev && prev.notification !== notification) {
+      liveNotifications.delete(prev.notification);
+      prev.notification.close();
+    }
+    liveNotifications.add(notification);
+    const release = () => {
+      liveNotifications.delete(notification);
+    };
+    notification.addEventListener("close", release, { once: true });
+    notification.addEventListener("error", release, { once: true });
     pending.set(notification.tag, { environmentId, threadId, notification });
     setNotificationBadge(pending.size);
   };
@@ -106,6 +118,21 @@ export function startThreadNotifications(
     if (environmentId === undefined || threadId === undefined) return;
     const opened = threadKey({ environmentId, threadId });
     closeToasts((key) => key === opened);
+    const count = pending.size;
+    for (const [tag, entry] of pending) {
+      if (threadKey(entry) !== opened) continue;
+      liveNotifications.delete(entry.notification);
+      entry.notification.close();
+      pending.delete(tag);
+    }
+    if (count !== pending.size) setNotificationBadge(pending.size);
+  };
+  // On Windows, clicking a corner toast often delivers WM_ACTIVATE / window focus right BEFORE
+  // Chromium dispatches notification.onclick. Closing unread other-thread notifications on focus
+  // aborts the click callback before router.navigate runs! Only clear badge & active-thread toast.
+  const handleWindowFocus = () => {
+    setNotificationBadge(0);
+    closeOpenedThreadToasts();
   };
   // A notification shown before the tag filter turned on must not stay on screen. While hiding,
   // one whose thread left the live list (archived) cannot be judged, so it closes too.
@@ -214,18 +241,26 @@ export function startThreadNotifications(
         body: thread.title,
         tag: threadNotificationTag(environmentId, thread.id),
         silent: true,
-        // Windows drops clicks after a toast moves into Notification Center.
-        requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
+        // Windows drops clicks after a toast moves into Notification Center; keep all actionable alerts interactive.
+        requireInteraction: isWindowsPlatform(navigator.platform),
       });
       trackNotification(environmentId, thread.id, notification);
       notification.addEventListener("click", () => {
-        notification.close();
-        window.focus();
+        liveNotifications.delete(notification);
+        if (pending.get(notification.tag)?.notification === notification) {
+          pending.delete(notification.tag);
+          setNotificationBadge(pending.size);
+        }
         void window.desktopBridge?.revealWindow().catch(() => undefined);
-        void router.navigate({
-          to: "/$environmentId/$threadId",
-          params: { environmentId, threadId: thread.id },
-        });
+        window.focus();
+        void router
+          .navigate({
+            to: "/$environmentId/$threadId",
+            params: { environmentId, threadId: thread.id },
+          })
+          .finally(() => {
+            notification.close();
+          });
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.
@@ -400,10 +435,10 @@ export function startThreadNotifications(
     const stops: Array<() => void> = [];
     if (hasDesktopNotifications(nextMode)) {
       const unsubscribeBadgeClear = window.desktopBridge?.onNotificationBadgeClear(clearPending);
-      window.addEventListener("focus", clearPending);
+      window.addEventListener("focus", handleWindowFocus);
       stops.push(() => {
         unsubscribeBadgeClear?.();
-        window.removeEventListener("focus", clearPending);
+        window.removeEventListener("focus", handleWindowFocus);
         clearPending();
       });
     }

@@ -1,6 +1,7 @@
 import { T } from "gt-react";
 import { ChevronDownIcon, PaperclipIcon } from "lucide-react";
 
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 
 export function WorkspaceFileDropOverlay() {
@@ -27,6 +28,7 @@ export function WorkspaceFileDropOverlay() {
 export function ScrollToEndButton(props: {
   readonly bottom: number;
   readonly summary: string | null;
+  readonly isAtEnd?: boolean | undefined;
   readonly onScrollToEnd: () => void;
 }) {
   return (
@@ -38,7 +40,7 @@ export function ScrollToEndButton(props: {
         data-scroll-to-end="true"
         onPointerDown={(event) => event.preventDefault()}
         onClick={props.onScrollToEnd}
-        className="pointer-events-auto"
+        className={cn("pointer-events-auto transition-opacity duration-150", props.isAtEnd && "opacity-75 hover:opacity-100")}
         size="xs"
         variant="glass"
       >

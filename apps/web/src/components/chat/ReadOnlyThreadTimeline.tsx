@@ -132,10 +132,11 @@ export function ReadOnlyThreadTimeline(props: {
             footer={props.renderFooter?.(items) ?? null}
           />
         </SideThreadsOpenContext>
-        {follow.showScrollToBottom ? (
+        {items.length > 0 ? (
           <ScrollToEndButton
             summary={null}
             bottom={4}
+            isAtEnd={!follow.showScrollToBottom}
             onScrollToEnd={() => follow.scrollToEnd(true)}
           />
         ) : null}

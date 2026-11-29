@@ -288,7 +288,9 @@ export const make = Effect.gen(function* () {
             return;
           }
 
-          const captureReveal = platform === "win32" && captureRevealWindows.delete(window.id);
+          // Always run full Win32 foreground activation on revealWindow (including toast clicks & tray restore).
+          captureRevealWindows.delete(window.id);
+          const captureReveal = platform === "win32";
           const shellHostedForeground =
             captureReveal && (await isWindowsShellHostedForeground().catch(() => false));
 
@@ -330,7 +332,13 @@ export const make = Effect.gen(function* () {
                   .catch(() => false);
               }
               if (!window.isDestroyed()) {
-                await activateWindowsForeground(window.getNativeWindowHandle());
+                await activateWindowsForeground(window.getNativeWindowHandle()).catch(() => {
+                  if (!window.isDestroyed() && !window.isAlwaysOnTop()) {
+                    window.setAlwaysOnTop(true);
+                    window.focus();
+                    window.setAlwaysOnTop(false);
+                  }
+                });
               }
             }
           }

@@ -12,7 +12,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon, EyeOffIcon, ImageIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
+  EyeOffIcon,
+  ImageIcon,
+} from "lucide-react";
 import {
   memo,
   useEffect,
@@ -46,8 +52,12 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
+  collapseAllAssistantResponses,
+  expandAllAssistantResponses,
+  isAssistantResponseCollapsed,
   toggleInlineMediaPreviewEnabled,
   useInlineMediaPreviewEnabled,
+  useThreadResponseCollapseState,
 } from "../sidebar/stardustCategories";
 
 interface ChatHeaderProps {
@@ -63,6 +73,9 @@ interface ChatHeaderProps {
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  assistantMessages?:
+    | ReadonlyArray<{ readonly id: string; readonly createdAt: string }>
+    | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -88,9 +101,18 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  assistantMessages,
 }: ChatHeaderProps) {
   const gt = useGT();
   const inlineMediaPreviewEnabled = useInlineMediaPreviewEnabled();
+  const collapseThreadKey = `${activeThreadEnvironmentId}:${activeThreadId}`;
+  const collapseState = useThreadResponseCollapseState(collapseThreadKey);
+  const hasAssistantResponses = (assistantMessages?.length ?? 0) > 0;
+  const allResponsesCollapsed = hasAssistantResponses
+    ? assistantMessages!.every((item) =>
+        isAssistantResponseCollapsed(collapseState, item.id, item.createdAt, false),
+      )
+    : collapseState.collapsedBeforeMs > 0;
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
@@ -463,6 +485,45 @@ export const ChatHeader = memo(function ChatHeader({
         )}
         <span className="hidden sm:inline">预览图</span>
       </SharedTooltipTrigger>
+      {hasAssistantResponses || collapseState.collapsedBeforeMs > 0 ? (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-pressed={allResponsesCollapsed}
+              aria-label={allResponsesCollapsed ? "全部展开本会话所有回答" : "全部折叠本会话所有回答"}
+              onClick={() => {
+                if (allResponsesCollapsed) {
+                  expandAllAssistantResponses(collapseThreadKey);
+                } else {
+                  collapseAllAssistantResponses(
+                    collapseThreadKey,
+                    assistantMessages?.map((item) => item.id),
+                  );
+                }
+              }}
+              className={cn(
+                "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors duration-150 select-none [-webkit-app-region:no-drag] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]",
+                allResponsesCollapsed
+                  ? "border-primary/25 bg-primary/10 text-foreground/90 hover:bg-primary/16"
+                  : "border-border/60 bg-muted/35 text-muted-foreground hover:bg-muted/65 hover:text-foreground",
+              )}
+            />
+          }
+          label={
+            allResponsesCollapsed
+              ? "当前已折叠全部回答 · 点击一键展开本会话所有回答"
+              : "一键折叠收起本会话所有回答（新生成的回答仍默认展开）"
+          }
+        >
+          {allResponsesCollapsed ? (
+            <ChevronsUpDownIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
+          ) : (
+            <ChevronsDownUpIcon className="size-3.5 shrink-0" aria-hidden />
+          )}
+          <span className="hidden sm:inline">{allResponsesCollapsed ? "全部展开" : "全部折叠"}</span>
+        </SharedTooltipTrigger>
+      ) : null}
       <div
         aria-hidden
         data-header-drag-spacer

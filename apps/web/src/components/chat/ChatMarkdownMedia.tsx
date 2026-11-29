@@ -582,7 +582,12 @@ export const StardustMediaFileLinkCard = memo(function StardustMediaFileLinkCard
     <span
       data-markdown-copy={props.copyMarkdown}
       data-stardust-media-link-card={props.kind}
-      className="my-1.5 mr-2 inline-flex max-w-[min(100%,19.5rem)] flex-col overflow-hidden rounded-xl border border-border/65 bg-card/65 align-top shadow-xs transition-colors duration-150 hover:border-border"
+      className={cn(
+        "my-1.5 mr-2 inline-flex flex-col overflow-hidden rounded-xl border border-border/65 bg-card/65 align-top shadow-xs transition-colors duration-150 hover:border-border",
+        props.kind === "video"
+          ? "w-[min(100%,30rem)] max-w-full"
+          : "max-w-[min(100%,19.5rem)]",
+      )}
     >
       {src === null ? (
         <span
@@ -590,13 +595,14 @@ export const StardustMediaFileLinkCard = memo(function StardustMediaFileLinkCard
           className="block h-32 w-52 max-w-full animate-pulse bg-muted/40"
         />
       ) : props.kind === "video" ? (
-        <span className="relative flex max-h-56 items-center justify-center overflow-hidden bg-black/45">
+        <span className="relative flex max-h-80 w-full items-center justify-center overflow-hidden bg-black">
           <video
             src={src}
             controls
+            playsInline
             preload="metadata"
             onError={() => setDecodeFailed(true)}
-            className="block max-h-56 w-auto max-w-full object-contain"
+            className="block max-h-80 w-full bg-black object-contain"
           />
         </span>
       ) : (
@@ -623,7 +629,7 @@ export const StardustMediaFileLinkCard = memo(function StardustMediaFileLinkCard
         <span className="min-w-0 flex-1 truncate">{props.chip}</span>
         <button
           type="button"
-          title="收起工作区图片预览（可在顶部栏「预览图」随时重新开启）"
+          title="收起工作区图片/视频直接预览（可在顶部栏「预览图」随时重新开启）"
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();

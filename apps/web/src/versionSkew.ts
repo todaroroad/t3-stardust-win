@@ -46,6 +46,10 @@ function versionCore(version: string): string {
   return version.replace(/[-+].*$/, "");
 }
 
+function isStardustVersion(version: string): boolean {
+  return /^1\.\d+\.\d+(?:[-+].*)?$/.test(version.trim());
+}
+
 function toOfficialCompatVersion(version: string): string {
   const m = /^1\.(\d+)\.\d+(?:[-+].*)?$/.exec(version.trim());
   return m ? `0.1.${m[1]}` : version;
@@ -56,8 +60,15 @@ export function resolveVersionMismatch(
   clientVersion: string = APP_VERSION,
   resolve: MessageResolver = m,
 ): VersionMismatch | null {
-  const normalizedClientVersion = normalizeVersion(clientVersion ? toOfficialCompatVersion(clientVersion) : clientVersion);
+  const rawClientVersion = normalizeVersion(clientVersion);
   const normalizedServerVersion = normalizeVersion(serverVersion);
+  const normalizedClientVersion =
+    rawClientVersion &&
+    normalizedServerVersion &&
+    isStardustVersion(rawClientVersion) &&
+    !isStardustVersion(normalizedServerVersion)
+      ? toOfficialCompatVersion(rawClientVersion)
+      : rawClientVersion;
   if (!normalizedClientVersion || !normalizedServerVersion) {
     return null;
   }
@@ -95,9 +106,9 @@ export function resolveServerConfigVersionMismatch(
 }
 
 export function resolveServerSelfUpdateCapability(
-  _serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
+  serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
 ): ServerSelfUpdateCapability | null {
-  return null;
+  return serverConfig?.environment.capabilities.serverSelfUpdate ?? null;
 }
 
 export function supportsDesktopAppUpdate(

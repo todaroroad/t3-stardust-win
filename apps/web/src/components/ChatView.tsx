@@ -3352,6 +3352,17 @@ export default function ChatView(props: ChatViewProps) {
         message.inputIntent === "queued_turn" &&
         !serverProjection?.messages.some((committed) => committed.id === message.id),
     );
+  const headerAssistantMessages = useMemo(
+    () =>
+      timelineEntries.flatMap((entry) =>
+        entry.message.role === "assistant" &&
+        !entry.message.streaming &&
+        entry.message.text.trim().length > 0
+          ? [{ id: entry.message.id, createdAt: entry.message.createdAt }]
+          : [],
+      ),
+    [timelineEntries],
+  );
   const scrollToEndSummary =
     [
       childInputNow?.waitingLabel ?? null,
@@ -3610,6 +3621,7 @@ export default function ChatView(props: ChatViewProps) {
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              assistantMessages={headerAssistantMessages}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
@@ -3773,13 +3785,16 @@ export default function ChatView(props: ChatViewProps) {
                 />
               </WorkspaceMutationIdContext>
 
-              {showScrollToBottom && !isThreadFindActive && (
-                <ScrollToEndButton
-                  bottom={scrollToEndClearance + 4}
-                  summary={scrollToEndSummary}
-                  onScrollToEnd={() => scrollToEnd(true)}
-                />
-              )}
+              {!isDraftHeroState &&
+                !threadDetailLoading &&
+                (timelineEntries.length > 0 || hasThreadNow) && (
+                  <ScrollToEndButton
+                    bottom={scrollToEndClearance + 4}
+                    summary={scrollToEndSummary}
+                    isAtEnd={!showScrollToBottom}
+                    onScrollToEnd={() => scrollToEnd(true)}
+                  />
+                )}
             </div>
 
             <div

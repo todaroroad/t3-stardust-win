@@ -1,5 +1,6 @@
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  DESKTOP_UPDATE_RESTART_MARKER_FILE,
   ServerSelfUpdateError,
   type ServerSelfUpdateCapability,
   type ServerSelfUpdateInput,
@@ -10,6 +11,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -37,6 +39,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import {
   ensurePinnedRuntimeInstalled,
   isUnpublishedRelease,
+  PinnedRuntimeInstallError,
   pinnedRuntimePaths,
   prunePinnedRuntimes,
 } from "./pinnedRuntime.ts";
@@ -45,12 +48,33 @@ import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import { decodeServiceUnit, isExactServiceVersion } from "./serviceProtocol.ts";
 
+export const detectStandaloneT3mInstallDir = Effect.fn(
+  "cloud.server_self_update.detect_standalone_t3m",
+)(function* (input: { readonly desktopManaged: boolean; readonly launcherManaged: boolean }) {
+  if (input.desktopManaged || input.launcherManaged) return null;
+  const platform = yield* HostProcess.Platform;
+  if (platform !== "linux") return null;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const executablePath = yield* HostProcess.ExecutablePath;
+  if (path.basename(executablePath) !== "t3") return null;
+  const installDir = path.dirname(executablePath);
+  if (installDir.includes("/.t3/runtime/versions/")) return null;
+  const hasSentinel = yield* fs
+    .exists(path.join(installDir, ".install-complete"))
+    .pipe(Effect.orElseSucceed(() => false));
+  return hasSentinel ? installDir : null;
+});
+
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
   readonly launcherManaged: boolean;
+  readonly standaloneManaged?: boolean | undefined;
 }): ServerSelfUpdateCapability | null {
   if (input.desktopManaged) return "desktop-managed" as const;
-  return input.launcherManaged ? ("boot-service" as const) : null;
+  return input.launcherManaged || input.standaloneManaged === true
+    ? ("boot-service" as const)
+    : null;
 }
 
 export class ServerSelfUpdate extends Context.Service<
@@ -154,8 +178,15 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     Effect.forkScoped,
   );
 
-  const capability: ServerSelfUpdateCapability | null =
-    serverConfig.mode === "desktop" ? "desktop-managed" : launcher.managed ? "boot-service" : null;
+  const standaloneInstallDir = yield* detectStandaloneT3mInstallDir({
+    desktopManaged: serverConfig.mode === "desktop",
+    launcherManaged: launcher.managed,
+  });
+  const capability: ServerSelfUpdateCapability | null = resolveServerSelfUpdateCapability({
+    desktopManaged: serverConfig.mode === "desktop",
+    launcherManaged: launcher.managed,
+    standaloneManaged: standaloneInstallDir !== null,
+  });
   const failWith = (reason: string, cause?: unknown) =>
     cause === undefined
       ? new ServerSelfUpdateError({ reason })
@@ -196,9 +227,12 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     }
     // The target must accept the launcher that will run it, which can be older than this server.
     const launcherProtocol = launcher.protocol;
-    if (capability === null || launcherProtocol === undefined) {
+    if (
+      capability === null ||
+      (launcherProtocol === undefined && standaloneInstallDir === null)
+    ) {
       return yield* failWith(
-        "Remote updates require the T3 Code background service. Run `t3 service install` on the server machine.",
+        "Remote updates require the T3M systemd service or T3 background service.",
       );
     }
 
@@ -226,13 +260,38 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         releaseBaseUrl,
         requirePublishedRelease: mirror !== undefined,
         validate: (runtime) =>
-          runStagedServicePreflight({
-            runner,
-            runtime,
-            targetVersion,
-            databasePath: serverConfig.dbPath,
-            launcherProtocol,
-          }),
+          launcherProtocol !== undefined
+            ? runStagedServicePreflight({
+                runner,
+                runtime,
+                targetVersion,
+                databasePath: serverConfig.dbPath,
+                launcherProtocol,
+              })
+            : runner
+                .run({
+                  command: runtime.entryPath,
+                  args: ["--version"],
+                  timeout: Duration.seconds(20),
+                })
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new PinnedRuntimeInstallError({
+                        step: "validating staged T3M standalone binary",
+                        cause,
+                      }),
+                  ),
+                  Effect.filterOrFail(
+                    (res) => res.code === 0 && res.stdout.includes(targetVersion),
+                    (res) =>
+                      new PinnedRuntimeInstallError({
+                        step: "validating staged T3M standalone binary",
+                        exitCode: Number(res.code),
+                      }),
+                  ),
+                  Effect.asVoid,
+                ),
       }).pipe(
         Effect.mapError((error) => {
           if (error._tag === "PinnedRuntimePreflightBlockedError") {
@@ -262,6 +321,71 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         return { targetVersion, method: "boot-service" as const };
       }
       yield* reportProgress("installing");
+      if (launcherProtocol === undefined && standaloneInstallDir !== null) {
+        const runtimeDir = path.join(serverConfig.baseDir, "runtime");
+        yield* fs.makeDirectory(runtimeDir, { recursive: true }).pipe(Effect.ignore);
+        yield* DesktopUpdateMarker.publish(
+          path.join(runtimeDir, DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE),
+        ).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.ignore({ log: true }));
+        yield* fs
+          .writeFileString(path.join(runtimeDir, DESKTOP_UPDATE_RESTART_MARKER_FILE), `${targetVersion}\n`)
+          .pipe(Effect.ignore);
+        const swapScript = [
+          "set -eu",
+          'SRC_DIR="$1"',
+          'DST_DIR="$2"',
+          'VER="$3"',
+          'NEXT_DIR="${DST_DIR}.next"',
+          'PREV_DIR="${DST_DIR}.prev"',
+          'rm -rf "$NEXT_DIR" "$PREV_DIR"',
+          'cp -a "$SRC_DIR" "$NEXT_DIR"',
+          'chmod +x "$NEXT_DIR/t3" 2>/dev/null || true',
+          'ln -sf t3 "$NEXT_DIR/t3m"',
+          'printf "%s\\n" "$VER" > "$NEXT_DIR/.install-complete"',
+          'if [ -d "$DST_DIR" ]; then mv "$DST_DIR" "$PREV_DIR"; fi',
+          'mv "$NEXT_DIR" "$DST_DIR" || { if [ -d "$PREV_DIR" ]; then mv "$PREV_DIR" "$DST_DIR"; fi; exit 1; }',
+          'rm -rf "$PREV_DIR"',
+          'rm -rf "$SRC_DIR" 2>/dev/null || true',
+          'UNIT_FILE="$HOME/.config/systemd/user/t3m.service"',
+          'if [ -f "$UNIT_FILE" ] && [ ! -L "$UNIT_FILE" ]; then sed -i "s|^Description=.*|Description=T3M Server (Stardust Edition v${VER})|" "$UNIT_FILE" 2>/dev/null || true; fi',
+          'UID_NUM="$(id -u)"',
+          'export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID_NUM}"',
+          'export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"',
+          "if command -v systemd-run >/dev/null 2>&1 && systemctl --user is-active --quiet t3m.service 2>/dev/null; then",
+          '  systemd-run --user --collect /bin/sh -c "sleep 0.8; systemctl --user daemon-reload >/dev/null 2>&1 || true; systemctl --user restart t3m.service" >/dev/null 2>&1 || (sleep 0.8; systemctl --user restart t3m.service 2>/dev/null || kill -TERM "$PPID" 2>/dev/null || true) >/dev/null 2>&1 </dev/null &',
+          "else",
+          '  (sleep 0.8; systemctl --user daemon-reload >/dev/null 2>&1 || true; systemctl --user restart t3m.service 2>/dev/null || kill -TERM "$PPID" 2>/dev/null || true) >/dev/null 2>&1 </dev/null &',
+          "fi",
+        ].join("\n");
+        yield* Effect.uninterruptible(
+          runner
+            .run({
+              command: "/bin/sh",
+              args: ["-c", swapScript, "t3m-self-update", paths.versionDir, standaloneInstallDir, targetVersion],
+              timeout: Duration.minutes(2),
+            })
+            .pipe(
+              Effect.mapError((cause) =>
+                failWith("Could not swap and restart the standalone T3M service.", cause),
+              ),
+              Effect.filterOrFail(
+                (res) => res.code === 0,
+                (res) =>
+                  failWith(
+                    `Standalone T3M update activation exited with code ${String(res.code)}: ${res.stderr.trim()}`,
+                  ),
+              ),
+              Effect.tap(() => onHandoffAccepted()),
+            ),
+        );
+        const standaloneUpdateId = `t3m-${targetVersion}`;
+        yield* Effect.logInfo("Standalone T3M server update installed; restarting t3m.service.", {
+          updateId: standaloneUpdateId,
+          targetVersion,
+          installDir: standaloneInstallDir,
+        });
+        return { targetVersion, method: "boot-service" as const, updateId: standaloneUpdateId };
+      }
       const updateId = yield* Effect.uninterruptible(
         launcher.requestUpdate({ targetVersion, dbPath: serverConfig.dbPath }).pipe(
           Effect.mapError((error) =>

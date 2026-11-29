@@ -584,3 +584,163 @@ export function useStardustThreadCategoryPicker(): ThreadCategoryPickerTarget | 
     () => null,
   );
 }
+
+// -------------------- Assistant Response Collapse / Expand Store --------------------
+export interface StardustThreadCollapseState {
+  readonly collapsedBeforeMs: number;
+  readonly overrides: Readonly<Record<string, boolean>>;
+}
+
+const RESPONSE_COLLAPSE_SESSION_KEY = "t3m:response-collapse:v1";
+const MAX_COLLAPSE_THREADS = 80;
+const EMPTY_THREAD_COLLAPSE_STATE: StardustThreadCollapseState = {
+  collapsedBeforeMs: 0,
+  overrides: {},
+};
+
+let responseCollapseMap: Map<string, StardustThreadCollapseState> | null = null;
+const responseCollapseListeners = new Set<() => void>();
+
+function ensureResponseCollapseMap(): Map<string, StardustThreadCollapseState> {
+  if (responseCollapseMap !== null) return responseCollapseMap;
+  const map = new Map<string, StardustThreadCollapseState>();
+  try {
+    const raw =
+      typeof window !== "undefined"
+        ? window.sessionStorage.getItem(RESPONSE_COLLAPSE_SESSION_KEY)
+        : null;
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [threadKey, val] of Object.entries(parsed)) {
+          if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+          const rec = val as Record<string, unknown>;
+          const collapsedBeforeMs =
+            typeof rec.collapsedBeforeMs === "number" && Number.isFinite(rec.collapsedBeforeMs)
+              ? rec.collapsedBeforeMs
+              : 0;
+          const rawOverrides =
+            rec.overrides && typeof rec.overrides === "object" && !Array.isArray(rec.overrides)
+              ? (rec.overrides as Record<string, unknown>)
+              : {};
+          const overrides: Record<string, boolean> = {};
+          for (const [msgId, flag] of Object.entries(rawOverrides)) {
+            if (typeof flag === "boolean") overrides[msgId] = flag;
+          }
+          if (collapsedBeforeMs > 0 || Object.keys(overrides).length > 0) {
+            map.set(threadKey, { collapsedBeforeMs, overrides });
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  responseCollapseMap = map;
+  return map;
+}
+
+function persistAndNotifyResponseCollapse() {
+  const map = ensureResponseCollapseMap();
+  while (map.size > MAX_COLLAPSE_THREADS) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  try {
+    if (typeof window !== "undefined") {
+      const obj: Record<string, StardustThreadCollapseState> = {};
+      for (const [k, v] of map.entries()) obj[k] = v;
+      window.sessionStorage.setItem(RESPONSE_COLLAPSE_SESSION_KEY, JSON.stringify(obj));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  responseCollapseListeners.forEach((fn) => fn());
+}
+
+function subscribeResponseCollapse(listener: () => void) {
+  responseCollapseListeners.add(listener);
+  return () => {
+    responseCollapseListeners.delete(listener);
+  };
+}
+
+export function readThreadResponseCollapseState(
+  threadKey: string | null | undefined,
+): StardustThreadCollapseState {
+  if (!threadKey) return EMPTY_THREAD_COLLAPSE_STATE;
+  return ensureResponseCollapseMap().get(threadKey) ?? EMPTY_THREAD_COLLAPSE_STATE;
+}
+
+export function useThreadResponseCollapseState(
+  threadKey: string | null | undefined,
+): StardustThreadCollapseState {
+  return useSyncExternalStore(
+    subscribeResponseCollapse,
+    () => readThreadResponseCollapseState(threadKey),
+    () => EMPTY_THREAD_COLLAPSE_STATE,
+  );
+}
+
+export function isAssistantResponseCollapsed(
+  state: StardustThreadCollapseState,
+  messageId: string,
+  createdAtIso: string,
+  isStreaming: boolean,
+): boolean {
+  if (Object.prototype.hasOwnProperty.call(state.overrides, messageId)) {
+    return state.overrides[messageId] === true;
+  }
+  if (isStreaming) return false;
+  if (state.collapsedBeforeMs > 0) {
+    const ts = Date.parse(createdAtIso);
+    if (Number.isNaN(ts) || ts <= state.collapsedBeforeMs) return true;
+  }
+  return false;
+}
+
+export function setAssistantResponseCollapsed(
+  threadKey: string,
+  messageId: string,
+  collapsed: boolean,
+): void {
+  if (!threadKey || !messageId) return;
+  const map = ensureResponseCollapseMap();
+  const current = map.get(threadKey) ?? EMPTY_THREAD_COLLAPSE_STATE;
+  const nextOverrides = { ...current.overrides, [messageId]: collapsed };
+  map.delete(threadKey);
+  map.set(threadKey, {
+    collapsedBeforeMs: current.collapsedBeforeMs,
+    overrides: nextOverrides,
+  });
+  persistAndNotifyResponseCollapse();
+}
+
+export function collapseAllAssistantResponses(
+  threadKey: string,
+  messageIds?: readonly string[],
+): void {
+  if (!threadKey) return;
+  const map = ensureResponseCollapseMap();
+  const overrides: Record<string, boolean> = {};
+  if (messageIds) {
+    for (const id of messageIds) {
+      if (id) overrides[id] = true;
+    }
+  }
+  map.delete(threadKey);
+  map.set(threadKey, {
+    collapsedBeforeMs: Date.now() + 1_000,
+    overrides,
+  });
+  persistAndNotifyResponseCollapse();
+}
+
+export function expandAllAssistantResponses(threadKey: string): void {
+  if (!threadKey) return;
+  const map = ensureResponseCollapseMap();
+  if (!map.has(threadKey)) return;
+  map.delete(threadKey);
+  persistAndNotifyResponseCollapse();
+}

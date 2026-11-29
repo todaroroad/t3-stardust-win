@@ -319,13 +319,14 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
     <div
       ref={containerRef}
       data-t3m-execution-capsule="true"
+      data-composer-banner-surface="attached"
       className="pointer-events-auto relative z-20 mx-auto mb-2 w-full select-none sm:w-2/3"
     >
       {open ? (
         <div
           role="dialog"
           aria-label="实时执行动态"
-          className="absolute inset-x-0 bottom-[calc(100%+6px)] z-30 flex max-h-72 flex-col overflow-hidden rounded-2xl border border-border/80 bg-popover/96 text-popover-foreground shadow-xl backdrop-blur-xl"
+          className="absolute inset-x-0 bottom-[calc(100%+6px)] z-40 flex max-h-72 flex-col overflow-hidden rounded-2xl border border-border/80 bg-popover/96 text-popover-foreground shadow-xl backdrop-blur-xl"
         >
           <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-foreground">

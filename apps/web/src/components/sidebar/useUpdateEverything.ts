@@ -35,7 +35,7 @@ import {
   waitForUpdateRestart,
 } from "./updateEverythingRun";
 
-const UPDATE_RESTART_DELAY_MS = 5_000;
+const UPDATE_RESTART_DELAY_MS = 1_500;
 
 /** Servers this desktop app runs; they update with it. */
 export function isHostedByThisApp(
@@ -72,18 +72,17 @@ export function useUpdateEverything(
     canMaintain: canUpdateServer(sessionStates[index]!),
     updateState: updateStates[index]!,
   }));
-  // stardust: remote server updates suppressed
-  void channelSwitch;
-  void targetVersion;
-  void collectChannelSwitchTargets;
-  void collectServerUpdateTargets;
-  const { targets: servers, skipped } = { targets: [] as ReturnType<typeof collectServerUpdateTargets>["targets"], skipped: [] as ReturnType<typeof collectServerUpdateTargets>["skipped"] };
+  const { targets: servers, skipped } = channelSwitch
+    ? collectChannelSwitchTargets(machines, channelSwitch, resolve)
+    : collectServerUpdateTargets(machines, targetVersion, resolve);
   // Track-only hosts save a setting and restart nothing, so they are neither listed nor counted.
   const moving = servers.filter((server) => server.trackOnly !== true);
   const restarts = collectRestartingMachines(machines, moving, localUpdateVersion !== null);
   const providerUpdates = useProviderUpdates();
   // A track switch moves app and servers only; provider updates stay a separate choice.
-  const providers = channelSwitch ? { machines: [], updateAll: async () => [] } : providerUpdates;
+  // stardust: keep CLI provider updates separate in SidebarProviderUpdatePill so T3M one-click update updates Local + Cloud T3M directly
+  void providerUpdates;
+  const providers = { machines: [] as typeof providerUpdates.machines, updateAll: async () => [] };
   const updateServer = useServerUpdate();
   const stageServerUpdate = useAtomCommand(serverEnvironment.stageServerUpdate, {
     reportFailure: false,
