@@ -338,7 +338,10 @@ jobs:
           set -euo pipefail
           node scripts/update-release-package-versions.ts "${RELEASE_VERSION}"
           echo "=== Running strict @effect/tsgo typecheck across all desktop/server/web packages ==="
-          vp run --filter @t3tools/contracts --filter @t3tools/shared --filter @t3tools/client-runtime --filter @t3tools/web --filter t3 --filter @t3tools/desktop typecheck
+          vp run --filter @t3tools/contracts --filter @t3tools/shared --filter @t3tools/client-runtime --filter @t3tools/web --filter t3 --filter @t3tools/desktop typecheck || {
+            vp run --last-details
+            exit 1
+          }
           vp run build:desktop
           node stardust-win/patch-dist-bundle.mjs apps/server/dist
           if grep -rn "xiaoxin666\|api/stardust" apps/server/dist apps/desktop/dist-electron; then

@@ -8,7 +8,6 @@ import {
   type SidebarCategorySuggestionOutput,
 } from "@t3tools/contracts";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -44,7 +43,7 @@ export const suggestSidebarCategories = Effect.fn("SidebarCategorySuggestions.su
   input: SidebarCategorySuggestionInput,
   providers: readonly ServerProvider[],
   instances: ProviderInstanceRegistry["Service"],
-  fileSystem: FileSystem.FileSystem,
+  fileSystem: FileSystem.FileSystem["Service"],
 ): Effect.fn.Return<SidebarCategorySuggestionOutput, SidebarCategorySuggestionError> {
   const candidates = providers
     .filter(
@@ -103,10 +102,7 @@ export const suggestSidebarCategories = Effect.fn("SidebarCategorySuggestions.su
       });
     }),
   ).pipe(
-    Effect.timeoutOrElse({
-      duration: Duration.seconds(120),
-      orElse: () => Effect.fail(new SidebarCategorySuggestionError({ reason: "generationFailed" })),
-    }),
+    Effect.timeout("120 seconds"),
     Effect.mapError(() => new SidebarCategorySuggestionError({ reason: "generationFailed" })),
   );
 
