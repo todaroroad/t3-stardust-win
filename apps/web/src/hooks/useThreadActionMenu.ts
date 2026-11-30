@@ -21,6 +21,10 @@ import { msg } from "gt-react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
 import {
+  exportThreadsQuick,
+  openThreadExportDialog,
+} from "../components/chat/StardustThreadExport";
+import {
   buildThreadActionMenuItems,
   isThreadTriageAction,
   threadActionRequiresOperate,
@@ -285,6 +289,15 @@ export function useThreadActionMenu(input: {
           return;
         case "share-guest":
           openGuestShareDialog(threadRef);
+          return;
+        case "export:html":
+          void exportThreadsQuick([threadRef], "html");
+          return;
+        case "export:md":
+          void exportThreadsQuick([threadRef], "md");
+          return;
+        case "export:custom":
+          openThreadExportDialog([threadRef]);
           return;
         case "turn-into-project": {
           const result = await turnThreadIntoProject(threadRef);

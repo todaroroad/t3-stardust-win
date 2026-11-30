@@ -873,7 +873,8 @@ export function CloudLinkRow({
   readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
 }) {
   const gt = useGT();
-  if (!hasCloudPublicConfig()) return null;
+  const hideT3ConnectUi = typeof window !== "undefined";
+  if (hideT3ConnectUi || !hasCloudPublicConfig()) return null;
   if (!canReadRelay) {
     return (
       <SettingsRow

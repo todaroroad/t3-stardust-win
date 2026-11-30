@@ -2,6 +2,7 @@ import type { ContextMenuItem } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
 
+import { readThreadExportEnabled } from "./chat/StardustThreadExport";
 import { m, type MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
@@ -25,6 +26,10 @@ export type ThreadActionMenuId =
   | "regenerate-title"
   | "mark-unread"
   | "share-guest"
+  | "export"
+  | "export:html"
+  | "export:md"
+  | "export:custom"
   | "copy"
   | "copy-path"
   | "copy-branch"
@@ -139,6 +144,10 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "project-settings",
     "mark-unread",
     "share-guest",
+    "export",
+    "export:html",
+    "export:md",
+    "export:custom",
     "copy",
     "copy-path",
     "copy-branch",
@@ -284,11 +293,31 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...(readThreadExportEnabled()
+      ? [
+          {
+            id: "export" as const,
+            label: "导出会话",
+            icon: "download",
+            separatorBefore: true,
+            children: [
+              { id: "export:html" as const, label: "独立网页 (.html)", icon: "globe" },
+              { id: "export:md" as const, label: "Markdown (.md)", icon: "file-text" },
+              {
+                id: "export:custom" as const,
+                label: "自定义选项…",
+                icon: "settings",
+                separatorBefore: true,
+              },
+            ],
+          },
+        ]
+      : []),
     {
       id: "copy",
       label: resolve(msg("Copy", { $context: "submenu of things to copy" })),
       icon: "copy",
-      separatorBefore: true,
+      separatorBefore: !readThreadExportEnabled(),
       children: [
         {
           id: "copy-path",

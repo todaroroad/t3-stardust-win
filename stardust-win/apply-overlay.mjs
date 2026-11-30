@@ -3179,6 +3179,301 @@ function toggleAssistantCollapseFromBottom(
   assertIncludes(otelSrc, "(telemetry.value ?? false) &&", otelRel);
 }
 
+// ---------------------------------------------------------------------------
+// 9. Decoupled Conversation Export (`StardustThreadExport.tsx`) & T3 Connect UI Hide
+// ---------------------------------------------------------------------------
+copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThreadExport.tsx");
+
+// 9a. apps/web/src/components/threadActionMenu.logic.ts
+{
+  const rel = "apps/web/src/components/threadActionMenu.logic.ts";
+  let src = readText(rel);
+  if (!src.includes('"export:html"')) {
+    src = src.replace(
+      'import { m, type MessageResolver } from "../i18n/messages";',
+      'import { readThreadExportEnabled } from "./chat/StardustThreadExport";\nimport { m, type MessageResolver } from "../i18n/messages";',
+    );
+    src = src.replace(
+      '  | "share-guest"\n  | "copy"',
+      '  | "share-guest"\n  | "export"\n  | "export:html"\n  | "export:md"\n  | "export:custom"\n  | "copy"',
+    );
+    src = src.replace(
+      '    "share-guest",\n    "copy",',
+      '    "share-guest",\n    "export",\n    "export:html",\n    "export:md",\n    "export:custom",\n    "copy",',
+    );
+    src = src.replace(
+      `    {\n      id: "copy",\n      label: resolve(msg("Copy", { $context: "submenu of things to copy" })),\n      icon: "copy",\n      separatorBefore: true,\n      children: [`,
+      `    ...(readThreadExportEnabled()
+      ? [
+          {
+            id: "export" as const,
+            label: "导出会话",
+            icon: "download",
+            separatorBefore: true,
+            children: [
+              { id: "export:html" as const, label: "独立网页 (.html)", icon: "globe" },
+              { id: "export:md" as const, label: "Markdown (.md)", icon: "file-text" },
+              {
+                id: "export:custom" as const,
+                label: "自定义选项…",
+                icon: "settings",
+                separatorBefore: true,
+              },
+            ],
+          },
+        ]
+      : []),
+    {
+      id: "copy",
+      label: resolve(msg("Copy", { $context: "submenu of things to copy" })),
+      icon: "copy",
+      separatorBefore: !readThreadExportEnabled(),
+      children: [`,
+    );
+    writeText(rel, src);
+  }
+  assertIncludes(src, '"export:html"', rel);
+  assertIncludes(src, "readThreadExportEnabled", rel);
+}
+
+// 9b. apps/web/src/hooks/useThreadActionMenu.ts
+{
+  const rel = "apps/web/src/hooks/useThreadActionMenu.ts";
+  let src = readText(rel);
+  if (!src.includes("openThreadExportDialog")) {
+    src = src.replace(
+      'import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";',
+      `import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";\nimport {\n  exportThreadsQuick,\n  openThreadExportDialog,\n} from "../components/chat/StardustThreadExport";`,
+    );
+    src = src.replace(
+      `        case "share-guest":\n          openGuestShareDialog(threadRef);\n          return;`,
+      `        case "share-guest":
+          openGuestShareDialog(threadRef);
+          return;
+        case "export:html":
+          void exportThreadsQuick([threadRef], "html");
+          return;
+        case "export:md":
+          void exportThreadsQuick([threadRef], "md");
+          return;
+        case "export:custom":
+          openThreadExportDialog([threadRef]);
+          return;`,
+    );
+    writeText(rel, src);
+  }
+  assertIncludes(src, "openThreadExportDialog", rel);
+}
+
+// 9c. apps/web/src/components/CommandPaletteThreadActions.tsx
+{
+  const rel = "apps/web/src/components/CommandPaletteThreadActions.tsx";
+  let src = readText(rel);
+  if (!src.includes("DownloadIcon")) {
+    src = src.replace(
+      "  CopyIcon,\n  FolderIcon,\n  FolderPlusIcon,\n  GitBranchIcon,\n  HashIcon,",
+      "  CopyIcon,\n  DownloadIcon,\n  FileTextIcon,\n  FolderIcon,\n  FolderPlusIcon,\n  GitBranchIcon,\n  GlobeIcon,\n  HashIcon,",
+    );
+    src = src.replace(
+      "  RefreshCwIcon,\n  TimerIcon,",
+      "  RefreshCwIcon,\n  SettingsIcon,\n  TimerIcon,",
+    );
+    src = src.replace(
+      "  copy: CopyIcon,\n  folder: FolderIcon,\n  \"folder-plus\": FolderPlusIcon,\n  \"git-branch\": GitBranchIcon,\n  hash: HashIcon,",
+      '  copy: CopyIcon,\n  download: DownloadIcon,\n  "file-text": FileTextIcon,\n  folder: FolderIcon,\n  "folder-plus": FolderPlusIcon,\n  "git-branch": GitBranchIcon,\n  globe: GlobeIcon,\n  hash: HashIcon,',
+    );
+    src = src.replace(
+      '  "refresh-cw": RefreshCwIcon,\n  timer: TimerIcon,',
+      '  "refresh-cw": RefreshCwIcon,\n  settings: SettingsIcon,\n  timer: TimerIcon,',
+    );
+    writeText(rel, src);
+  }
+  assertIncludes(src, "DownloadIcon", rel);
+}
+
+// 9d. apps/web/src/contextMenuFallback.ts
+{
+  const rel = "apps/web/src/contextMenuFallback.ts";
+  let src = readText(rel);
+  if (!src.includes("download: [")) {
+    src = src.replace(
+      `  copy: [\n    { tag: "rect", attrs: { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" } },\n    { tag: "path", attrs: { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" } },\n  ],\n  folder: [`,
+      `  copy: [
+    { tag: "rect", attrs: { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" } },
+    { tag: "path", attrs: { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" } },
+  ],
+  download: [
+    { tag: "path", attrs: { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" } },
+    { tag: "polyline", attrs: { points: "7 10 12 15 17 10" } },
+    { tag: "line", attrs: { x1: "12", x2: "12", y1: "15", y2: "3" } },
+  ],
+  "file-text": [
+    {
+      tag: "path",
+      attrs: { d: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" },
+    },
+    { tag: "path", attrs: { d: "M14 2v4a2 2 0 0 0 2 2h4" } },
+    { tag: "path", attrs: { d: "M10 9H8" } },
+    { tag: "path", attrs: { d: "M16 13H8" } },
+    { tag: "path", attrs: { d: "M16 17H8" } },
+  ],
+  globe: [
+    { tag: "circle", attrs: { cx: "12", cy: "12", r: "10" } },
+    {
+      tag: "path",
+      attrs: { d: "M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" },
+    },
+    { tag: "path", attrs: { d: "M2 12h20" } },
+  ],
+  folder: [`,
+    );
+    writeText(rel, src);
+  }
+  assertIncludes(src, "download: [", rel);
+}
+
+// 9e. apps/web/src/components/chat/ChatHeader.tsx -> Topbar Export Button
+{
+  const rel = "apps/web/src/components/chat/ChatHeader.tsx";
+  let src = readText(rel);
+  if (!src.includes("StardustTopbarExportButton")) {
+    src = src.replace(
+      'import { SharedTooltipTrigger } from "../ui/shared-tooltip";',
+      'import { SharedTooltipTrigger } from "../ui/shared-tooltip";\nimport { StardustTopbarExportButton } from "./StardustThreadExport";',
+    );
+    src = src.replace(
+      `      <div\n        aria-hidden\n        data-header-drag-spacer`,
+      `      <StardustTopbarExportButton
+        threadRef={activeThreadRef}
+        threadTitle={activeThreadTitle}
+        isServerThread={isServerThread}
+      />
+      <div
+        aria-hidden
+        data-header-drag-spacer`,
+    );
+    writeText(rel, src);
+  }
+  assertIncludes(src, "StardustTopbarExportButton", rel);
+}
+
+// 9f. apps/web/src/components/Sidebar.tsx -> Single & Multi-Select Right-Click Export + Dialog Host
+{
+  const rel = "apps/web/src/components/Sidebar.tsx";
+  let src = readText(rel);
+  if (!src.includes("StardustThreadExportDialogHost")) {
+    src = src.replace(
+      'import { StardustSidebarCategoryModals } from "./sidebar/StardustSidebarCategoryModals";',
+      `import { StardustSidebarCategoryModals } from "./sidebar/StardustSidebarCategoryModals";\nimport {\n  StardustThreadExportDialogHost,\n  exportThreadsQuick,\n  openThreadExportDialog,\n  readThreadExportEnabled,\n} from "./chat/StardustThreadExport";`,
+    );
+    src = src.replace(
+      `            { id: "mark-unread", label: gt("Mark unread ({count})", { count }) },\n            {\n              id: "delete",\n              label: gt("Delete ({count})", { count }),\n              destructive: true,\n              disabled: !canOperateThreads(selectedThreads),\n            },\n          ],\n          position,\n          source,\n        ),\n      );\n      if (clicked._tag === "Failure" || clicked.value === null) return;`,
+      `            { id: "mark-unread", label: gt("Mark unread ({count})", { count }) },
+            ...(readThreadExportEnabled()
+              ? [
+                  {
+                    id: "export",
+                    label: \`导出已选 (\${count})\`,
+                    icon: "download",
+                    separatorBefore: true,
+                    children: [
+                      {
+                        id: "export:html",
+                        label: "批量导出为独立网页 (.html)",
+                        icon: "globe",
+                      },
+                      {
+                        id: "export:md",
+                        label: "批量导出为 Markdown (.md)",
+                        icon: "file-text",
+                      },
+                      {
+                        id: "export:custom",
+                        label: "自定义批量导出…",
+                        icon: "settings",
+                        separatorBefore: true,
+                      },
+                    ],
+                  },
+                ]
+              : []),
+            {
+              id: "delete",
+              label: gt("Delete ({count})", { count }),
+              destructive: true,
+              separatorBefore: readThreadExportEnabled(),
+              disabled: !canOperateThreads(selectedThreads),
+            },
+          ],
+          position,
+          source,
+        ),
+      );
+      if (clicked._tag === "Failure" || clicked.value === null) return;
+      if (
+        clicked.value === "export:html" ||
+        clicked.value === "export:md" ||
+        clicked.value === "export:custom"
+      ) {
+        const exportRefs = selectedThreads.map((t) => scopeThreadRef(t.environmentId, t.id));
+        clearSelection();
+        if (clicked.value === "export:custom") {
+          openThreadExportDialog(exportRefs);
+        } else {
+          void exportThreadsQuick(exportRefs, clicked.value === "export:html" ? "html" : "md");
+        }
+        return;
+      }`,
+    );
+    src = src.replace(
+      `          case "share-guest":\n            openGuestShareDialog(threadRef);\n            return;`,
+      `          case "share-guest":
+            openGuestShareDialog(threadRef);
+            return;
+          case "export:html":
+            void exportThreadsQuick([threadRef], "html");
+            return;
+          case "export:md":
+            void exportThreadsQuick([threadRef], "md");
+            return;
+          case "export:custom":
+            openThreadExportDialog([threadRef]);
+            return;`,
+    );
+    src = src.replace(
+      "      />\n    </SidebarFolderDrop>",
+      "      />\n      <StardustThreadExportDialogHost />\n    </SidebarFolderDrop>",
+    );
+    writeText(rel, src);
+  }
+  assertIncludes(src, "StardustThreadExportDialogHost", rel);
+}
+
+// 9g. UI-Only Hide of T3 Connect Sign-In Entries (Settings CloudLinkRow & Sidebar Sign-In)
+{
+  const savedEnvRel = "apps/web/src/components/settings/SavedEnvironmentRows.tsx";
+  let savedEnvSrc = readText(savedEnvRel);
+  if (!savedEnvSrc.includes("const hideT3ConnectUi =")) {
+    savedEnvSrc = savedEnvSrc.replace(
+      "  const gt = useGT();\n  if (!hasCloudPublicConfig()) return null;",
+      '  const gt = useGT();\n  const hideT3ConnectUi = typeof window !== "undefined";\n  if (hideT3ConnectUi || !hasCloudPublicConfig()) return null;',
+    );
+    writeText(savedEnvRel, savedEnvSrc);
+  }
+  assertIncludes(savedEnvSrc, "const hideT3ConnectUi =", savedEnvRel);
+
+  const signInRel = "apps/web/src/components/clerk/T3ConnectSidebarSignIn.tsx";
+  let signInSrc = readText(signInRel);
+  if (!signInSrc.includes("const hideT3ConnectUi =")) {
+    signInSrc = signInSrc.replace(
+      "export function T3ConnectSidebarSignIn() {\n  if (!hasCloudPublicConfig()) return null;",
+      'export function T3ConnectSidebarSignIn() {\n  const hideT3ConnectUi = typeof window !== "undefined";\n  if (hideT3ConnectUi || !hasCloudPublicConfig()) return null;',
+    );
+    writeText(signInRel, signInSrc);
+  }
+  assertIncludes(signInSrc, "const hideT3ConnectUi =", signInRel);
+}
+
 console.log(
   `[apply-overlay] Successfully applied & verified ${DISPLAY_BRAND_NAME} overlay on pure official base (${TARGET_REPO}).`,
 );

@@ -9,6 +9,12 @@ import {
   StardustAllProjectsTopWorkbench,
 } from "./sidebar/StardustAllProjectsWorkbench";
 import { StardustSidebarCategoryModals } from "./sidebar/StardustSidebarCategoryModals";
+import {
+  StardustThreadExportDialogHost,
+  exportThreadsQuick,
+  openThreadExportDialog,
+  readThreadExportEnabled,
+} from "./chat/StardustThreadExport";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m } from "../i18n/messages";
@@ -2568,10 +2574,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 ]
               : []),
             { id: "mark-unread", label: gt("Mark unread ({count})", { count }) },
+            ...(readThreadExportEnabled()
+              ? [
+                  {
+                    id: "export",
+                    label: `导出已选 (${count})`,
+                    icon: "download",
+                    separatorBefore: true,
+                    children: [
+                      {
+                        id: "export:html",
+                        label: "批量导出为独立网页 (.html)",
+                        icon: "globe",
+                      },
+                      {
+                        id: "export:md",
+                        label: "批量导出为 Markdown (.md)",
+                        icon: "file-text",
+                      },
+                      {
+                        id: "export:custom",
+                        label: "自定义批量导出…",
+                        icon: "settings",
+                        separatorBefore: true,
+                      },
+                    ],
+                  },
+                ]
+              : []),
             {
               id: "delete",
               label: gt("Delete ({count})", { count }),
               destructive: true,
+              separatorBefore: readThreadExportEnabled(),
               disabled: !canOperateThreads(selectedThreads),
             },
           ],
@@ -2580,6 +2615,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ),
       );
       if (clicked._tag === "Failure" || clicked.value === null) return;
+      if (
+        clicked.value === "export:html" ||
+        clicked.value === "export:md" ||
+        clicked.value === "export:custom"
+      ) {
+        const exportRefs = selectedThreads.map((t) => scopeThreadRef(t.environmentId, t.id));
+        clearSelection();
+        if (clicked.value === "export:custom") {
+          openThreadExportDialog(exportRefs);
+        } else {
+          void exportThreadsQuick(exportRefs, clicked.value === "export:html" ? "html" : "md");
+        }
+        return;
+      }
       const actionTargets =
         clicked.value === "unpin"
           ? pinnedSelectedThreads
@@ -3005,6 +3054,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "share-guest":
             openGuestShareDialog(threadRef);
+            return;
+          case "export:html":
+            void exportThreadsQuick([threadRef], "html");
+            return;
+          case "export:md":
+            void exportThreadsQuick([threadRef], "md");
+            return;
+          case "export:custom":
+            openThreadExportDialog([threadRef]);
             return;
           case "regenerate-title": {
             if (isRegeneratingTitle) return;
@@ -4086,6 +4144,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ];
         })}
       />
+      <StardustThreadExportDialogHost />
     </SidebarFolderDrop>
   );
 }

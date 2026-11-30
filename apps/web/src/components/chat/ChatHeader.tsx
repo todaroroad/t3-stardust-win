@@ -51,6 +51,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { StardustTopbarExportButton } from "./StardustThreadExport";
 import {
   collapseAllAssistantResponses,
   expandAllAssistantResponses,
@@ -524,6 +525,11 @@ export const ChatHeader = memo(function ChatHeader({
           <span className="hidden sm:inline">{allResponsesCollapsed ? "全部展开" : "全部折叠"}</span>
         </SharedTooltipTrigger>
       ) : null}
+      <StardustTopbarExportButton
+        threadRef={activeThreadRef}
+        threadTitle={activeThreadTitle}
+        isServerThread={isServerThread}
+      />
       <div
         aria-hidden
         data-header-drag-spacer
