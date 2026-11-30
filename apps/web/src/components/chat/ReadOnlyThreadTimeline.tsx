@@ -10,7 +10,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";
 import { SideThreadsOpenContext } from "~/hooks/useSideThreadTrigger";
@@ -91,6 +91,18 @@ export function ReadOnlyThreadTimeline(props: {
     timelineAnchorMessageId: null,
     setTimelineAnchor: ignore,
   });
+  const readonlyAssistantMessages = useMemo(
+    () =>
+      entries.flatMap((entry) =>
+        entry.kind === "message" &&
+        entry.message.role === "assistant" &&
+        !entry.message.streaming &&
+        entry.message.text.trim().length > 0
+          ? [{ id: entry.message.id, createdAt: entry.message.createdAt }]
+          : [],
+      ),
+    [entries],
+  );
   return (
     <>
       <div className="relative min-h-0 flex-1">
@@ -137,6 +149,8 @@ export function ReadOnlyThreadTimeline(props: {
             summary={null}
             bottom={4}
             isAtEnd={!follow.showScrollToBottom}
+            collapseThreadKey={`${NO_ENVIRONMENT_ID}:readonly`}
+            assistantMessages={readonlyAssistantMessages}
             onScrollToEnd={() => follow.scrollToEnd(true)}
           />
         ) : null}

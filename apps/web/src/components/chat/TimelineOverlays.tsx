@@ -1,7 +1,18 @@
-import { T } from "gt-react";
-import { ChevronDownIcon, PaperclipIcon } from "lucide-react";
+import { T, useLocale } from "gt-react";
+import {
+  ChevronDownIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
+  PaperclipIcon,
+} from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import {
+  collapseAllAssistantResponses,
+  expandAllAssistantResponses,
+  isAssistantResponseCollapsed,
+  useThreadResponseCollapseState,
+} from "../sidebar/stardustCategories";
 import { Button } from "../ui/button";
 
 export function WorkspaceFileDropOverlay() {
@@ -29,18 +40,38 @@ export function ScrollToEndButton(props: {
   readonly bottom: number;
   readonly summary: string | null;
   readonly isAtEnd?: boolean | undefined;
+  readonly collapseThreadKey?: string | null | undefined;
+  readonly assistantMessages?:
+    | ReadonlyArray<{ readonly id: string; readonly createdAt: string }>
+    | undefined;
   readonly onScrollToEnd: () => void;
 }) {
+  const locale = useLocale();
+  const isZh = locale.startsWith("zh");
+  const collapseState = useThreadResponseCollapseState(props.collapseThreadKey);
+  const hasAssistantResponses = (props.assistantMessages?.length ?? 0) > 0;
+  const showCollapseToggle =
+    Boolean(props.collapseThreadKey) &&
+    (hasAssistantResponses || collapseState.collapsedBeforeMs > 0);
+  const allResponsesCollapsed = hasAssistantResponses
+    ? props.assistantMessages!.every((item) =>
+        isAssistantResponseCollapsed(collapseState, item.id, item.createdAt, false),
+      )
+    : collapseState.collapsedBeforeMs > 0;
+
   return (
     <div
-      className="chat-scroll-to-bottom pointer-events-none absolute z-30 flex justify-center py-1.5"
+      className="chat-scroll-to-bottom pointer-events-none absolute z-30 flex flex-wrap items-center justify-center gap-1.5 py-1.5"
       style={{ bottom: props.bottom }}
     >
       <Button
         data-scroll-to-end="true"
         onPointerDown={(event) => event.preventDefault()}
         onClick={props.onScrollToEnd}
-        className={cn("pointer-events-auto transition-opacity duration-150", props.isAtEnd && "opacity-75 hover:opacity-100")}
+        className={cn(
+          "pointer-events-auto transition-opacity duration-150",
+          props.isAtEnd && "opacity-75 hover:opacity-100",
+        )}
         size="xs"
         variant="glass"
       >
@@ -53,6 +84,57 @@ export function ScrollToEndButton(props: {
           </span>
         )}
       </Button>
+      {showCollapseToggle && props.collapseThreadKey ? (
+        <Button
+          data-collapse-all-responses="true"
+          aria-pressed={allResponsesCollapsed}
+          title={
+            allResponsesCollapsed
+              ? isZh
+                ? "一键展开本会话所有回答"
+                : "Expand all assistant replies in this thread"
+              : isZh
+                ? "一键收起本会话所有回答（新生成的回答仍默认展开）"
+                : "Collapse all assistant replies in this thread"
+          }
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => {
+            const key = props.collapseThreadKey;
+            if (!key) return;
+            if (allResponsesCollapsed) {
+              expandAllAssistantResponses(key);
+            } else {
+              collapseAllAssistantResponses(
+                key,
+                props.assistantMessages?.map((item) => item.id),
+              );
+            }
+          }}
+          className={cn(
+            "pointer-events-auto transition-opacity duration-150",
+            allResponsesCollapsed
+              ? "border-primary/35 text-foreground opacity-95 hover:opacity-100"
+              : "opacity-90 hover:opacity-100",
+          )}
+          size="xs"
+          variant="glass"
+        >
+          {allResponsesCollapsed ? (
+            <ChevronsUpDownIcon className="size-3.5 text-primary" aria-hidden="true" />
+          ) : (
+            <ChevronsDownUpIcon className="size-3.5" aria-hidden="true" />
+          )}
+          <span>
+            {allResponsesCollapsed
+              ? isZh
+                ? "展开所有回答"
+                : "Expand all replies"
+              : isZh
+                ? "收起所有回答"
+                : "Collapse all replies"}
+          </span>
+        </Button>
+      ) : null}
     </div>
   );
 }

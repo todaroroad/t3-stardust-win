@@ -702,6 +702,7 @@ button[data-chat-composer-transition-actions="true"]:not(:disabled):hover {
   }
 
   function getProviderQuota(entry, modelSlug, nowInput) {
+    if (/^antigravity$/i.test(String(entry?.driverKind || entry?.driver || entry?.provider || ""))) return null;
     const wins = extractWindows(entry);
     if (wins.length === 0) return null;
     const now = Number.isFinite(nowInput) ? nowInput : Date.now();
@@ -735,13 +736,8 @@ button[data-chat-composer-transition-actions="true"]:not(:disabled):hover {
     if (!Array.isArray(providers) || providers.length === 0) return [];
     const now = Number.isFinite(nowInput) ? nowInput : Date.now();
     const active = providers
-      .filter((p) => p && extractWindows(p).length > 0)
-      .slice()
-      .sort((a, b) => {
-        const da = /antigravity/i.test(String(a.driverKind || a.driver || a.provider || "")) ? 1 : 0;
-        const db = /antigravity/i.test(String(b.driverKind || b.driver || b.provider || "")) ? 1 : 0;
-        return da - db;
-      });
+      .filter((p) => p && !/^antigravity$/i.test(String(p.driverKind || p.driver || p.provider || "")) && extractWindows(p).length > 0)
+      .slice();
     if (active.length === 0) return [];
     const driverTotals = {};
     const driverSeen = {};

@@ -16,20 +16,20 @@ const TOOL_ITEMS = new Set<string>([
   "mcp_tool_call",
 ]);
 
-function computeTurnModelDuration(
+const WAIT_ITEMS = new Set<string>(["approval_request", "user_input_request"]);
+
+function mergeClampedIntervalsMs(
   turnStartMs: number,
   turnEndMs: number,
   intervals: ReadonlyArray<readonly [number, number]>,
-) {
+): number {
   const durationMs = Math.max(0, turnEndMs - turnStartMs);
-  if (durationMs === 0 || intervals.length === 0) {
-    return { durationMs, toolMs: 0, modelMs: durationMs };
-  }
+  if (durationMs === 0 || intervals.length === 0) return 0;
   const clamped = intervals
     .map(([s, e]) => [Math.max(turnStartMs, s), Math.min(turnEndMs, e)] as const)
     .filter(([s, e]) => e > s)
     .toSorted((a, b) => a[0] - b[0]);
-  let toolMs = 0;
+  let mergedMs = 0;
   let curStart = -1;
   let curEnd = -1;
   for (const [s, e] of clamped) {
@@ -39,17 +39,15 @@ function computeTurnModelDuration(
     } else if (s <= curEnd) {
       curEnd = Math.max(curEnd, e);
     } else {
-      toolMs += curEnd - curStart;
+      mergedMs += curEnd - curStart;
       curStart = s;
       curEnd = e;
     }
   }
-  if (curStart >= 0) toolMs += curEnd - curStart;
-  toolMs = Math.min(durationMs, toolMs);
-  return { durationMs, toolMs, modelMs: Math.max(0, durationMs - toolMs) };
+  if (curStart >= 0) mergedMs += curEnd - curStart;
+  return Math.min(durationMs, mergedMs);
 }
 
-const RESPONSE_ITEMS = new Set(["assistant_message", "reasoning", "proposed_plan", ...TOOL_ITEMS]);
 const TERMINAL_STATUSES = new Set<OrchestrationV2RunStatus>([
   "completed",
   "failed",
@@ -64,89 +62,183 @@ const ACTIVE_STATUSES = new Set<OrchestrationV2RunStatus>([
 ]);
 
 type Instant = Parameters<typeof DateTime.toEpochMillis>[0];
-const toMs = (value: Instant | null | undefined) =>
-  value == null ? null : DateTime.toEpochMillis(value);
+const toMs = (value: Instant | string | null | undefined): number | null => {
+  if (value == null) return null;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return DateTime.toEpochMillis(value);
+};
 
 const statsCache = new WeakMap<
   ThreadStructure["turnItems"],
   {
     readonly runs: ThreadStructure["runs"];
     readonly providerTurns: ThreadStructure["providerTurns"];
+    readonly attempts: ThreadStructure["attempts"];
     readonly stats: ReturnType<typeof computeSessionStats>;
   }
 >();
 
 function selectSessionStats(projection: ThreadStructure) {
   const previous = statsCache.get(projection.turnItems);
-  if (previous?.runs === projection.runs && previous.providerTurns === projection.providerTurns) {
+  if (
+    previous?.runs === projection.runs &&
+    previous.providerTurns === projection.providerTurns &&
+    previous.attempts === projection.attempts
+  ) {
     return previous.stats;
   }
   const stats = computeSessionStats(projection);
   statsCache.set(projection.turnItems, {
     runs: projection.runs,
     providerTurns: projection.providerTurns,
+    attempts: projection.attempts,
     stats,
   });
   return stats;
 }
 
 function computeSessionStats(projection: ThreadStructure) {
-  const turns = projection.runs.filter((run) => TERMINAL_STATUSES.has(run.status)).length;
-  const toolItems = projection.turnItems.filter((item) => TOOL_ITEMS.has(item.type));
-  const workingRun = projection.runs.findLast((run) => ACTIVE_STATUSES.has(run.status));
+  const rolledBackRunIds = new Set<string>();
+  const validRuns = projection.runs.filter((run) => {
+    if (run.status === "rolled_back") {
+      rolledBackRunIds.add(String(run.id));
+      return false;
+    }
+    return true;
+  });
+  const rolledBackAttemptIds = new Set<string>();
+  for (const attempt of projection.attempts) {
+    if (rolledBackRunIds.has(String(attempt.runId))) {
+      rolledBackAttemptIds.add(String(attempt.id));
+    }
+  }
+  const validProviderTurns = projection.providerTurns.filter(
+    (turn) =>
+      turn.promptDropped !== true &&
+      (turn.runAttemptId === null || !rolledBackAttemptIds.has(String(turn.runAttemptId))),
+  );
+
+  const turns = validRuns.filter((run) => TERMINAL_STATUSES.has(run.status)).length;
+  const workingRun = validRuns.findLast((run) => ACTIVE_STATUSES.has(run.status));
   const currentRun =
     workingRun ??
-    projection.runs.reduce<(typeof projection.runs)[number] | undefined>(
+    validRuns.reduce<(typeof validRuns)[number] | undefined>(
       (next, run) =>
         run.status === "queued" && (!next || run.ordinal < next.ordinal) ? run : next,
       undefined,
     );
 
-  let modelMs = 0;
-  let toolMs = 0;
+  let startedAtMs: number | null = null;
+  for (const run of validRuns) {
+    const reqMs = toMs(run.requestedAt);
+    if (reqMs !== null && (startedAtMs === null || reqMs < startedAtMs)) {
+      startedAtMs = reqMs;
+    }
+  }
+  if (startedAtMs === null) {
+    startedAtMs = toMs(projection.thread.createdAt);
+  }
+
+  const loadedRunIds = new Set<string>();
+  const loadedTurnIds = new Set<string>();
+  const deferredTurnIds = new Set<string>();
+  const toolIntervalsByTurn = new Map<string, Array<readonly [number, number]>>();
+  const waitIntervalsByTurn = new Map<string, Array<readonly [number, number]>>();
+  const toolItems: Array<(typeof projection.turnItems)[number]> = [];
+  let collapsedExtraSteps = 0;
+
+  for (const item of projection.turnItems) {
+    if (item.runId !== null && rolledBackRunIds.has(String(item.runId))) continue;
+    if (item.runId !== null) loadedRunIds.add(String(item.runId));
+    if (item.providerTurnId !== null) loadedTurnIds.add(String(item.providerTurnId));
+    if (item.deferredWork !== undefined) {
+      collapsedExtraSteps += Math.max(0, item.deferredWork.itemCount - 1);
+      if (item.providerTurnId !== null) {
+        deferredTurnIds.add(String(item.providerTurnId));
+      }
+    }
+    if (TOOL_ITEMS.has(item.type)) {
+      toolItems.push(item);
+      const start = toMs(item.startedAt);
+      const end = toMs(item.completedAt);
+      if (item.providerTurnId !== null && start !== null && end !== null && end > start) {
+        const key = String(item.providerTurnId);
+        const list = toolIntervalsByTurn.get(key) ?? [];
+        list.push([start, end]);
+        toolIntervalsByTurn.set(key, list);
+      }
+    } else if (WAIT_ITEMS.has(item.type)) {
+      const start = toMs(item.startedAt);
+      const end = toMs(item.completedAt);
+      if (item.providerTurnId !== null && start !== null && end !== null && end > start) {
+        const key = String(item.providerTurnId);
+        const list = waitIntervalsByTurn.get(key) ?? [];
+        list.push([start, end]);
+        waitIntervalsByTurn.set(key, list);
+      }
+    }
+  }
+
+  const loadedTerminalRuns = validRuns.filter(
+    (run) => TERMINAL_STATUSES.has(run.status) && loadedRunIds.has(String(run.id)),
+  ).length;
+  const hasUnloadedRounds = turns > 0 && loadedTerminalRuns < turns;
+
+  let totalActiveMs = 0;
+  let totalWaitMs = 0;
+  let ratioModelMs = 0;
+  let ratioToolMs = 0;
   let timedTurns = 0;
+  let ratioTurns = 0;
   let inputTokens: number | null = null;
   let cachedInputTokens: number | null = null;
   let outputTokens: number | null = null;
   let measuredOutputMs = 0;
   let measuredOutputTokens = 0;
-  const firstResponses: number[] = [];
-  const firstItemByTurn = new Map<string, number>();
-  const toolIntervalsByTurn = new Map<string, Array<readonly [number, number]>>();
+  let fallbackOutputMs = 0;
+  let fallbackOutputTokens = 0;
+  let contextUsedTokens: number | null = null;
+  let contextMaxTokens: number | null = null;
 
-  for (const item of toolItems) {
-    const start = toMs(item.startedAt);
-    const end = toMs(item.completedAt);
-    if (!item.providerTurnId || start === null || end === null) continue;
-    const key = String(item.providerTurnId);
-    const intervals = toolIntervalsByTurn.get(key) ?? [];
-    intervals.push([start, end]);
-    toolIntervalsByTurn.set(key, intervals);
-  }
-  for (const item of projection.turnItems) {
-    if (!item.providerTurnId || !RESPONSE_ITEMS.has(item.type)) continue;
-    const at = toMs(item.startedAt) ?? ("updatedAt" in item ? toMs(item.updatedAt) : null);
-    if (at === null) continue;
-    const key = String(item.providerTurnId);
-    firstItemByTurn.set(key, Math.min(firstItemByTurn.get(key) ?? Infinity, at));
-  }
-  for (const turn of projection.providerTurns) {
+  for (const turn of validProviderTurns) {
+    if (turn.tokenUsage !== undefined) {
+      contextUsedTokens = turn.tokenUsage.usedTokens;
+      contextMaxTokens = turn.tokenUsage.maxTokens ?? null;
+    }
+    const key = String(turn.id);
     const start = toMs(turn.startedAt);
     const end = toMs(turn.completedAt);
-    const timing =
-      start !== null && end !== null
-        ? computeTurnModelDuration(start, end, toolIntervalsByTurn.get(String(turn.id)) ?? [])
-        : null;
-    const duration = timing?.durationMs ?? null;
-    if (timing !== null) {
+    let turnActiveMs: number | null = null;
+    let turnPureModelMs: number | null = null;
+
+    if (start !== null && end !== null && end > start) {
+      const rawWallMs = end - start;
+      const waitIntervals = waitIntervalsByTurn.get(key) ?? [];
+      const turnWaitMs = mergeClampedIntervalsMs(start, end, waitIntervals);
+      turnActiveMs = Math.max(0, rawWallMs - turnWaitMs);
+      totalActiveMs += turnActiveMs;
+      totalWaitMs += turnWaitMs;
       timedTurns += 1;
-      toolMs += timing.toolMs;
-      modelMs += timing.modelMs;
+
+      const hasCompleteItems = loadedTurnIds.has(key) && !deferredTurnIds.has(key);
+      if (hasCompleteItems) {
+        const toolIntervals = toolIntervalsByTurn.get(key) ?? [];
+        const nonModelMs = mergeClampedIntervalsMs(start, end, [
+          ...toolIntervals,
+          ...waitIntervals,
+        ]);
+        const pureToolMs = Math.max(0, nonModelMs - turnWaitMs);
+        const pureModelMs = Math.max(0, rawWallMs - nonModelMs);
+        ratioToolMs += pureToolMs;
+        ratioModelMs += pureModelMs;
+        ratioTurns += 1;
+        turnPureModelMs = pureModelMs;
+      }
     }
-    const first = firstItemByTurn.get(String(turn.id));
-    if (start !== null && first !== undefined && first >= start) {
-      firstResponses.push(first - start);
-    }
+
     const usage = turn.turnTokenUsage;
     if (!usage || usage.usageStatus === "unavailable" || usage.localCommand) continue;
     if (usage.inputTokens !== undefined) inputTokens = (inputTokens ?? 0) + usage.inputTokens;
@@ -154,15 +246,45 @@ function computeSessionStats(projection: ThreadStructure) {
       cachedInputTokens = (cachedInputTokens ?? 0) + usage.cachedInputTokens;
     }
     if (usage.outputTokens !== undefined) outputTokens = (outputTokens ?? 0) + usage.outputTokens;
-    if (duration !== null && typeof usage.outputTokens === "number") {
-      measuredOutputMs += duration;
-      measuredOutputTokens += usage.outputTokens;
+    if (typeof usage.outputTokens === "number" && usage.outputTokens > 0) {
+      if (turnPureModelMs !== null && turnPureModelMs >= 500) {
+        measuredOutputMs += turnPureModelMs;
+        measuredOutputTokens += usage.outputTokens;
+      }
+      if (turnActiveMs !== null && turnActiveMs >= 500) {
+        fallbackOutputMs += turnActiveMs;
+        fallbackOutputTokens += usage.outputTokens;
+      }
     }
   }
 
+  const ratioBaseMs = ratioModelMs + ratioToolMs;
+  const modelMs =
+    ratioTurns > 0 && ratioBaseMs > 0
+      ? ratioTurns === timedTurns
+        ? ratioModelMs
+        : Math.round(totalActiveMs * (ratioModelMs / ratioBaseMs))
+      : 0;
+  const toolMs =
+    ratioTurns > 0 && ratioBaseMs > 0
+      ? ratioTurns === timedTurns
+        ? ratioToolMs
+        : Math.max(0, totalActiveMs - modelMs)
+      : 0;
+
+  const outputRate =
+    measuredOutputMs >= 1000
+      ? measuredOutputTokens / (measuredOutputMs / 1000)
+      : fallbackOutputMs >= 1000
+        ? fallbackOutputTokens / (fallbackOutputMs / 1000)
+        : null;
+
   return {
-    runCount: projection.runs.length,
+    runCount: validRuns.length,
     turns,
+    loadedTerminalRuns,
+    hasUnloadedRounds,
+    startedAtMs,
     current: currentRun
       ? {
           status: currentRun.status,
@@ -170,15 +292,22 @@ function computeSessionStats(projection: ThreadStructure) {
           steps: toolItems.filter((item) => item.runId === currentRun.id).length,
         }
       : null,
-    steps: toolItems.length,
+    steps: toolItems.length + collapsedExtraSteps,
     timedTurns,
+    ratioTurns,
+    totalActiveMs,
+    totalWaitMs,
     modelMs,
     toolMs,
-    outputRate: measuredOutputMs >= 1000 ? measuredOutputTokens / (measuredOutputMs / 1000) : null,
+    outputRate,
     usageReported: inputTokens !== null || outputTokens !== null || cachedInputTokens !== null,
     inputTokens,
     cachedInputTokens,
+    freshInputTokens:
+      inputTokens !== null ? Math.max(0, inputTokens - (cachedInputTokens ?? 0)) : null,
     outputTokens,
+    contextUsedTokens,
+    contextMaxTokens,
     cacheHitRate:
       inputTokens !== null && inputTokens > 0 && cachedInputTokens !== null
         ? Math.min(1, cachedInputTokens / inputTokens)
@@ -212,6 +341,18 @@ function formatStatDuration(ms: number, isZh: boolean, compact = false) {
   return isZh ? `${hours}时${remMins}分` : `${hours}h ${remMins}m`;
 }
 
+function formatOriginTimestamp(ms: number, isZh: boolean): string {
+  const d = new Date(ms);
+  const nowYear = new Date().getFullYear();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const datePart =
+    d.getFullYear() === nowYear
+      ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+      : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const timePart = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return isZh ? `自 ${datePart} ${timePart} 创建至今` : `Since ${datePart} ${timePart}`;
+}
+
 export const StardustSessionStatsBar = memo(function StardustSessionStatsBar({
   projection,
   disconnected,
@@ -228,132 +369,145 @@ export const StardustSessionStatsBar = memo(function StardustSessionStatsBar({
   const isTicking = current !== null && !disconnected;
   const [now, setNow] = useState(() => Date.now());
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 1s elapsed timer while a turn is actively running
   useEffect(() => {
     if (!isTicking) return;
     setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    const id = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(id);
   }, [isTicking]);
 
-  if (!stats || (stats.runCount === 0 && !stats.usageReported)) return null;
+  if (!stats || stats.runCount === 0) return null;
 
-  const notRecorded = isZh ? "未记录" : "Not recorded";
-  const notReported = isZh ? "未上报" : "Not reported";
-  const rateNumber = stats.outputRate === null ? null : Math.round(stats.outputRate);
-  const rateText =
-    rateNumber === null ? null : isZh ? `${rateNumber} 令牌/秒` : `${rateNumber} tok/s`;
-  const roundsText = isZh
-    ? `${stats.turns} 轮`
-    : stats.turns === 1
-      ? "1 round"
-      : `${stats.turns} rounds`;
-  const stepsText = (count: number) =>
-    isZh ? `${count} 步` : count === 1 ? "1 step" : `${count} steps`;
+  const totalTokens =
+    stats.usageReported && (stats.inputTokens !== null || stats.outputTokens !== null)
+      ? (stats.inputTokens ?? 0) + (stats.outputTokens ?? 0)
+      : null;
 
-  const total = (stats.inputTokens ?? 0) + (stats.outputTokens ?? 0);
-  const totalText =
-    stats.inputTokens === null && stats.outputTokens === null
-      ? notReported
-      : formatTokenCount(total);
-  const cacheHitPercent = stats.cacheHitRate === null ? null : Math.round(stats.cacheHitRate * 100);
-  const cacheCompact =
-    cacheHitPercent === null ? null : isZh ? `缓存 ${cacheHitPercent}%` : `Cache ${cacheHitPercent}%`;
-  const busyMs = stats.modelMs + stats.toolMs;
-  const modelShare = stats.timedTurns > 0 && busyMs > 0 ? stats.modelMs / busyMs : null;
-  const modelPct = modelShare === null ? null : Math.round(modelShare * 100);
-  const toolPct = modelPct === null ? null : 100 - modelPct;
-  const cachedReadText =
-    stats.cachedInputTokens === null ? notReported : formatTokenCount(stats.cachedInputTokens);
+  const rateNumber =
+    stats.outputRate !== null && stats.outputRate > 0 ? Math.round(stats.outputRate) : null;
 
-  const runStatusLabel = (status: OrchestrationV2RunStatus) => {
-    if (disconnected) return isZh ? "连接中断" : "Disconnected";
-    switch (status) {
-      case "preparing":
-        return isZh ? "准备中" : "Preparing";
-      case "starting":
-        return isZh ? "连接模型" : "Starting";
-      case "queued":
-        return isZh ? "排队中" : "Queued";
-      case "waiting":
-        return isZh ? "等待中" : "Waiting";
-      default:
-        return isZh ? "进行中" : "Running";
+  const cacheHitPercent =
+    stats.cacheHitRate !== null && stats.cacheHitRate > 0
+      ? Math.round(stats.cacheHitRate * 100)
+      : null;
+
+  const stepText = stats.hasUnloadedRounds ? `${stats.steps}+` : String(stats.steps);
+
+  // Build compact pill items
+  const pillParts: string[] = [];
+  if (current) {
+    const elapsed = formatStatDuration(Math.max(0, now - current.startMs), isZh);
+    if (current.status === "queued") {
+      pillParts.push(isZh ? `排队中 · ${elapsed}` : `Queued · ${elapsed}`);
+    } else if (current.status === "waiting") {
+      pillParts.push(isZh ? `等待确认 · ${elapsed}` : `Waiting · ${elapsed}`);
+    } else {
+      const stepPart =
+        current.steps > 0 ? (isZh ? ` · 第 ${current.steps} 步` : ` · step ${current.steps}`) : "";
+      pillParts.push((isZh ? `执行中 ${elapsed}` : `Running ${elapsed}`) + stepPart);
     }
-  };
+  } else {
+    pillParts.push(
+      isZh
+        ? `${stats.turns} 轮${stats.steps > 0 ? ` ${stepText} 步` : ""}`
+        : `${stats.turns} ${stats.turns === 1 ? "round" : "rounds"}${
+            stats.steps > 0 ? ` · ${stepText} steps` : ""
+          }`,
+    );
+  }
+  if (rateNumber !== null) {
+    pillParts.push(isZh ? `${rateNumber} 令牌/秒` : `${rateNumber} tok/s`);
+  }
+  if (totalTokens !== null && totalTokens > 0) {
+    pillParts.push(
+      isZh ? `${formatTokenCount(totalTokens)} 令牌` : `${formatTokenCount(totalTokens)} tok`,
+    );
+  }
+  if (!current && cacheHitPercent !== null) {
+    pillParts.push(isZh ? `缓存 ${cacheHitPercent}%` : `cache ${cacheHitPercent}%`);
+  }
 
-  const sessionSummary =
-    current === null
-      ? [`${roundsText} ${stepsText(stats.steps)}`, rateText].filter(Boolean).join(" · ")
-      : [
-          isZh ? `第 ${stats.turns + 1} 轮` : `Round ${stats.turns + 1}`,
-          runStatusLabel(current.status),
-          stepsText(current.steps),
-          formatStatDuration(now - current.startMs, isZh, true),
-        ].join(" · ");
+  const ratioTotalMs = stats.modelMs + stats.toolMs;
+  const modelPct =
+    stats.ratioTurns > 0 && ratioTotalMs > 0
+      ? Math.round((stats.modelMs / ratioTotalMs) * 100)
+      : null;
+  const toolPct = modelPct === null ? null : 100 - modelPct;
 
-  const tokenSummary = stats.usageReported
-    ? [
-        stats.inputTokens === null && stats.outputTokens === null
-          ? null
-          : isZh
-            ? `${formatTokenCount(total)} 令牌`
-            : `${formatTokenCount(total)} tok`,
-        cacheCompact,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : current !== null
-      ? isZh
-        ? "本轮结束后统计"
-        : "Reported after turn"
-      : "";
+  const dotToneClass = current
+    ? current.status === "waiting"
+      ? "bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.75)]"
+      : "bg-sky-400 animate-pulse shadow-[0_0_6px_rgba(56,189,248,0.85)]"
+    : "bg-emerald-400/90 shadow-[0_0_5px_rgba(52,211,153,0.6)]";
 
-  const unifiedSummary = [sessionSummary, tokenSummary].filter(Boolean).join(" · ");
+  const notReported = isZh ? "未上报" : "Not reported";
+  const notRecorded = isZh ? "未记录" : "Not recorded";
+  const totalText = totalTokens === null ? notReported : formatTokenCount(totalTokens);
+  const contextText =
+    stats.contextUsedTokens !== null
+      ? stats.contextMaxTokens !== null && stats.contextMaxTokens > 0
+        ? `${formatTokenCount(stats.contextUsedTokens)} / ${formatTokenCount(stats.contextMaxTokens)}`
+        : formatTokenCount(stats.contextUsedTokens)
+      : null;
+  const cachedReadText =
+    stats.cachedInputTokens !== null && stats.cachedInputTokens > 0
+      ? formatTokenCount(stats.cachedInputTokens)
+      : stats.usageReported
+        ? "0"
+        : notReported;
+  const freshInputText =
+    stats.freshInputTokens === null ? notReported : formatTokenCount(stats.freshInputTokens);
+  const originText =
+    stats.startedAtMs !== null ? formatOriginTimestamp(stats.startedAtMs, isZh) : null;
 
   return (
     <div
-      data-t3m-stats-bar
-      className="pointer-events-auto flex items-center justify-center pt-1.5 select-none"
+      data-stardust-session-stats="true"
+      className="pointer-events-auto mt-1 flex items-center justify-center pb-1"
     >
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
-          render={
-            <button
-              type="button"
-              data-t3m-stats-trig="unified"
-              className="inline-flex h-6.5 max-w-full cursor-pointer items-center gap-2 rounded-full border border-border/55 bg-background/78 px-3 text-[11.5px] leading-none font-medium whitespace-nowrap text-muted-foreground shadow-xs backdrop-blur-md transition-[color,background-color,border-color,transform] duration-150 hover:border-border hover:bg-muted/55 hover:text-foreground active:scale-[0.985] data-[popup-open]:border-border data-[popup-open]:bg-muted/70 data-[popup-open]:text-foreground"
-            />
-          }
+          data-session-stats-pill="true"
+          className="inline-flex h-5 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border/65 bg-card/80 px-2.5 text-[11px] leading-none font-medium text-muted-foreground shadow-xs backdrop-blur-md transition-colors duration-150 hover:border-border hover:bg-card hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
         >
-          <span
-            aria-hidden="true"
-            className={
-              current !== null
-                ? "size-1.5 shrink-0 animate-pulse rounded-full bg-sky-400 shadow-[0_0_6px_rgba(56,189,248,0.85)]"
-                : "size-1.5 shrink-0 rounded-full bg-emerald-500 shadow-[0_0_5px_rgba(16,185,129,0.75)]"
-            }
-          />
-          <span className="truncate tabular-nums">{unifiedSummary}</span>
+          <span className={`size-1.5 shrink-0 rounded-full ${dotToneClass}`} aria-hidden="true" />
+          <span className="truncate tabular-nums">{pillParts.join(" · ")}</span>
         </PopoverTrigger>
-
-        <PopoverPopup side="top" align="center" sideOffset={10} className="w-82 rounded-2xl p-4">
-          <div className="space-y-3.5 text-xs">
+        <PopoverPopup
+          side="top"
+          align="center"
+          sideOffset={8}
+          data-session-stats-popup="true"
+          className="w-[332px] rounded-2xl p-0"
+        >
+          <div className="space-y-3 p-3.5 text-xs">
             {/* Section 1: Session Overview */}
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <PopoverTitle className="text-[13px] font-semibold text-foreground">
-                  {isZh ? "会话概览" : "Session overview"}
-                </PopoverTitle>
-                <span className="inline-flex h-5 items-center rounded-full bg-emerald-500/15 px-2 text-[11px] font-semibold text-emerald-400 tabular-nums">
-                  {busyMs > 0
-                    ? isZh
-                      ? `总耗时 ${formatStatDuration(busyMs, true)}`
-                      : `Total ${formatStatDuration(busyMs, false)}`
-                    : isZh
-                      ? `${stats.runCount} 次运行`
-                      : `${stats.runCount} runs`}
-                </span>
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between gap-2">
+                  <PopoverTitle className="text-[13px] font-semibold text-foreground">
+                    {isZh ? "会话概览" : "Session overview"}
+                  </PopoverTitle>
+                  {stats.timedTurns > 0 && stats.totalActiveMs > 0 ? (
+                    <span className="inline-flex h-5 items-center rounded-full bg-emerald-500/12 px-2 text-[11px] font-medium text-emerald-500 tabular-nums dark:text-emerald-400">
+                      {isZh
+                        ? `活跃耗时 ${formatStatDuration(stats.totalActiveMs, true)}`
+                        : `Active ${formatStatDuration(stats.totalActiveMs, false)}`}
+                    </span>
+                  ) : null}
+                </div>
+                {originText ? (
+                  <div className="text-[10.5px] text-muted-foreground/80 tabular-nums">
+                    {originText}
+                    {stats.hasUnloadedRounds
+                      ? isZh
+                        ? ` · 步骤已加载近期 ${stats.loadedTerminalRuns}/${stats.turns} 轮`
+                        : ` · steps loaded for ${stats.loadedTerminalRuns}/${stats.turns} rounds`
+                      : isZh
+                        ? " · 全会话累计"
+                        : " · full thread"}
+                  </div>
+                ) : null}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -364,13 +518,13 @@ export const StardustSessionStatsBar = memo(function StardustSessionStatsBar({
                   <div className="mt-0.5 text-base font-bold text-foreground tabular-nums">
                     {stats.turns}{" "}
                     <small className="text-[11px] font-medium text-muted-foreground">
-                      {isZh ? `轮 · ${stats.steps} 步` : `rounds · ${stats.steps} steps`}
+                      {isZh ? `轮 · ${stepText} 步` : `rounds · ${stepText} steps`}
                     </small>
                   </div>
                 </div>
                 <div>
                   <div className="text-[11px] text-muted-foreground">
-                    {isZh ? "平均输出速率" : "Avg speed"}
+                    {isZh ? "模型输出速率" : "Output speed"}
                   </div>
                   <div className="mt-0.5 text-base font-bold text-foreground tabular-nums">
                     {rateNumber === null ? (
@@ -404,7 +558,7 @@ export const StardustSessionStatsBar = memo(function StardustSessionStatsBar({
                   <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
                     <span>
                       {isZh
-                        ? `模型思考 ${modelPct}% (${formatStatDuration(stats.modelMs, true)})`
+                        ? `模型生成 ${modelPct}% (${formatStatDuration(stats.modelMs, true)})`
                         : `Model ${modelPct}% (${formatStatDuration(stats.modelMs, false)})`}
                     </span>
                     <span>
@@ -413,10 +567,17 @@ export const StardustSessionStatsBar = memo(function StardustSessionStatsBar({
                         : `Tools ${toolPct}% (${formatStatDuration(stats.toolMs, false)})`}
                     </span>
                   </div>
+                  {stats.totalWaitMs >= 5_000 ? (
+                    <div className="text-[10.5px] text-muted-foreground/75 tabular-nums">
+                      {isZh
+                        ? `已自动剔除人工审批/提问等待 ${formatStatDuration(stats.totalWaitMs, true)}`
+                        : `Excluded ${formatStatDuration(stats.totalWaitMs, false)} user input wait`}
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 <div className="text-[11px] text-muted-foreground tabular-nums">
-                  {isZh ? `累计工具调用 ${stats.steps} 次` : `${stats.steps} tool calls`}
+                  {isZh ? `累计工具调用 ${stepText} 次` : `${stepText} tool calls`}
                 </div>
               )}
             </div>
@@ -428,10 +589,10 @@ export const StardustSessionStatsBar = memo(function StardustSessionStatsBar({
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-[13px] font-semibold text-foreground">
-                  {isZh ? "令牌与缓存" : "Tokens & cache"}
+                  {isZh ? "令牌与上下文" : "Tokens & context"}
                 </div>
                 {cacheHitPercent !== null ? (
-                  <span className="inline-flex h-5 items-center rounded-full bg-sky-500/15 px-2 text-[11px] font-semibold text-sky-400 tabular-nums">
+                  <span className="inline-flex h-5 items-center rounded-full bg-sky-500/12 px-2 text-[11px] font-medium text-sky-500 tabular-nums dark:text-sky-400">
                     {isZh ? `缓存命中 ${cacheHitPercent}%` : `Cache hit ${cacheHitPercent}%`}
                   </span>
                 ) : null}
@@ -440,7 +601,7 @@ export const StardustSessionStatsBar = memo(function StardustSessionStatsBar({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <div className="text-[11px] text-muted-foreground">
-                    {isZh ? "总计消耗" : "Total tokens"}
+                    {isZh ? "多步累计过账" : "Cumulative billed"}
                   </div>
                   <div className="mt-0.5 text-base font-bold text-foreground tabular-nums">
                     {totalText}
@@ -448,20 +609,28 @@ export const StardustSessionStatsBar = memo(function StardustSessionStatsBar({
                 </div>
                 <div>
                   <div className="text-[11px] text-muted-foreground">
-                    {isZh ? "缓存读取" : "Cache read"}
+                    {contextText !== null
+                      ? isZh
+                        ? "当前上下文占用"
+                        : "Current context"
+                      : isZh
+                        ? "缓存重读"
+                        : "Cache read"}
                   </div>
                   <div className="mt-0.5 text-base font-bold text-foreground tabular-nums">
-                    {cachedReadText}
+                    {contextText ?? cachedReadText}
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground tabular-nums">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground tabular-nums">
                 <span>
-                  {isZh ? "总输入：" : "Input: "}
-                  <strong className="font-semibold text-foreground">
-                    {stats.inputTokens === null ? notReported : formatTokenCount(stats.inputTokens)}
-                  </strong>
+                  {isZh ? "新增输入：" : "Fresh in: "}
+                  <strong className="font-semibold text-foreground">{freshInputText}</strong>
+                </span>
+                <span>
+                  {isZh ? "缓存重读：" : "Cached: "}
+                  <strong className="font-semibold text-foreground">{cachedReadText}</strong>
                 </span>
                 <span>
                   {isZh ? "总输出：" : "Output: "}

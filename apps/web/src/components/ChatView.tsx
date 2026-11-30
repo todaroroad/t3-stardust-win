@@ -72,6 +72,7 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
@@ -3352,18 +3353,36 @@ export default function ChatView(props: ChatViewProps) {
         message.inputIntent === "queued_turn" &&
         !serverProjection?.messages.some((committed) => committed.id === message.id),
     );
-  const headerAssistantMessages = useMemo(
-    () =>
-      timelineEntries.flatMap((entry) =>
+  const headerAssistantMessages = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Array<{ readonly id: string; readonly createdAt: string }> = [];
+    if (isServerThread) {
+      for (const row of serverVisibleTurnItems) {
+        const item = row.item;
+        if (item.type !== "assistant_message" || item.streaming) continue;
+        const id = item.messageId;
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const instant = item.startedAt ?? item.completedAt;
+        const createdAt =
+          instant !== null ? DateTime.formatIso(instant) : new Date(0).toISOString();
+        out.push({ id, createdAt });
+      }
+    }
+    for (const entry of timelineEntries) {
+      if (
         entry.kind === "message" &&
         entry.message.role === "assistant" &&
         !entry.message.streaming &&
-        entry.message.text.trim().length > 0
-          ? [{ id: entry.message.id, createdAt: entry.message.createdAt }]
-          : [],
-      ),
-    [timelineEntries],
-  );
+        entry.message.text.trim().length > 0 &&
+        !seen.has(entry.message.id)
+      ) {
+        seen.add(entry.message.id);
+        out.push({ id: entry.message.id, createdAt: entry.message.createdAt });
+      }
+    }
+    return out;
+  }, [isServerThread, serverVisibleTurnItems, timelineEntries]);
   const scrollToEndSummary =
     [
       childInputNow?.waitingLabel ?? null,
@@ -3788,11 +3807,16 @@ export default function ChatView(props: ChatViewProps) {
 
               {!isDraftHeroState &&
                 !threadDetailLoading &&
-                (timelineEntries.length > 0 || hasThreadNow) && (
+                (timelineEntries.length > 0 ||
+                  headerAssistantMessages.length > 0 ||
+                  hasStreamedTimelineRows ||
+                  hasThreadNow) && (
                   <ScrollToEndButton
                     bottom={scrollToEndClearance + 4}
                     summary={scrollToEndSummary}
                     isAtEnd={!showScrollToBottom}
+                    collapseThreadKey={`${activeThread.environmentId}:${activeThread.id}`}
+                    assistantMessages={headerAssistantMessages}
                     onScrollToEnd={() => scrollToEnd(true)}
                   />
                 )}

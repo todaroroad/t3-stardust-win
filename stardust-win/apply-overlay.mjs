@@ -3,7 +3,7 @@
  * Idempotently applies and verifies T3M版 (Pure Official Base Edition) source customizations:
  *  1. Pure official pingdotgg/t3code base — zero third-party macOS bloat.
  *  2. Rebrand to `T3M版` + Deep-Navy Iridescent `T3✦` icons unpacked cleanly for Windows taskbar/exe/web.
- *  3. Antigravity (`反重力`) real-time quota probe + explicit refresh reminder when quota is expired/missing.
+ *  3. Antigravity (`反重力`) clean lightweight helper profile for sidebar category text generation (no unofficial quota probing).
  *  4. `所有项目` 3-Tier Sidebar (`运行中 / 待处理 / 工作流` + `分类` + `已收尾`) + Custom Category & Starred-Models Dialog.
  *  5. 2-part `StardustSessionStatsBar` (`会话概览` + `令牌与缓存`) & zero-overlap `StardustLiveExecutionCapsule`.
  *  6. Side-by-side Windows identity (`com.todaroroad.t3stardust`, `T3M版`, `T3 Stardust.exe`) + remote version-skew suppression.
@@ -626,94 +626,12 @@ function toOfficialCompatVersion(version: string): string {`,
 }
 
 // ---------------------------------------------------------------------------
-// 4. Antigravity Quota Probe + Missing-Quota Refresh Reminder
+// 4. Antigravity Clean Helper Profile for Sidebar Category Text Generation
+//    (No unofficial v1internal quota probing — protects Google accounts)
 // ---------------------------------------------------------------------------
-copyAsset("antigravityUsageLimits.ts", "apps/server/src/provider/antigravityUsageLimits.ts");
-
-// 4a. apps/server/src/provider/AntigravityProvider.ts
-{
-  const rel = "apps/server/src/provider/AntigravityProvider.ts";
-  let src = readText(rel);
-  if (!src.includes("usageProbe?:")) {
-    src = src.replace(
-      "  readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;\n}",
-      `  readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
-  readonly usageProbe?: {
-    readonly probe: Effect.Effect<ServerProvider["usageLimits"]>;
-    readonly clear: Effect.Effect<void>;
-  };
-}`,
-    );
-    src = src.replace(
-      "    const supportsTextGeneration =\n      initialized !== undefined ? yield* options.supportsTextGeneration : false;\n    const updatedAt = DateTime.formatIso(yield* DateTime.now);",
-      `    const supportsTextGeneration =
-      initialized !== undefined ? yield* options.supportsTextGeneration : false;
-    const probedUsageLimits =
-      initialized !== undefined && options.usageProbe
-        ? yield* options.usageProbe.probe
-        : undefined;
-    const updatedAt = DateTime.formatIso(yield* DateTime.now);`,
-    );
-    src = src.replace(
-      "          checkedAt: updatedAt,",
-      `          checkedAt: updatedAt,
-          ...(probedUsageLimits ? { usageLimits: probedUsageLimits } : {}),`,
-    );
-    src = src.replace(
-      "    checkProvider: checkProvider(),",
-      `    checkProvider: checkProvider(),
-    ...(options.usageProbe
-      ? {
-          checkUsageLimits: options.usageProbe.probe,
-          invalidateUsageCache: options.usageProbe.clear,
-        }
-      : {}),`,
-    );
-    src = src.replace(
-      "    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);\n  });",
-      `    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-    if (options.usageProbe) {
-      yield* options.usageProbe.clear.pipe(
-        Effect.andThen(options.usageProbe.probe),
-        Effect.flatMap((limits) =>
-          limits
-            ? SubscriptionRef.update(metadata, (st) => ({
-                ...st,
-                draft: { ...st.draft, usageLimits: limits },
-              }))
-            : Effect.void,
-        ),
-        Effect.forkDetach,
-      );
-    }
-  });`,
-    );
-    src = src.replace(
-      "    const updatedAt = DateTime.formatIso(yield* DateTime.now);\n    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [",
-      `    if (options.usageProbe) {
-      yield* options.usageProbe.clear;
-    }
-    const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => {
-      const { usageLimits: _prevUsageLimits, ...clearedDraft } = state.draft;
-      return [`,
-    );
-    src = src.replace(
-      "        authRevision: state.authRevision + 1,\n        draft: {\n          ...state.draft,",
-      "        authRevision: state.authRevision + 1,\n        draft: {\n          ...clearedDraft,",
-    );
-    src = src.replace(
-      "          supportsTextGeneration: false,\n        },\n      } satisfies AntigravityProviderState,\n    ]);",
-      `          supportsTextGeneration: false,
-        },
-      } satisfies AntigravityProviderState,
-      ] as const;
-    });`,
-    );
-    writeText(rel, src);
-  }
-  assertIncludes(src, "usageProbe?:", rel);
-}
+fs.rmSync(path.join(repoRoot, "apps/server/src/provider/antigravityUsageLimits.ts"), {
+  force: true,
+});
 
 // 4a-2. apps/server/src/provider/antigravityAuthSupport.ts -> Clean lightweight GEMINI_HOME for textGeneration
 {
@@ -853,27 +771,6 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
 {
   const rel = "apps/server/src/provider/Drivers/AntigravityDriver.ts";
   let src = readText(rel);
-  if (!src.includes("makeAntigravityUsageProbe")) {
-    src = src.replace(
-      'import { makeAntigravityProvider } from "../AntigravityProvider.ts";',
-      'import { makeAntigravityProvider } from "../AntigravityProvider.ts";\nimport { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";',
-    );
-    src = src.replace(
-      "    const provider = yield* makeAntigravityProvider(settings, {",
-      `    const usageProbe = yield* makeAntigravityUsageProbe({
-      profileDirectory,
-      authMethod: settings.authMethod,
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-      Effect.provideService(Digest.Digest, digest),
-    );
-
-    const provider = yield* makeAntigravityProvider(settings, {
-      usageProbe,`,
-    );
-    writeText(rel, src);
-  }
   if (!src.includes("syncAntigravityTextHelperProfile")) {
     src = src.replace(
       "  resolveAntigravityInstanceDirectories,\n  type AntigravityAuthConfig,",
@@ -998,7 +895,6 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     );
     writeText(rel, src);
   }
-  assertIncludes(src, "makeAntigravityUsageProbe", rel);
   assertIncludes(src, "directories.textHelperProfile", rel);
 }
 
@@ -1067,108 +963,6 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   assertIncludes(src, 'for (const name of ["hooks.json"]) {', rel);
   assertIncludes(src, "preferredLight", rel);
   writeText(rel, src);
-}
-
-// 4c. apps/web/src/components/usage/UsageLimitsPooled.tsx -> Missing Antigravity Quota Refresh Reminder
-{
-  const rel = "apps/web/src/components/usage/UsageLimitsPooled.tsx";
-  let src = readText(rel);
-  if (!src.includes("collectMissingAntigravityQuotaReminders")) {
-    const helperFn = `function collectMissingAntigravityQuotaReminders(
-  presentations: Parameters<typeof collectLimitAccounts>[0],
-): readonly string[] {
-  const out: string[] = [];
-  const multiEnv = presentations.size > 1;
-  for (const presentation of presentations.values()) {
-    const envLabel = presentation.entry.target.label;
-    for (const provider of presentation.serverConfig?.providers ?? []) {
-      if (provider.driver !== "antigravity" || !provider.enabled || !provider.installed) continue;
-      const ul = provider.usageLimits;
-      if (!ul) continue;
-      const hasValidWindows = !ul.unavailable && ul.windows.length > 0;
-      if (hasValidWindows) continue;
-      const instName = provider.displayName?.trim() || "Antigravity";
-      const prefix = multiEnv ? \`\${envLabel} · \${instName}\` : instName;
-      out.push(\`\${prefix}：配额暂未同步或登录态已过期 · 请使用该模型发送消息以刷新使用量\`);
-    }
-  }
-  return out;
-}
-
-`;
-    assertIncludes(src, "export function UsageLimitsPooled(", rel);
-    src = src.replace(
-      "export function UsageLimitsPooled(",
-      `${helperFn}export function UsageLimitsPooled(`,
-    );
-    src = src.replace(
-      "  const notices = collectLimitNotices(presentations, m);",
-      `  const baseNotices = collectLimitNotices(presentations, m);
-  const agReminders = collectMissingAntigravityQuotaReminders(presentations);
-  const notices = [
-    ...baseNotices.filter((n) => !n.includes("请使用该模型发送消息以刷新使用量")),
-    ...agReminders,
-  ];`,
-    );
-    writeText(rel, src);
-  } else if (src.includes("const hasValidWindows = Boolean(ul && !ul.unavailable && ul.windows.length > 0);")) {
-    src = src.replace(
-      "      const hasValidWindows = Boolean(ul && !ul.unavailable && ul.windows.length > 0);",
-      "      if (!ul) continue;\n      const hasValidWindows = !ul.unavailable && ul.windows.length > 0;",
-    );
-    writeText(rel, src);
-  }
-  assertIncludes(src, "collectMissingAntigravityQuotaReminders", rel);
-  assertIncludes(src, "if (!ul) continue;", rel);
-}
-
-// 4c-2. packages/shared/src/usageLimits.ts -> Keep Antigravity windows grouped by family (Gemini [5h, Weekly] -> Claude/GPT [5h, Weekly])
-{
-  const rel = "packages/shared/src/usageLimits.ts";
-  let src = readText(rel);
-  if (!src.includes("antigravityPoolWindowRank")) {
-    assertIncludes(src, 'export function displayLimitWindows(pool: LimitPool) {\n  if (pool.driver !== "cursor") return pool.windows;', rel);
-    src = src.replace(
-      'export function displayLimitWindows(pool: LimitPool) {\n  if (pool.driver !== "cursor") return pool.windows;',
-      `function antigravityPoolWindowRank(
-  window: Pick<LimitPoolWindow, "id" | "kind" | "label">,
-): number {
-  const id = window.id.toLowerCase();
-  const label = window.label.toLowerCase();
-  const familyRank =
-    id === "gemini-5h" || id === "gemini-weekly" || label.startsWith("gemini ·")
-      ? 0
-      : id.startsWith("gemini") || label.startsWith("gemini")
-        ? 1
-        : id.startsWith("3p-") ||
-            id.startsWith("claude") ||
-            id.startsWith("gpt") ||
-            label.includes("claude") ||
-            label.includes("gpt")
-          ? 2
-          : 3;
-  const periodRank =
-    window.kind === "session"
-      ? 0
-      : window.kind === "weekly"
-        ? 1
-        : window.kind === "monthly"
-          ? 2
-          : 3;
-  return familyRank * 10 + periodRank;
-}
-
-export function displayLimitWindows(pool: LimitPool) {
-  if (pool.driver === "antigravity") {
-    return [...pool.windows].sort(
-      (left, right) => antigravityPoolWindowRank(left) - antigravityPoolWindowRank(right),
-    );
-  }
-  if (pool.driver !== "cursor") return pool.windows;`,
-    );
-    writeText(rel, src);
-  }
-  assertIncludes(src, "antigravityPoolWindowRank", rel);
 }
 
 // ---------------------------------------------------------------------------
@@ -2379,70 +2173,170 @@ function countMarkdownWords(text: string | null | undefined): number | null {
 //     - Reliable Windows bottom-right toast notification click-to-jump + foreground reveal
 // ---------------------------------------------------------------------------
 {
-  // 7h-1. apps/web/src/components/chat/TimelineOverlays.tsx -> isAtEnd styling on ScrollToEndButton
+  // 7h-1. apps/web/src/components/chat/TimelineOverlays.tsx -> ScrollToEndButton + floating 收起所有回答 / 展开所有回答
   const ovRel = "apps/web/src/components/chat/TimelineOverlays.tsx";
   let ovSrc = readText(ovRel);
-  if (!ovSrc.includes("readonly isAtEnd?:")) {
-    ovSrc = ovSrc.replace(
-      'import { Button } from "../ui/button";',
-      'import { cn } from "~/lib/utils";\nimport { Button } from "../ui/button";',
-    );
-    ovSrc = ovSrc.replace(
-      `export function ScrollToEndButton(props: {
-  readonly bottom: number;
-  readonly summary: string | null;
-  readonly onScrollToEnd: () => void;
-}) {`,
-      `export function ScrollToEndButton(props: {
+  if (!ovSrc.includes("data-collapse-all-responses")) {
+    ovSrc = `import { T, useLocale } from "gt-react";
+import {
+  ChevronDownIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
+  PaperclipIcon,
+} from "lucide-react";
+
+import { cn } from "~/lib/utils";
+import {
+  collapseAllAssistantResponses,
+  expandAllAssistantResponses,
+  isAssistantResponseCollapsed,
+  useThreadResponseCollapseState,
+} from "../sidebar/stardustCategories";
+import { Button } from "../ui/button";
+
+export function WorkspaceFileDropOverlay() {
+  return (
+    <div
+      className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary/60 bg-primary/[0.035]"
+      data-chat-workspace-drop-overlay="true"
+    >
+      <div
+        role="status"
+        className="flex items-center gap-2 rounded-full border border-primary/25 bg-background/95 px-4 py-2.5 text-sm font-medium text-foreground shadow-lg"
+      >
+        <PaperclipIcon className="size-4 text-primary" aria-hidden="true" />
+        <T>Drop files to attach</T>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Sits \`bottom\` pixels up, clear of the composer and its attached banners. The summary names
+ * what waits at the end of the timeline, which is out of view while it shows.
+ */
+export function ScrollToEndButton(props: {
   readonly bottom: number;
   readonly summary: string | null;
   readonly isAtEnd?: boolean | undefined;
+  readonly collapseThreadKey?: string | null | undefined;
+  readonly assistantMessages?:
+    | ReadonlyArray<{ readonly id: string; readonly createdAt: string }>
+    | undefined;
   readonly onScrollToEnd: () => void;
-}) {`,
-    );
-    ovSrc = ovSrc.replace(
-      '        className="pointer-events-auto"',
-      '        className={cn("pointer-events-auto transition-opacity duration-150", props.isAtEnd && "opacity-75 hover:opacity-100")}',
-    );
+}) {
+  const locale = useLocale();
+  const isZh = locale.startsWith("zh");
+  const collapseState = useThreadResponseCollapseState(props.collapseThreadKey);
+  const hasAssistantResponses = (props.assistantMessages?.length ?? 0) > 0;
+  const showCollapseToggle =
+    Boolean(props.collapseThreadKey) &&
+    (hasAssistantResponses || collapseState.collapsedBeforeMs > 0);
+  const allResponsesCollapsed = hasAssistantResponses
+    ? props.assistantMessages!.every((item) =>
+        isAssistantResponseCollapsed(collapseState, item.id, item.createdAt, false),
+      )
+    : collapseState.collapsedBeforeMs > 0;
+
+  return (
+    <div
+      className="chat-scroll-to-bottom pointer-events-none absolute z-30 flex flex-wrap items-center justify-center gap-1.5 py-1.5"
+      style={{ bottom: props.bottom }}
+    >
+      <Button
+        data-scroll-to-end="true"
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={props.onScrollToEnd}
+        className={cn(
+          "pointer-events-auto transition-opacity duration-150",
+          props.isAtEnd && "opacity-75 hover:opacity-100",
+        )}
+        size="xs"
+        variant="glass"
+      >
+        <ChevronDownIcon className="size-3.5" />
+        <T>Scroll to end</T>
+        {props.summary === null ? null : (
+          <span className="text-muted-foreground">
+            <span aria-hidden>· </span>
+            {props.summary}
+          </span>
+        )}
+      </Button>
+      {showCollapseToggle && props.collapseThreadKey ? (
+        <Button
+          data-collapse-all-responses="true"
+          aria-pressed={allResponsesCollapsed}
+          title={
+            allResponsesCollapsed
+              ? isZh
+                ? "一键展开本会话所有回答"
+                : "Expand all assistant replies in this thread"
+              : isZh
+                ? "一键收起本会话所有回答（新生成的回答仍默认展开）"
+                : "Collapse all assistant replies in this thread"
+          }
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => {
+            const key = props.collapseThreadKey;
+            if (!key) return;
+            if (allResponsesCollapsed) {
+              expandAllAssistantResponses(key);
+            } else {
+              collapseAllAssistantResponses(
+                key,
+                props.assistantMessages?.map((item) => item.id),
+              );
+            }
+          }}
+          className={cn(
+            "pointer-events-auto transition-opacity duration-150",
+            allResponsesCollapsed
+              ? "border-primary/35 text-foreground opacity-95 hover:opacity-100"
+              : "opacity-90 hover:opacity-100",
+          )}
+          size="xs"
+          variant="glass"
+        >
+          {allResponsesCollapsed ? (
+            <ChevronsUpDownIcon className="size-3.5 text-primary" aria-hidden="true" />
+          ) : (
+            <ChevronsDownUpIcon className="size-3.5" aria-hidden="true" />
+          )}
+          <span>
+            {allResponsesCollapsed
+              ? isZh
+                ? "展开所有回答"
+                : "Expand all replies"
+              : isZh
+                ? "收起所有回答"
+                : "Collapse all replies"}
+          </span>
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+`;
     writeText(ovRel, ovSrc);
   }
   assertIncludes(ovSrc, "readonly isAtEnd?:", ovRel);
+  assertIncludes(ovSrc, "data-collapse-all-responses", ovRel);
 
-  // 7h-2. apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx -> Always-visible ScrollToEndButton
+  // 7h-2. apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx -> Always-visible ScrollToEndButton + collapse toggle
   const roRel = "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx";
   let roSrc = readText(roRel);
-  if (roSrc.includes("{follow.showScrollToBottom ? (")) {
+  if (!roSrc.includes("readonlyAssistantMessages")) {
     roSrc = roSrc.replace(
-      `        {follow.showScrollToBottom ? (
-          <ScrollToEndButton
-            summary={null}
-            bottom={4}
-            onScrollToEnd={() => follow.scrollToEnd(true)}
-          />
-        ) : null}`,
-      `        {items.length > 0 ? (
-          <ScrollToEndButton
-            summary={null}
-            bottom={4}
-            isAtEnd={!follow.showScrollToBottom}
-            onScrollToEnd={() => follow.scrollToEnd(true)}
-          />
-        ) : null}`,
+      'import { useRef, useState, type ReactNode } from "react";',
+      'import { useMemo, useRef, useState, type ReactNode } from "react";',
     );
-    writeText(roRel, roSrc);
-  }
-  assertIncludes(roSrc, "isAtEnd={!follow.showScrollToBottom}", roRel);
-
-  // 7h-3. apps/web/src/components/ChatView.tsx -> Always-visible ScrollToEndButton + assistantMessages for ChatHeader
-  const cvRel = "apps/web/src/components/ChatView.tsx";
-  let cvSrc = readText(cvRel);
-  if (!cvSrc.includes("const headerAssistantMessages = useMemo(")) {
-    assertIncludes(cvSrc, "  const scrollToEndSummary =", cvRel);
-    cvSrc = cvSrc.replace(
-      "  const scrollToEndSummary =",
-      `  const headerAssistantMessages = useMemo(
+    roSrc = roSrc.replace(
+      "  });\n  return (",
+      `  });
+  const readonlyAssistantMessages = useMemo(
     () =>
-      timelineEntries.flatMap((entry) =>
+      entries.flatMap((entry) =>
         entry.kind === "message" &&
         entry.message.role === "assistant" &&
         !entry.message.streaming &&
@@ -2450,8 +2344,89 @@ function countMarkdownWords(text: string | null | undefined): number | null {
           ? [{ id: entry.message.id, createdAt: entry.message.createdAt }]
           : [],
       ),
-    [timelineEntries],
+    [entries],
   );
+  return (`,
+    );
+    if (roSrc.includes("{follow.showScrollToBottom ? (")) {
+      roSrc = roSrc.replace(
+        `        {follow.showScrollToBottom ? (
+          <ScrollToEndButton
+            summary={null}
+            bottom={4}
+            onScrollToEnd={() => follow.scrollToEnd(true)}
+          />
+        ) : null}`,
+        `        {items.length > 0 ? (
+          <ScrollToEndButton
+            summary={null}
+            bottom={4}
+            isAtEnd={!follow.showScrollToBottom}
+            collapseThreadKey={\`\${NO_ENVIRONMENT_ID}:readonly\`}
+            assistantMessages={readonlyAssistantMessages}
+            onScrollToEnd={() => follow.scrollToEnd(true)}
+          />
+        ) : null}`,
+      );
+    } else {
+      roSrc = roSrc.replace(
+        `            isAtEnd={!follow.showScrollToBottom}
+            onScrollToEnd={() => follow.scrollToEnd(true)}`,
+        `            isAtEnd={!follow.showScrollToBottom}
+            collapseThreadKey={\`\${NO_ENVIRONMENT_ID}:readonly\`}
+            assistantMessages={readonlyAssistantMessages}
+            onScrollToEnd={() => follow.scrollToEnd(true)}`,
+      );
+    }
+    writeText(roRel, roSrc);
+  }
+  assertIncludes(roSrc, "isAtEnd={!follow.showScrollToBottom}", roRel);
+  assertIncludes(roSrc, "readonlyAssistantMessages", roRel);
+
+  // 7h-3. apps/web/src/components/ChatView.tsx -> Always-visible ScrollToEndButton + V2-aware assistantMessages for ChatHeader & floating bar
+  const cvRel = "apps/web/src/components/ChatView.tsx";
+  let cvSrc = readText(cvRel);
+  if (!cvSrc.includes('import * as DateTime from "effect/DateTime";')) {
+    cvSrc = cvSrc.replace(
+      'import * as Schema from "effect/Schema";',
+      'import * as DateTime from "effect/DateTime";\nimport * as Schema from "effect/Schema";',
+    );
+    writeText(cvRel, cvSrc);
+  }
+  if (!cvSrc.includes("const headerAssistantMessages = useMemo(")) {
+    assertIncludes(cvSrc, "  const scrollToEndSummary =", cvRel);
+    cvSrc = cvSrc.replace(
+      "  const scrollToEndSummary =",
+      `  const headerAssistantMessages = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Array<{ readonly id: string; readonly createdAt: string }> = [];
+    if (isServerThread) {
+      for (const row of serverVisibleTurnItems) {
+        const item = row.item;
+        if (item.type !== "assistant_message" || item.streaming) continue;
+        const id = item.messageId;
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const instant = item.startedAt ?? item.completedAt;
+        const createdAt =
+          instant !== null ? DateTime.formatIso(instant) : new Date(0).toISOString();
+        out.push({ id, createdAt });
+      }
+    }
+    for (const entry of timelineEntries) {
+      if (
+        entry.kind === "message" &&
+        entry.message.role === "assistant" &&
+        !entry.message.streaming &&
+        entry.message.text.trim().length > 0 &&
+        !seen.has(entry.message.id)
+      ) {
+        seen.add(entry.message.id);
+        out.push({ id: entry.message.id, createdAt: entry.message.createdAt });
+      }
+    }
+    return out;
+  }, [isServerThread, serverVisibleTurnItems, timelineEntries]);
   const scrollToEndSummary =`,
     );
     assertIncludes(cvSrc, "              rightPanelOpen={inlineRightPanelOwnsTitleBar}", cvRel);
@@ -2469,11 +2444,16 @@ function countMarkdownWords(text: string | null | undefined): number | null {
               )}`,
       `              {!isDraftHeroState &&
                 !threadDetailLoading &&
-                (timelineEntries.length > 0 || hasThreadNow) && (
+                (timelineEntries.length > 0 ||
+                  headerAssistantMessages.length > 0 ||
+                  hasStreamedTimelineRows ||
+                  hasThreadNow) && (
                   <ScrollToEndButton
                     bottom={scrollToEndClearance + 4}
                     summary={scrollToEndSummary}
                     isAtEnd={!showScrollToBottom}
+                    collapseThreadKey={\`\${activeThread.environmentId}:\${activeThread.id}\`}
+                    assistantMessages={headerAssistantMessages}
                     onScrollToEnd={() => scrollToEnd(true)}
                   />
                 )}`,
@@ -2481,6 +2461,7 @@ function countMarkdownWords(text: string | null | undefined): number | null {
     writeText(cvRel, cvSrc);
   }
   assertIncludes(cvSrc, "headerAssistantMessages", cvRel);
+  assertIncludes(cvSrc, "collapseThreadKey={`${activeThread.environmentId}:${activeThread.id}`}", cvRel);
   assertIncludes(cvSrc, "isAtEnd={!showScrollToBottom}", cvRel);
 
   // 7h-4. apps/web/src/components/chat/ChatMarkdownMedia.tsx -> Full video playback controls on StardustMediaFileLinkCard
@@ -3165,6 +3146,37 @@ function toggleAssistantCollapseFromBottom(
     writeText(rel, src);
   }
   assertIncludes(src, 'id: "custom_api"', rel);
+}
+
+// ---------------------------------------------------------------------------
+// 8. Disable default outbound product telemetry & relay tracing out of the box
+// ---------------------------------------------------------------------------
+{
+  const analyticsRel = "apps/server/src/telemetry/AnalyticsService.ts";
+  let analyticsSrc = readText(analyticsRel);
+  if (!analyticsSrc.includes("const enabledByDefault: boolean = false;")) {
+    analyticsSrc = analyticsSrc.replace(
+      'import { isCiEnvironment, isDoNotTrackSet } from "@t3tools/shared/otelEnvironment";',
+      'import { isDoNotTrackSet } from "@t3tools/shared/otelEnvironment";',
+    );
+    analyticsSrc = analyticsSrc.replace(
+      /const enabledByDefault\s*=\s*[^;]+;/,
+      "const enabledByDefault: boolean = false;",
+    );
+    writeText(analyticsRel, analyticsSrc);
+  }
+  assertIncludes(analyticsSrc, "const enabledByDefault: boolean = false;", analyticsRel);
+
+  const otelRel = "packages/shared/src/otelEnvironment.ts";
+  let otelSrc = readText(otelRel);
+  if (!otelSrc.includes("(telemetry.value ?? false) &&")) {
+    otelSrc = otelSrc.replace(
+      /\(telemetry\.value \?\? [^\n]+\) &&/,
+      "(telemetry.value ?? false) &&",
+    );
+    writeText(otelRel, otelSrc);
+  }
+  assertIncludes(otelSrc, "(telemetry.value ?? false) &&", otelRel);
 }
 
 console.log(
