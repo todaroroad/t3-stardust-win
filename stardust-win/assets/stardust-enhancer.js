@@ -21,7 +21,13 @@
     const RAIL_ORDER_KEY = 't3m:project-rail-order:v1';
     const RAIL_UTILITY_ORDER_KEY = 't3m:rail-utility-order:v1';
     const RAIL_UTILITY_TOP_SET_KEY = 't3m:rail-utility-top:v1';
-    const DEFAULT_UTILITY_ORDER = ['__notify__', '__group__', '__manage__', 'add-project'];
+    const DEFAULT_UTILITY_ORDER = [
+      '__notify__',
+      '__export__',
+      '__group__',
+      '__manage__',
+      'add-project',
+    ];
     const IS_ELECTRON = Boolean(window.desktopBridge);
 
     const MODEL_NAMES = {
@@ -195,6 +201,13 @@
       'arrow-down': '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
       download:
         '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+      'folder-down':
+        '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6"/><path d="m15 13-3 3-3-3"/>',
+      'chevron-right': '<path d="m9 18 6-6-6-6"/>',
+      check: '<polyline points="20 6 9 17 4 12"/>',
+      'list-checks':
+        '<rect width="7" height="7" x="3" y="3" rx="1"/><path d="m4.5 6.5 1.5 1.5 2.5-3"/><path d="M14 5h7"/><path d="M14 9h7"/><rect width="7" height="7" x="3" y="14" rx="1"/><path d="M14 16h7"/><path d="M14 20h7"/>',
+      'panel-top': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/>',
       x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     };
 
@@ -358,7 +371,17 @@
     }
 
     const THREAD_EXPORT_ENABLED_KEY = 't3m:thread-export-enabled:v1';
+    const THREAD_EXPORT_PREFS_KEY = 't3m:thread-export-prefs:v1';
+    function getExportBridge() {
+      return window.__t3mThreadExport || null;
+    }
     function isThreadExportEnabled() {
+      const bridge = getExportBridge();
+      if (bridge && typeof bridge.isEnabled === 'function') {
+        try {
+          return Boolean(bridge.isEnabled());
+        } catch {}
+      }
       try {
         const raw = localStorage.getItem(THREAD_EXPORT_ENABLED_KEY);
         if (raw === null) return true;
@@ -367,18 +390,64 @@
         return true;
       }
     }
-    function toggleExportSwitchFromRail() {
-      const next = !isThreadExportEnabled();
+    function setThreadExportUiEnabledFromRail(next) {
       try {
-        if (window.__t3mThreadExport && typeof window.__t3mThreadExport.setEnabled === 'function') {
-          window.__t3mThreadExport.setEnabled(next);
+        const bridge = getExportBridge();
+        if (bridge && typeof bridge.setEnabled === 'function') {
+          bridge.setEnabled(next);
         } else {
           localStorage.setItem(THREAD_EXPORT_ENABLED_KEY, next ? '1' : '0');
           window.dispatchEvent(new CustomEvent('t3m:thread-export-changed', { detail: { enabled: next } }));
         }
       } catch {}
-      lastRailSignature = '';
-      renderProjectRail();
+    }
+    function readExportPrefsFromRail() {
+      const bridge = getExportBridge();
+      if (bridge && typeof bridge.getPreferences === 'function') {
+        try {
+          return bridge.getPreferences();
+        } catch {}
+      }
+      try {
+        const raw = localStorage.getItem(THREAD_EXPORT_PREFS_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return {
+          format: parsed?.format === 'md' ? 'md' : 'html',
+          multiBundleMode:
+            parsed?.multiBundleMode === 'merged' || parsed?.multiBundleMode === 'separate'
+              ? parsed.multiBundleMode
+              : 'zip',
+          loadFullHistory: typeof parsed?.loadFullHistory === 'boolean' ? parsed.loadFullHistory : true,
+          includeReasoning: typeof parsed?.includeReasoning === 'boolean' ? parsed.includeReasoning : true,
+          includeToolSummary:
+            typeof parsed?.includeToolSummary === 'boolean' ? parsed.includeToolSummary : false,
+          inlineImagesBase64:
+            typeof parsed?.inlineImagesBase64 === 'boolean' ? parsed.inlineImagesBase64 : true,
+        };
+      } catch {
+        return {
+          format: 'html',
+          multiBundleMode: 'zip',
+          loadFullHistory: true,
+          includeReasoning: true,
+          includeToolSummary: false,
+          inlineImagesBase64: true,
+        };
+      }
+    }
+    function updateExportPrefsFromRail(patch) {
+      const bridge = getExportBridge();
+      if (bridge && typeof bridge.updatePreferences === 'function') {
+        try {
+          return bridge.updatePreferences(patch);
+        } catch {}
+      }
+      const next = { ...readExportPrefsFromRail(), ...patch };
+      try {
+        localStorage.setItem(THREAD_EXPORT_PREFS_KEY, JSON.stringify(next));
+        window.dispatchEvent(new CustomEvent('t3m:thread-export-prefs-changed', { detail: next }));
+      } catch {}
+      return next;
     }
 
     function addCompletedRecord(entry) {
@@ -572,6 +641,46 @@
       return projects.find((p) => p && !p.deletedAt && p.title === item.label) || null;
     }
 
+    function matchAllProjectRecords(item, projects) {
+      if (!item || !projects?.length) return [];
+      const valLower = String(item.value || '').toLowerCase();
+      const matched = [];
+      const seen = new Set();
+      const pushUnique = (p) => {
+        if (!p || p.deletedAt || p.archivedAt || !p.id || !p.environmentId) return;
+        const k = `${p.environmentId}:${p.id}`;
+        if (seen.has(k)) return;
+        seen.add(k);
+        matched.push(p);
+      };
+      for (const p of projects) {
+        if (!p || p.deletedAt || p.archivedAt) continue;
+        if (p.repositoryIdentity?.canonicalKey && p.repositoryIdentity.canonicalKey === item.value) {
+          pushUnique(p);
+          continue;
+        }
+        if (
+          p.workspaceRoot &&
+          p.environmentId &&
+          valLower === `${p.environmentId}:${p.workspaceRoot}`.toLowerCase()
+        ) {
+          pushUnique(p);
+          continue;
+        }
+        if (p.workspaceRoot && valLower.endsWith(':' + String(p.workspaceRoot).toLowerCase())) {
+          pushUnique(p);
+        }
+      }
+      if (matched.length === 0) {
+        for (const p of projects) {
+          if (p && !p.deletedAt && !p.archivedAt && p.title === item.label) {
+            pushUnique(p);
+          }
+        }
+      }
+      return matched;
+    }
+
     function resolveProjectVisual(projectId, projects, cbItems) {
       const p = projects.find((x) => x && x.id === projectId) || null;
       const projectTitle = p?.title || '未归类';
@@ -685,12 +794,29 @@
       hasBootstrappedThreads = true;
     }
 
-    // ==================== Completed List Popover (Left Rail Bell) ====================
+    // ==================== Global Popover & Context Menu Dismissal ====================
     const onDocPointerDown = (e) => {
       const ctxMenu = document.getElementById('t3-rail-ctx-menu');
-      if (ctxMenu && ctxMenu.getAttribute('data-open') === '1' && !ctxMenu.contains(e.target)) {
+      const ctxSub = document.getElementById('t3-rail-ctx-submenu');
+      if (
+        ctxMenu &&
+        ctxMenu.getAttribute('data-open') === '1' &&
+        !ctxMenu.contains(e.target) &&
+        !(ctxSub && ctxSub.contains(e.target))
+      ) {
         closeRailContextMenu();
       }
+
+      const expPop = document.getElementById('t3-export-popover');
+      if (
+        expPop &&
+        expPop.getAttribute('data-open') === '1' &&
+        !expPop.contains(e.target) &&
+        !e.target?.closest?.('[data-rail-value="__export__"]')
+      ) {
+        closeExportPopover();
+      }
+
       const pop = document.getElementById('t3-notif-popover');
       if (!pop || pop.getAttribute('data-open') !== '1') return;
       if (pop.contains(e.target) || e.target?.closest?.('[data-rail-value="__notify__"]')) return;
@@ -699,6 +825,8 @@
     const onDocKeyDown = (e) => {
       if (e.key === 'Escape') {
         closeRailContextMenu();
+        closeExportPopover();
+        closeNotifPopover();
       }
     };
     document.addEventListener('pointerdown', onDocPointerDown);
@@ -725,12 +853,23 @@
     function loadUtilityOrder() {
       try {
         const raw = localStorage.getItem(RAIL_UTILITY_ORDER_KEY);
-        const parsed = raw ? JSON.parse(raw) : [];
+        if (!raw) return [...DEFAULT_UTILITY_ORDER];
+        const parsed = JSON.parse(raw);
         const valid = Array.isArray(parsed)
           ? parsed.filter((v) => DEFAULT_UTILITY_ORDER.includes(v))
           : [];
+        let migratedExport = false;
+        if (!valid.includes('__export__')) {
+          const notifyIdx = valid.indexOf('__notify__');
+          if (notifyIdx >= 0) valid.splice(notifyIdx + 1, 0, '__export__');
+          else valid.push('__export__');
+          migratedExport = true;
+        }
         for (const id of DEFAULT_UTILITY_ORDER) {
           if (!valid.includes(id)) valid.push(id);
+        }
+        if (migratedExport) {
+          saveUtilityOrder(valid);
         }
         return valid;
       } catch {
@@ -795,6 +934,8 @@
       mouseEvent.stopPropagation();
       hideRailTooltip();
       closeNotifPopover();
+      closeExportPopover();
+      closeRailSubmenu();
 
       const idx = tierValues.indexOf(cfg.value);
       const canMoveUp = idx > 0;
@@ -849,11 +990,14 @@
         menu.appendChild(btn);
       }
 
-      const x = Math.min(window.innerWidth - 168, Math.max(8, mouseEvent.clientX + 6));
-      const y = Math.min(window.innerHeight - 152, Math.max(8, mouseEvent.clientY - 6));
+      menu.style.left = '-9999px';
+      menu.style.top = '-9999px';
+      menu.setAttribute('data-open', '1');
+      const mRect = menu.getBoundingClientRect();
+      const x = Math.min(window.innerWidth - Math.max(168, mRect.width) - 8, Math.max(8, mouseEvent.clientX + 6));
+      const y = Math.min(window.innerHeight - Math.max(148, mRect.height) - 10, Math.max(8, mouseEvent.clientY - 6));
       menu.style.left = `${Math.round(x)}px`;
       menu.style.top = `${Math.round(y)}px`;
-      menu.setAttribute('data-open', '1');
     }
 
     const optimisticPinMap = new Map();
@@ -903,9 +1047,12 @@
     function toggleRailItemPin(item, allTierValues) {
       const nextPinned = !item.pinned;
       optimisticPinMap.set(item.value, { pinned: nextPinned, until: Date.now() + 1800 });
-      // Place newly pinned/unpinned item cleanly at top of its target tier if not ordered
       const curOrder = loadRailOrder().filter((v) => v !== item.value);
-      saveRailOrder(nextPinned ? [item.value, ...curOrder] : [...allTierValues.filter((v) => v !== item.value), item.value, ...curOrder]);
+      saveRailOrder(
+        nextPinned
+          ? [item.value, ...curOrder]
+          : [...allTierValues.filter((v) => v !== item.value), item.value, ...curOrder]
+      );
 
       const bridge = window.__t3mProjectRailBridge;
       if (bridge && typeof bridge.setProjectPinned === 'function') {
@@ -928,9 +1075,154 @@
       return menu;
     }
 
+    function ensureRailSubmenu() {
+      let sub = document.getElementById('t3-rail-ctx-submenu');
+      if (!sub) {
+        sub = document.createElement('div');
+        sub.id = 't3-rail-ctx-submenu';
+        sub.setAttribute('data-quota-ui-managed', 'true');
+        sub.setAttribute('role', 'menu');
+        sub.setAttribute('data-open', '0');
+        document.body.appendChild(sub);
+      }
+      return sub;
+    }
+
+    function closeRailSubmenu() {
+      const sub = document.getElementById('t3-rail-ctx-submenu');
+      if (sub) sub.setAttribute('data-open', '0');
+      document
+        .querySelectorAll('#t3-rail-ctx-menu .t3-rcm-item[data-sub-open="1"]')
+        .forEach((el) => el.removeAttribute('data-sub-open'));
+    }
+
     function closeRailContextMenu() {
+      closeRailSubmenu();
       const menu = document.getElementById('t3-rail-ctx-menu');
       if (menu) menu.setAttribute('data-open', '0');
+    }
+
+    function resolveRailItemProjectRefs(item) {
+      const bridge = getExportBridge();
+      const bridgeProjects =
+        bridge && typeof bridge.listProjectsSnapshot === 'function'
+          ? bridge.listProjectsSnapshot()
+          : [];
+      const pool =
+        Array.isArray(bridgeProjects) && bridgeProjects.length > 0
+          ? bridgeProjects
+          : latestSidebarCtx?.projects || [];
+      const matched = matchAllProjectRecords(item, pool);
+      return matched.map((p) => ({ environmentId: p.environmentId, projectId: p.id }));
+    }
+
+    function openProjectExportSubmenu(triggerBtn, item) {
+      const sub = ensureRailSubmenu();
+      sub.innerHTML = '';
+      triggerBtn.setAttribute('data-sub-open', '1');
+
+      const bridge = getExportBridge();
+      const projectRefs = resolveRailItemProjectRefs(item);
+      const counts =
+        bridge && typeof bridge.countProjectThreads === 'function' && projectRefs.length > 0
+          ? bridge.countProjectThreads(projectRefs)
+          : { activeOrSettled: item.activeCount || 0, archived: 0, total: item.activeCount || 0 };
+      const countHint = `${counts.activeOrSettled} 条`;
+
+      const subItems = [
+        {
+          icon: 'globe-2',
+          iconColor: 'var(--primary, #38bdf8)',
+          label: '导出全部为 HTML 文件夹 (.zip)',
+          hint: countHint,
+          disabled: counts.activeOrSettled === 0,
+          onRun: () => {
+            if (bridge && typeof bridge.exportProjectFolderZip === 'function') {
+              void bridge.exportProjectFolderZip({
+                projectRefs,
+                projectTitle: item.label,
+                format: 'html',
+              });
+            }
+          },
+        },
+        {
+          icon: 'file-text',
+          iconColor: '#10b981',
+          label: '导出全部为 Markdown 文件夹 (.zip)',
+          hint: countHint,
+          disabled: counts.activeOrSettled === 0,
+          onRun: () => {
+            if (bridge && typeof bridge.exportProjectFolderZip === 'function') {
+              void bridge.exportProjectFolderZip({
+                projectRefs,
+                projectTitle: item.label,
+                format: 'md',
+              });
+            }
+          },
+        },
+        { sep: true },
+        {
+          icon: 'list-checks',
+          iconColor: '',
+          label: '勾选会话 / 含已归档 / 合并单文件…',
+          hint: counts.archived > 0 ? `+${counts.archived} 归档` : '',
+          disabled: false,
+          onRun: () => {
+            if (bridge && typeof bridge.openBatchPickerDialog === 'function') {
+              bridge.openBatchPickerDialog({
+                projectRefs,
+                projectTitle: item.label,
+              });
+            }
+          },
+        },
+      ];
+
+      for (const entry of subItems) {
+        if (entry.sep) {
+          const sep = document.createElement('div');
+          sep.className = 't3-rcm-sep';
+          sub.appendChild(sep);
+          continue;
+        }
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 't3-rcm-item';
+        btn.setAttribute('role', 'menuitem');
+        if (entry.disabled) btn.disabled = true;
+        btn.innerHTML = `<span class="t3-rcm-icon" ${entry.iconColor ? `style="color:${entry.iconColor}"` : ''}>${svgIcon(entry.icon, 14)}</span><span class="t3-rcm-label"></span><span class="t3-rcm-hint"></span>`;
+        btn.querySelector('.t3-rcm-label').textContent = entry.label;
+        btn.querySelector('.t3-rcm-hint').textContent = entry.hint || '';
+        btn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeRailContextMenu();
+          if (!entry.disabled) entry.onRun();
+        });
+        sub.appendChild(btn);
+      }
+
+      sub.style.left = '-9999px';
+      sub.style.top = '-9999px';
+      sub.setAttribute('data-open', '1');
+
+      const parentMenu = document.getElementById('t3-rail-ctx-menu');
+      const parentRect = parentMenu ? parentMenu.getBoundingClientRect() : triggerBtn.getBoundingClientRect();
+      const trigRect = triggerBtn.getBoundingClientRect();
+      const subRect = sub.getBoundingClientRect();
+
+      let left = parentRect.right + 5;
+      if (left + subRect.width > window.innerWidth - 8) {
+        left = Math.max(8, parentRect.left - subRect.width - 5);
+      }
+      const top = Math.min(
+        window.innerHeight - subRect.height - 10,
+        Math.max(8, trigRect.top - 5)
+      );
+      sub.style.left = `${Math.round(left)}px`;
+      sub.style.top = `${Math.round(top)}px`;
     }
 
     function openRailContextMenu(mouseEvent, item, tierItems, allCombinedValues) {
@@ -938,6 +1230,8 @@
       mouseEvent.stopPropagation();
       hideRailTooltip();
       closeNotifPopover();
+      closeExportPopover();
+      closeRailSubmenu();
 
       const tierIdx = tierItems.findIndex((it) => it.value === item.value);
       const canMoveUp = tierIdx > 0;
@@ -983,6 +1277,9 @@
         if (act.disabled) btn.disabled = true;
         btn.innerHTML = `<span class="t3-rcm-icon">${svgIcon(act.icon, 14)}</span><span class="t3-rcm-label"></span>`;
         btn.querySelector('.t3-rcm-label').textContent = act.label;
+        btn.addEventListener('pointerenter', () => {
+          closeRailSubmenu();
+        });
         btn.addEventListener('click', (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
@@ -992,11 +1289,34 @@
         menu.appendChild(btn);
       }
 
-      const x = Math.min(window.innerWidth - 160, Math.max(8, mouseEvent.clientX + 6));
-      const y = Math.min(window.innerHeight - 148, Math.max(8, mouseEvent.clientY - 6));
+      const sep = document.createElement('div');
+      sep.className = 't3-rcm-sep';
+      menu.appendChild(sep);
+
+      const exportSubBtn = document.createElement('button');
+      exportSubBtn.type = 'button';
+      exportSubBtn.className = 't3-rcm-item t3-rcm-item--sub';
+      exportSubBtn.setAttribute('role', 'menuitem');
+      exportSubBtn.setAttribute('aria-haspopup', 'menu');
+      exportSubBtn.innerHTML = `<span class="t3-rcm-icon">${svgIcon('folder-down', 14)}</span><span class="t3-rcm-label">导出项目文件夹</span><span class="t3-rcm-arrow">${svgIcon('chevron-right', 13)}</span>`;
+      exportSubBtn.addEventListener('pointerenter', () => {
+        openProjectExportSubmenu(exportSubBtn, item);
+      });
+      exportSubBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openProjectExportSubmenu(exportSubBtn, item);
+      });
+      menu.appendChild(exportSubBtn);
+
+      menu.style.left = '-9999px';
+      menu.style.top = '-9999px';
+      menu.setAttribute('data-open', '1');
+      const mRect = menu.getBoundingClientRect();
+      const x = Math.min(window.innerWidth - Math.max(184, mRect.width) - 8, Math.max(8, mouseEvent.clientX + 6));
+      const y = Math.min(window.innerHeight - Math.max(190, mRect.height) - 10, Math.max(8, mouseEvent.clientY - 6));
       menu.style.left = `${Math.round(x)}px`;
       menu.style.top = `${Math.round(y)}px`;
-      menu.setAttribute('data-open', '1');
     }
 
     function ensureNotifPopover() {
@@ -1080,6 +1400,8 @@
     }
 
     function toggleNotifPopover(anchorBtn) {
+      closeExportPopover();
+      closeRailContextMenu();
       const pop = ensureNotifPopover();
       if (pop.getAttribute('data-open') === '1') {
         closeNotifPopover();
@@ -1096,6 +1418,234 @@
         pop.style.bottom = `${Math.max(12, Math.round(window.innerHeight - r.bottom))}px`;
       }
       pop.setAttribute('data-open', '1');
+    }
+
+    // ==================== Left Rail Export Secondary Menu (#t3-export-popover) ====================
+    function ensureExportPopover() {
+      let pop = document.getElementById('t3-export-popover');
+      if (!pop) {
+        pop = document.createElement('div');
+        pop.id = 't3-export-popover';
+        pop.setAttribute('data-quota-ui-managed', 'true');
+        pop.setAttribute('role', 'dialog');
+        pop.setAttribute('aria-label', '会话导出中心');
+        pop.setAttribute('data-open', '0');
+        document.body.appendChild(pop);
+      }
+      return pop;
+    }
+
+    function syncExportButtonOpenAttr(isOpen) {
+      document
+        .querySelectorAll('#t3-project-rail button[data-rail-value="__export__"]')
+        .forEach((btn) => {
+          if (isOpen) btn.setAttribute('data-popover-open', '1');
+          else btn.removeAttribute('data-popover-open');
+        });
+    }
+
+    function closeExportPopover() {
+      const pop = document.getElementById('t3-export-popover');
+      if (pop) pop.setAttribute('data-open', '0');
+      syncExportButtonOpenAttr(false);
+    }
+
+    function renderExportPopoverContent() {
+      const pop = ensureExportPopover();
+      pop.innerHTML = '';
+
+      const bridge = getExportBridge();
+      const activeInfo =
+        bridge && typeof bridge.getActiveThreadInfo === 'function'
+          ? bridge.getActiveThreadInfo()
+          : null;
+      const prefs = readExportPrefsFromRail();
+      const uiEnabled = isThreadExportEnabled();
+
+      // Header
+      const header = document.createElement('div');
+      header.className = 't3-ep-header';
+      header.innerHTML = `
+        <span class="t3-ep-title">
+          <span class="t3-ep-title-icon">${svgIcon('download', 14)}</span>
+          <span>会话导出中心</span>
+        </span>
+        <span class="t3-ep-tag"></span>
+      `;
+      header.querySelector('.t3-ep-tag').textContent = activeInfo
+        ? `当前：${activeInfo.title}`
+        : '未打开会话';
+      pop.appendChild(header);
+
+      // Quick active thread section
+      const cap1 = document.createElement('div');
+      cap1.className = 't3-ep-caption';
+      cap1.textContent = activeInfo ? '当前打开会话快捷导出' : '当前打开会话（请先打开一条对话）';
+      pop.appendChild(cap1);
+
+      const grid = document.createElement('div');
+      grid.className = 't3-ep-grid';
+
+      const makeQuickCard = (format, title, sub, iconName, colorCss) => {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 't3-ep-card';
+        if (!activeInfo) card.disabled = true;
+        card.innerHTML = `
+          <span class="t3-ep-card-icon" style="color:${colorCss}">${svgIcon(iconName, 16)}</span>
+          <span class="t3-ep-card-main">
+            <span class="t3-ep-card-title"></span>
+            <span class="t3-ep-card-sub"></span>
+          </span>
+        `;
+        card.querySelector('.t3-ep-card-title').textContent = title;
+        card.querySelector('.t3-ep-card-sub').textContent = sub;
+        card.addEventListener('click', () => {
+          closeExportPopover();
+          if (bridge && typeof bridge.exportActiveThread === 'function') {
+            void bridge.exportActiveThread(format);
+          }
+        });
+        return card;
+      };
+
+      grid.appendChild(makeQuickCard('html', '独立网页', '单文件 .html', 'globe-2', 'var(--primary, #38bdf8)'));
+      grid.appendChild(makeQuickCard('md', 'Markdown', '笔记归档 .md', 'file-text', '#10b981'));
+      pop.appendChild(grid);
+
+      const actionList = document.createElement('div');
+      actionList.className = 't3-ep-list';
+
+      if (activeInfo) {
+        const customActiveBtn = document.createElement('button');
+        customActiveBtn.type = 'button';
+        customActiveBtn.className = 't3-ep-row';
+        customActiveBtn.innerHTML = `
+          <span class="t3-ep-row-left">
+            <span class="t3-ep-row-icon">${svgIcon('sliders-horizontal', 14)}</span>
+            <span>当前会话高级导出选项…</span>
+          </span>
+        `;
+        customActiveBtn.addEventListener('click', () => {
+          closeExportPopover();
+          bridge?.openActiveThreadCustomDialog?.();
+        });
+        actionList.appendChild(customActiveBtn);
+      }
+
+      const batchBtn = document.createElement('button');
+      batchBtn.type = 'button';
+      batchBtn.className = 't3-ep-row';
+      batchBtn.innerHTML = `
+        <span class="t3-ep-row-left">
+          <span class="t3-ep-row-icon">${svgIcon('folder-down', 14)}</span>
+          <span>按项目 / 勾选会话批量导出…</span>
+        </span>
+        <span class="t3-ep-hint">.zip 文件夹</span>
+      `;
+      batchBtn.addEventListener('click', () => {
+        closeExportPopover();
+        bridge?.openBatchPickerDialog?.();
+      });
+      actionList.appendChild(batchBtn);
+      pop.appendChild(actionList);
+
+      const sep1 = document.createElement('div');
+      sep1.className = 't3-rcm-sep';
+      pop.appendChild(sep1);
+
+      const cap2 = document.createElement('div');
+      cap2.className = 't3-ep-caption';
+      cap2.textContent = '默认导出内容（点击即时生效）';
+      pop.appendChild(cap2);
+
+      const prefList = document.createElement('div');
+      prefList.className = 't3-ep-list';
+      const prefDefs = [
+        { key: 'includeReasoning', label: '附带模型思考过程（默认折叠）' },
+        { key: 'includeToolSummary', label: '附带工具执行与命令摘要' },
+        { key: 'inlineImagesBase64', label: '图片内嵌 Base64（离线单文件可看）' },
+      ];
+      for (const def of prefDefs) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 't3-ep-row';
+        row.setAttribute('role', 'checkbox');
+        const initialChecked = Boolean(prefs[def.key]);
+        row.setAttribute('aria-checked', initialChecked ? 'true' : 'false');
+        row.setAttribute('data-checked', initialChecked ? '1' : '0');
+        row.innerHTML = `
+          <span class="t3-ep-row-left">
+            <span class="t3-ep-check">${svgIcon('check', 10)}</span>
+            <span></span>
+          </span>
+        `;
+        row.querySelector('.t3-ep-row-left > span:last-child').textContent = def.label;
+        row.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const cur = row.getAttribute('data-checked') === '1';
+          const nextVal = !cur;
+          row.setAttribute('data-checked', nextVal ? '1' : '0');
+          row.setAttribute('aria-checked', nextVal ? 'true' : 'false');
+          updateExportPrefsFromRail({ [def.key]: nextVal });
+        });
+        prefList.appendChild(row);
+      }
+      pop.appendChild(prefList);
+
+      const sep2 = document.createElement('div');
+      sep2.className = 't3-rcm-sep';
+      pop.appendChild(sep2);
+
+      const uiToggleRow = document.createElement('button');
+      uiToggleRow.type = 'button';
+      uiToggleRow.className = 't3-ep-row';
+      uiToggleRow.setAttribute('role', 'switch');
+      uiToggleRow.setAttribute('aria-checked', uiEnabled ? 'true' : 'false');
+      uiToggleRow.setAttribute('data-switch', uiEnabled ? '1' : '0');
+      uiToggleRow.innerHTML = `
+        <span class="t3-ep-row-left">
+          <span class="t3-ep-row-icon">${svgIcon('panel-top', 14)}</span>
+          <span>在聊天顶栏与会话右键显示导出</span>
+        </span>
+        <span class="t3-ep-switch" aria-hidden="true"></span>
+      `;
+      uiToggleRow.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const cur = uiToggleRow.getAttribute('data-switch') === '1';
+        const nextVal = !cur;
+        uiToggleRow.setAttribute('data-switch', nextVal ? '1' : '0');
+        uiToggleRow.setAttribute('aria-checked', nextVal ? 'true' : 'false');
+        setThreadExportUiEnabledFromRail(nextVal);
+      });
+      pop.appendChild(uiToggleRow);
+    }
+
+    function toggleExportPopover(anchorBtn) {
+      closeNotifPopover();
+      closeRailContextMenu();
+      const pop = ensureExportPopover();
+      if (pop.getAttribute('data-open') === '1') {
+        closeExportPopover();
+        return;
+      }
+      renderExportPopoverContent();
+      pop.style.left = '-9999px';
+      pop.style.top = '-9999px';
+      pop.style.bottom = 'auto';
+      pop.setAttribute('data-open', '1');
+      syncExportButtonOpenAttr(true);
+
+      const r = anchorBtn.getBoundingClientRect();
+      const pRect = pop.getBoundingClientRect();
+      pop.style.left = `${Math.round(r.right + 10)}px`;
+      if (r.top + pRect.height <= window.innerHeight - 12) {
+        pop.style.top = `${Math.max(12, Math.round(r.top))}px`;
+        pop.style.bottom = 'auto';
+      } else {
+        pop.style.top = 'auto';
+        pop.style.bottom = `${Math.max(12, Math.round(window.innerHeight - r.bottom))}px`;
+      }
     }
 
     // ==================== Turn Usage Helpers ====================
@@ -1212,9 +1762,11 @@
 
     // ==================== Styles ====================
     function ensureStyles() {
-      if (document.getElementById('t3-stardust-enhancer-v400-style')) return;
+      const oldStyle = document.getElementById('t3-stardust-enhancer-v400-style');
+      if (oldStyle) oldStyle.remove();
+      if (document.getElementById('t3-stardust-enhancer-v401-style')) return;
       const style = document.createElement('style');
-      style.id = 't3-stardust-enhancer-v400-style';
+      style.id = 't3-stardust-enhancer-v401-style';
       style.textContent = `
         :root {
           --t3-rail-width: ${RAIL_WIDTH}px;
@@ -1847,15 +2399,287 @@
           color: var(--muted-foreground);
           flex-shrink: 0;
         }
-        .t3-rcm-item:hover:not(:disabled) .t3-rcm-icon {
+        .t3-rcm-item:hover:not(:disabled) .t3-rcm-icon,
+        .t3-rcm-item[data-sub-open="1"] .t3-rcm-icon {
           color: var(--foreground);
+        }
+        .t3-rcm-item[data-sub-open="1"] {
+          background: color-mix(in srgb, var(--foreground) 9%, transparent);
+        }
+        .t3-rcm-label {
+          flex: 1 1 auto;
+          min-width: 0;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .t3-rcm-arrow {
+          display: inline-flex;
+          align-items: center;
+          color: var(--muted-foreground);
+          margin-left: 6px;
+          flex-shrink: 0;
+        }
+        .t3-rcm-hint {
+          font-size: 11px;
+          color: var(--muted-foreground);
+          margin-left: 8px;
+          flex-shrink: 0;
+          font-variant-numeric: tabular-nums;
+        }
+        .t3-rcm-sep {
+          height: 1px;
+          margin: 3px 5px;
+          background: color-mix(in srgb, var(--foreground) 10%, transparent);
+        }
+
+        #t3-rail-ctx-submenu {
+          position: fixed;
+          z-index: 2147483647;
+          min-width: 242px;
+          padding: 5px;
+          border-radius: 11px;
+          background: var(--t3-float-bg);
+          border: 1px solid var(--t3-float-border);
+          box-shadow: 0 16px 38px rgba(0, 0, 0, 0.48);
+          -webkit-backdrop-filter: blur(20px) saturate(1.5);
+          backdrop-filter: blur(20px) saturate(1.5);
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          opacity: 0;
+          pointer-events: none;
+          transform: scale(0.96);
+          transform-origin: top left;
+          transition: opacity 110ms ease, transform 110ms cubic-bezier(0.2, 0.9, 0.3, 1);
+          user-select: none;
+          -webkit-app-region: no-drag;
+        }
+        #t3-rail-ctx-submenu[data-open="1"] {
+          opacity: 1;
+          pointer-events: auto;
+          transform: scale(1);
+        }
+
+        .t3-rail-bottom[data-empty="1"] {
+          min-height: 10px;
+          padding: 0;
+          border-top-color: transparent;
+        }
+
+        .t3-rail-btn[data-popover-open="1"] {
+          background: var(--t3-rail-active-bg);
+          color: var(--sidebar-foreground, var(--foreground));
+        }
+
+        /* Left Rail Export Secondary Menu (#t3-export-popover) */
+        #t3-export-popover {
+          position: fixed;
+          z-index: 2147483644;
+          width: 304px;
+          display: none;
+          flex-direction: column;
+          gap: 7px;
+          padding: 10px;
+          border-radius: 14px;
+          background: var(--t3-float-bg);
+          border: 1px solid var(--t3-float-border);
+          box-shadow: 0 20px 46px -10px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+          color: var(--foreground);
+          user-select: none;
+          -webkit-app-region: no-drag;
+        }
+        #t3-export-popover[data-open="1"] {
+          display: flex;
+        }
+        .t3-ep-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+          padding: 2px 4px 7px;
+          border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+        }
+        .t3-ep-title {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 12.5px;
+          font-weight: 650;
+          color: var(--foreground);
+        }
+        .t3-ep-title-icon {
+          display: inline-flex;
+          color: var(--primary, #38bdf8);
+        }
+        .t3-ep-tag {
+          max-width: 150px;
+          padding: 2px 6px;
+          border-radius: 5px;
+          font-size: 10.5px;
+          color: var(--muted-foreground);
+          background: color-mix(in srgb, var(--foreground) 6.5%, transparent);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .t3-ep-caption {
+          padding: 0 4px;
+          font-size: 10.5px;
+          font-weight: 600;
+          color: var(--muted-foreground);
+        }
+        .t3-ep-grid {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 6px;
+        }
+        .t3-ep-card {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          padding: 8px 9px;
+          border-radius: 9px;
+          border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+          background: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+          color: var(--foreground);
+          text-align: left;
+          cursor: pointer;
+          transition: background-color 130ms ease, border-color 130ms ease, transform 90ms ease;
+        }
+        .t3-ep-card:hover:not(:disabled) {
+          background: color-mix(in srgb, var(--primary, #38bdf8) 12%, transparent);
+          border-color: color-mix(in srgb, var(--primary, #38bdf8) 42%, transparent);
+        }
+        .t3-ep-card:active:not(:disabled) {
+          transform: scale(0.97);
+        }
+        .t3-ep-card:disabled {
+          opacity: 0.42;
+          cursor: not-allowed;
+        }
+        .t3-ep-card-icon {
+          display: inline-flex;
+          flex-shrink: 0;
+        }
+        .t3-ep-card-main {
+          display: flex;
+          flex-direction: column;
+          gap: 1px;
+          min-width: 0;
+        }
+        .t3-ep-card-title {
+          font-size: 12px;
+          font-weight: 600;
+          line-height: 1.25;
+        }
+        .t3-ep-card-sub {
+          font-size: 10px;
+          color: var(--muted-foreground);
+        }
+        .t3-ep-list {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+        }
+        .t3-ep-row {
+          width: 100%;
+          border: 0;
+          border-radius: 7px;
+          padding: 6px 8px;
+          background: transparent;
+          color: var(--foreground);
+          font-size: 12px;
+          font-weight: 500;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          text-align: left;
+          cursor: pointer;
+          transition: background-color 110ms ease;
+        }
+        .t3-ep-row:hover {
+          background: color-mix(in srgb, var(--foreground) 8%, transparent);
+        }
+        .t3-ep-row-left {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          min-width: 0;
+        }
+        .t3-ep-row-icon {
+          display: inline-flex;
+          color: var(--muted-foreground);
+          flex-shrink: 0;
+        }
+        .t3-ep-row:hover .t3-ep-row-icon {
+          color: var(--primary, #38bdf8);
+        }
+        .t3-ep-hint {
+          font-size: 10.5px;
+          color: var(--muted-foreground);
+          flex-shrink: 0;
+        }
+        .t3-ep-check {
+          width: 15px;
+          height: 15px;
+          border-radius: 4px;
+          border: 1px solid color-mix(in srgb, var(--foreground) 32%, transparent);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
+          background: transparent;
+          color: transparent;
+          transition: background-color 120ms ease, border-color 120ms ease;
+        }
+        .t3-ep-check svg {
+          opacity: 0;
+          transition: opacity 100ms ease;
+        }
+        .t3-ep-row[data-checked="1"] .t3-ep-check {
+          background: var(--primary, #38bdf8);
+          border-color: var(--primary, #38bdf8);
+          color: var(--primary-foreground, #090e1a);
+        }
+        .t3-ep-row[data-checked="1"] .t3-ep-check svg {
+          opacity: 1;
+        }
+        .t3-ep-switch {
+          width: 28px;
+          height: 16px;
+          border-radius: 999px;
+          background: color-mix(in srgb, var(--muted-foreground) 38%, transparent);
+          position: relative;
+          flex-shrink: 0;
+          transition: background-color 140ms ease;
+        }
+        .t3-ep-switch::after {
+          content: "";
+          position: absolute;
+          top: 2px;
+          left: 2px;
+          width: 12px;
+          height: 12px;
+          border-radius: 50%;
+          background: #ffffff;
+          transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+        }
+        .t3-ep-row[data-switch="1"] .t3-ep-switch {
+          background: #10b981;
+        }
+        .t3-ep-row[data-switch="1"] .t3-ep-switch::after {
+          transform: translateX(12px);
         }
 
         @media (prefers-reduced-motion: reduce) {
           .t3-rail-btn,
           .t3-rail-icon-wrap,
           #t3-rail-tooltip,
-          #t3-notif-popover {
+          #t3-notif-popover,
+          #t3-export-popover,
+          #t3-rail-ctx-submenu {
             transition: none !important;
             animation: none !important;
           }
@@ -2268,6 +3092,7 @@
             hideRailTooltip();
             closeRailContextMenu();
             closeNotifPopover();
+            closeExportPopover();
             btn.setAttribute('data-dragging', '1');
             try {
               btn.setPointerCapture(ev.pointerId);
@@ -2574,14 +3399,12 @@
       const allCombinedValues = enriched.map((e) => e.value);
       const utilityOrder = loadUtilityOrder();
       const utilityTopSet = loadUtilityTopSet();
-      const expEnabled = isThreadExportEnabled();
 
       const sig = JSON.stringify({
         sel: [...selectedSet],
         totalA: stats.totalActive,
         totalR: stats.totalRunning,
         doneN: completedCount,
-        expOn: expEnabled ? 1 : 0,
         uOrd: utilityOrder,
         uTop: [...utilityTopSet],
         list: enriched.map((e) => [
@@ -2628,6 +3451,8 @@
       sidebar.setAttribute('data-rail-mounted', '1');
 
       const prevScrollTop = rail.querySelector('.t3-rail-scroll')?.scrollTop || 0;
+      const exportPopOpen =
+        document.getElementById('t3-export-popover')?.getAttribute('data-open') === '1';
       rail.innerHTML = '';
 
       if (IS_ELECTRON) {
@@ -2647,7 +3472,7 @@
           tipSub:
             (completedCount > 0
               ? `${completedCount} 条记录 · 点击查看或移除`
-              : '仅汇总已完成会话，可随时移除') + ' · 右键可上下移动/置顶',
+              : '仅汇总已完成会话，可随时移除') + ' · 支持拖动 · 右键置顶/移动',
           compact: true,
           utility: true,
           notifActive: completedCount > 0,
@@ -2656,13 +3481,26 @@
           badgeVariant: 'done',
           onClick: (_e, btnEl) => toggleNotifPopover(btnEl),
         },
+        __export__: {
+          value: '__export__',
+          label: '导出',
+          shortLabel: '导出',
+          ariaLabel: '会话与项目导出中心',
+          tipTitle: '会话与项目导出中心',
+          tipSub: '点击打开导出次级菜单 · 支持直接拖动排序 · 右键可上下移动/置顶',
+          compact: true,
+          utility: true,
+          iconSvg: svgIcon('download', 16),
+          badgeCount: 0,
+          onClick: (_e, btnEl) => toggleExportPopover(btnEl),
+        },
         __group__: {
           value: '__group__',
           label: '分组',
           shortLabel: '分组',
           ariaLabel: '自定义侧边栏分类与关键词',
           tipTitle: '侧边栏分类设置',
-          tipSub: '自定义标签 · 关键词 · 右键可上下移动',
+          tipSub: '自定义标签 · 关键词 · 支持拖动 · 右键可上下移动',
           compact: true,
           utility: true,
           iconSvg: svgIcon('layers', 16),
@@ -2677,7 +3515,7 @@
           shortLabel: '管理',
           ariaLabel: '搜索、置顶与管理项目',
           tipTitle: '搜索与管理项目',
-          tipSub: '置顶排序 · 项目设置 · 右键可上下移动',
+          tipSub: '置顶排序 · 项目设置 · 支持拖动 · 右键可上下移动',
           compact: true,
           utility: true,
           iconSvg: svgIcon('sliders-horizontal', 16),
@@ -2694,7 +3532,7 @@
           shortLabel: '添加',
           ariaLabel: '添加新项目',
           tipTitle: '添加项目',
-          tipSub: '注册本地目录或克隆仓库 · 右键可上下移动',
+          tipSub: '注册本地目录或克隆仓库 · 支持拖动 · 右键可上下移动',
           compact: true,
           utility: true,
           iconSvg: svgIcon('folder-plus', 16),
@@ -2706,7 +3544,7 @@
       const topUtilityValues = utilityOrder.filter((id) => utilityTopSet.has(id));
       const bottomUtilityValues = utilityOrder.filter((id) => !utilityTopSet.has(id));
 
-      // 1. Top sticky "所有项目" (+ any top-pinned utility actions such as "提醒")
+      // 1. Top sticky "所有项目" (+ any top-pinned utility actions)
       const topBox = document.createElement('div');
       topBox.className = 't3-rail-top';
       const allSelected = selectedSet.has('all');
@@ -2736,38 +3574,16 @@
       const pinnedTierValues = pinnedTier.map((e) => e.value);
       const unpinnedTierValues = unpinnedTier.map((e) => e.value);
 
-      const buildExportSwitchButton = () =>
-        createRailButton({
-          value: '__export_switch__',
-          label: '导出',
-          shortLabel: '导出',
-          ariaLabel: expEnabled ? '会话导出总开关：已开启' : '会话导出总开关：已关闭',
-          tipTitle: expEnabled ? '会话导出：已开启' : '会话导出：已关闭',
-          tipSub: expEnabled
-            ? '顶栏与右键导出已启用 · 点击一键隐藏'
-            : '所有导出入口已隐藏 · 点击开启',
-          compact: true,
-          utility: true,
-          pressed: expEnabled,
-          exportState: expEnabled,
-          iconSvg: svgIcon('download', 16),
-          badgeCount: 0,
-          onClick: () => toggleExportSwitchFromRail(),
-        });
-
       for (const id of topUtilityValues) {
         const spec = utilitySpecs[id];
         if (!spec) continue;
-        topBox.appendChild(
-          createRailButton({
-            ...spec,
-            dragMeta: { kind: 'utility', value: spec.value, isAtTop: true },
-            onContextMenu: (e) => openUtilityContextMenu(e, spec, topUtilityValues, true),
-          })
-        );
-        if (id === '__notify__') {
-          topBox.appendChild(buildExportSwitchButton());
-        }
+        const btn = createRailButton({
+          ...spec,
+          dragMeta: { kind: 'utility', value: spec.value, isAtTop: true },
+          onContextMenu: (e) => openUtilityContextMenu(e, spec, topUtilityValues, true),
+        });
+        if (id === '__export__' && exportPopOpen) btn.setAttribute('data-popover-open', '1');
+        topBox.appendChild(btn);
       }
       const topDiv = document.createElement('div');
       topDiv.className = 't3-rail-divider';
@@ -2797,7 +3613,7 @@
         if (item.pinned) subParts.push('已置顶');
         if (item.runningCount > 0) subParts.push(`${item.runningCount} 运行中`);
         else if (item.activeCount > 0) subParts.push(`${item.activeCount} 活跃`);
-        subParts.push('支持直接拖动排序 · 右键可置顶');
+        subParts.push('支持拖动排序 · 右键可置顶或导出文件夹');
 
         const tierForItem = item.pinned ? pinnedTier : unpinnedTier;
         scrollBox.appendChild(
@@ -2831,26 +3647,25 @@
       rail.appendChild(scrollBox);
       if (prevScrollTop > 0) scrollBox.scrollTop = prevScrollTop;
 
-      // 3. Bottom sticky utility actions (supports right-click move up/down & pin to top)
-      if (bottomUtilityValues.length > 0) {
-        const bottomBox = document.createElement('div');
-        bottomBox.className = 't3-rail-bottom';
+      // 3. Bottom sticky utility actions (always mounted so drag-back drop zone stays valid)
+      const bottomBox = document.createElement('div');
+      bottomBox.className = 't3-rail-bottom';
+      if (bottomUtilityValues.length === 0) {
+        bottomBox.setAttribute('data-empty', '1');
+      } else {
         for (const id of bottomUtilityValues) {
           const spec = utilitySpecs[id];
           if (!spec) continue;
-          bottomBox.appendChild(
-            createRailButton({
-              ...spec,
-              dragMeta: { kind: 'utility', value: spec.value, isAtTop: false },
-              onContextMenu: (e) => openUtilityContextMenu(e, spec, bottomUtilityValues, false),
-            })
-          );
-          if (id === '__notify__') {
-            bottomBox.appendChild(buildExportSwitchButton());
-          }
+          const btn = createRailButton({
+            ...spec,
+            dragMeta: { kind: 'utility', value: spec.value, isAtTop: false },
+            onContextMenu: (e) => openUtilityContextMenu(e, spec, bottomUtilityValues, false),
+          });
+          if (id === '__export__' && exportPopOpen) btn.setAttribute('data-popover-open', '1');
+          bottomBox.appendChild(btn);
         }
-        rail.appendChild(bottomBox);
       }
+      rail.appendChild(bottomBox);
     }
 
     function renderAll() {
@@ -2955,17 +3770,23 @@
       }
     };
     const onExportChanged = () => {
-      lastRailSignature = '';
-      renderProjectRail();
+      if (document.getElementById('t3-export-popover')?.getAttribute('data-open') === '1') {
+        renderExportPopoverContent();
+      }
     };
     const onStorageSync = (ev) => {
-      if (!ev || !ev.key || ev.key === THREAD_EXPORT_ENABLED_KEY) {
-        lastRailSignature = '';
-        renderProjectRail();
+      if (
+        !ev ||
+        !ev.key ||
+        ev.key === THREAD_EXPORT_ENABLED_KEY ||
+        ev.key === THREAD_EXPORT_PREFS_KEY
+      ) {
+        onExportChanged();
       }
     };
     document.addEventListener('visibilitychange', onVisChange);
     window.addEventListener('t3m:thread-export-changed', onExportChanged);
+    window.addEventListener('t3m:thread-export-prefs-changed', onExportChanged);
     window.addEventListener('storage', onStorageSync);
 
     window.__T3_WEB_ENHANCER_CLEANUP__ = () => {
@@ -2974,12 +3795,14 @@
       clearInterval(pollTimer);
       document.removeEventListener('visibilitychange', onVisChange);
       window.removeEventListener('t3m:thread-export-changed', onExportChanged);
+      window.removeEventListener('t3m:thread-export-prefs-changed', onExportChanged);
       window.removeEventListener('storage', onStorageSync);
       document.removeEventListener('pointerdown', onDocPointerDown);
       document.removeEventListener('keydown', onDocKeyDown);
       if (rafId) cancelAnimationFrame(rafId);
       hideRailTooltip();
       closeNotifPopover();
+      closeExportPopover();
       closeRailContextMenu();
       cleanupRailDragVisuals();
     };

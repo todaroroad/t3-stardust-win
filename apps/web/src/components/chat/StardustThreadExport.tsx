@@ -1,4 +1,8 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -6,7 +10,10 @@ import type {
   EnvironmentId,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
+  ProjectId,
+  ScopedProjectRef,
   ScopedThreadRef,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -14,18 +21,31 @@ import { AsyncResult } from "effect/reactivity";
 import {
   CheckIcon,
   DownloadIcon,
+  FileArchiveIcon,
   FileTextIcon,
+  FolderDownIcon,
   GlobeIcon,
   LoaderCircleIcon,
+  SearchIcon,
 } from "lucide-react";
-import { memo, useEffect, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { cn } from "~/lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
-import { readProject, readThreadShell } from "../../state/entities";
+import {
+  readProject,
+  readThreadShell,
+  useProjects,
+  useThreadShells,
+} from "../../state/entities";
+import { environmentProjects } from "../../state/projects";
 import { readPreparedConnection } from "../../state/session";
-import { environmentThreadStateAtom, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadShells,
+  environmentThreadStateAtom,
+  threadEnvironment,
+} from "../../state/threads";
 import {
   Dialog,
   DialogDescription,
@@ -40,11 +60,14 @@ import { toastManager } from "../ui/toast";
 export const THREAD_EXPORT_ENABLED_KEY = "t3m:thread-export-enabled:v1";
 const THREAD_EXPORT_PREFS_KEY = "t3m:thread-export-prefs:v1";
 const THREAD_EXPORT_CHANGED_EVENT = "t3m:thread-export-changed";
+const THREAD_EXPORT_PREFS_CHANGED_EVENT = "t3m:thread-export-prefs-changed";
 
 export type ThreadExportFormat = "html" | "md";
+export type MultiThreadBundleMode = "zip" | "merged" | "separate";
 
 export interface ThreadExportPreferences {
   readonly format: ThreadExportFormat;
+  readonly multiBundleMode: MultiThreadBundleMode;
   readonly loadFullHistory: boolean;
   readonly includeReasoning: boolean;
   readonly includeToolSummary: boolean;
@@ -53,6 +76,7 @@ export interface ThreadExportPreferences {
 
 const DEFAULT_EXPORT_PREFS: ThreadExportPreferences = {
   format: "html",
+  multiBundleMode: "zip",
   loadFullHistory: true,
   includeReasoning: true,
   includeToolSummary: false,
@@ -62,6 +86,7 @@ const DEFAULT_EXPORT_PREFS: ThreadExportPreferences = {
 let cachedEnabledRaw: string | null | undefined;
 let cachedEnabled = true;
 
+/** Controls whether in-chat shortcuts (topbar button & thread right-click item) are shown. */
 export function readThreadExportEnabled(): boolean {
   let raw: string | null = null;
   try {
@@ -88,7 +113,7 @@ export function setThreadExportEnabled(enabled: boolean): void {
   }
   cachedEnabledRaw = undefined;
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(THREAD_EXPORT_CHANGED_EVENT));
+    window.dispatchEvent(new CustomEvent(THREAD_EXPORT_CHANGED_EVENT, { detail: { enabled } }));
   }
 }
 
@@ -116,30 +141,19 @@ export function useThreadExportEnabled(): boolean {
   return useSyncExternalStore(subscribeExportSwitch, readThreadExportEnabled, () => true);
 }
 
-if (typeof window !== "undefined") {
-  (
-    window as unknown as {
-      __t3mThreadExport?: {
-        isEnabled: () => boolean;
-        setEnabled: (v: boolean) => void;
-        toggle: () => boolean;
-      };
-    }
-  ).__t3mThreadExport = {
-    isEnabled: readThreadExportEnabled,
-    setEnabled: setThreadExportEnabled,
-    toggle: toggleThreadExportEnabled,
-  };
-}
-
 export function readThreadExportPreferences(): ThreadExportPreferences {
   try {
     if (typeof window === "undefined") return DEFAULT_EXPORT_PREFS;
     const raw = window.localStorage.getItem(THREAD_EXPORT_PREFS_KEY);
     if (!raw) return DEFAULT_EXPORT_PREFS;
     const parsed = JSON.parse(raw) as Partial<ThreadExportPreferences>;
+    const mode: MultiThreadBundleMode =
+      parsed.multiBundleMode === "merged" || parsed.multiBundleMode === "separate"
+        ? parsed.multiBundleMode
+        : "zip";
     return {
       format: parsed.format === "md" ? "md" : "html",
+      multiBundleMode: mode,
       loadFullHistory:
         typeof parsed.loadFullHistory === "boolean"
           ? parsed.loadFullHistory
@@ -166,19 +180,48 @@ export function saveThreadExportPreferences(prefs: ThreadExportPreferences): voi
   try {
     if (typeof window !== "undefined") {
       window.localStorage.setItem(THREAD_EXPORT_PREFS_KEY, JSON.stringify(prefs));
+      window.dispatchEvent(new CustomEvent(THREAD_EXPORT_PREFS_CHANGED_EVENT, { detail: prefs }));
     }
   } catch {
     // ignore storage errors
   }
 }
 
-// -------------------- Dialog State Store --------------------
-interface ExportDialogState {
-  readonly open: boolean;
-  readonly targets: ReadonlyArray<ScopedThreadRef>;
+export function updateThreadExportPreferences(
+  patch: Partial<ThreadExportPreferences>,
+): ThreadExportPreferences {
+  const next: ThreadExportPreferences = {
+    ...readThreadExportPreferences(),
+    ...patch,
+  };
+  saveThreadExportPreferences(next);
+  return next;
 }
 
-let dialogState: ExportDialogState = { open: false, targets: [] };
+// -------------------- Dialog State Store --------------------
+export interface ProjectExportScopeInput {
+  readonly projectRefs?: ReadonlyArray<ScopedProjectRef>;
+  readonly projectTitle?: string;
+  readonly initialTargets?: ReadonlyArray<ScopedThreadRef>;
+}
+
+interface ExportDialogState {
+  readonly open: boolean;
+  readonly mode: "targets" | "picker";
+  readonly targets: ReadonlyArray<ScopedThreadRef>;
+  readonly projectRefs: ReadonlyArray<ScopedProjectRef>;
+  readonly projectTitle: string | null;
+}
+
+const CLOSED_DIALOG_STATE: ExportDialogState = {
+  open: false,
+  mode: "targets",
+  targets: [],
+  projectRefs: [],
+  projectTitle: null,
+};
+
+let dialogState: ExportDialogState = CLOSED_DIALOG_STATE;
 const dialogListeners = new Set<() => void>();
 
 function notifyDialogListeners() {
@@ -186,14 +229,41 @@ function notifyDialogListeners() {
 }
 
 export function openThreadExportDialog(targets: ReadonlyArray<ScopedThreadRef>): void {
-  if (!readThreadExportEnabled() || targets.length === 0) return;
-  dialogState = { open: true, targets };
+  if (targets.length === 0) return;
+  if (targets.length > 1) {
+    dialogState = {
+      open: true,
+      mode: "picker",
+      targets,
+      projectRefs: [],
+      projectTitle: null,
+    };
+  } else {
+    dialogState = {
+      open: true,
+      mode: "targets",
+      targets,
+      projectRefs: [],
+      projectTitle: null,
+    };
+  }
+  notifyDialogListeners();
+}
+
+export function openProjectBatchExportDialog(input?: ProjectExportScopeInput): void {
+  dialogState = {
+    open: true,
+    mode: "picker",
+    targets: input?.initialTargets ?? [],
+    projectRefs: input?.projectRefs ?? [],
+    projectTitle: input?.projectTitle?.trim() || null,
+  };
   notifyDialogListeners();
 }
 
 export function closeThreadExportDialog(): void {
   if (!dialogState.open) return;
-  dialogState = { open: false, targets: [] };
+  dialogState = CLOSED_DIALOG_STATE;
   notifyDialogListeners();
 }
 
@@ -206,7 +276,7 @@ function useExportDialogState(): ExportDialogState {
       };
     },
     () => dialogState,
-    () => ({ open: false, targets: [] }),
+    () => CLOSED_DIALOG_STATE,
   );
 }
 
@@ -1194,8 +1264,7 @@ function buildExportedHtml(input: {
 </html>`;
 }
 
-function triggerBrowserDownload(fileName: string, mimeType: string, content: string): void {
-  const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
+function triggerBlobDownload(fileName: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -1203,30 +1272,213 @@ function triggerBrowserDownload(fileName: string, mimeType: string, content: str
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 15_000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 20_000);
 }
 
-// -------------------- Public Export Runners --------------------
-export async function exportSingleThread(
+function triggerBrowserDownload(fileName: string, mimeType: string, content: string): void {
+  const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
+  triggerBlobDownload(fileName, blob);
+}
+
+// -------------------- Zero-Dependency Standard PKZIP (.zip) Builder --------------------
+const CRC32_TABLE: Uint32Array = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function computeCrc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = CRC32_TABLE[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function toExactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
+async function deflateRawBytes(
+  rawBytes: Uint8Array,
+): Promise<{ readonly method: 0 | 8; readonly data: Uint8Array }> {
+  if (rawBytes.byteLength < 96) {
+    return { method: 0, data: rawBytes };
+  }
+  const CS = (
+    globalThis as unknown as {
+      CompressionStream?: new (format: string) => {
+        readonly writable: {
+          getWriter(): {
+            write(chunk: ArrayBuffer): Promise<void>;
+            close(): Promise<void>;
+          };
+        };
+        readonly readable: {
+          getReader(): {
+            read(): Promise<{ readonly done: boolean; readonly value?: Uint8Array }>;
+          };
+        };
+      };
+    }
+  ).CompressionStream;
+  if (typeof CS !== "function") {
+    return { method: 0, data: rawBytes };
+  }
+  try {
+    const stream = new CS("deflate-raw");
+    const writer = stream.writable.getWriter();
+    const writePromise = (async () => {
+      await writer.write(toExactArrayBuffer(rawBytes));
+      await writer.close();
+    })();
+    const reader = stream.readable.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalLen = 0;
+    for (;;) {
+      const step = await reader.read();
+      if (step.done) break;
+      if (step.value && step.value.byteLength > 0) {
+        chunks.push(step.value);
+        totalLen += step.value.byteLength;
+      }
+    }
+    await writePromise;
+    if (totalLen === 0 || totalLen >= rawBytes.byteLength) {
+      return { method: 0, data: rawBytes };
+    }
+    const merged = new Uint8Array(totalLen);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.byteLength;
+    }
+    return { method: 8, data: merged };
+  } catch {
+    return { method: 0, data: rawBytes };
+  }
+}
+
+function encodeDosDateTime(now: Date): { readonly dosTime: number; readonly dosDate: number } {
+  const year = Math.max(1980, Math.min(2107, now.getFullYear()));
+  const dosDate = ((year - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  return { dosTime, dosDate };
+}
+
+async function buildZipArchiveBlob(
+  entries: ReadonlyArray<{ readonly name: string; readonly content: string }>,
+): Promise<Blob> {
+  const encoder = new TextEncoder();
+  const { dosTime, dosDate } = encodeDosDateTime(new Date());
+  const localParts: ArrayBuffer[] = [];
+  const centralParts: ArrayBuffer[] = [];
+  let localOffset = 0;
+
+  for (const entry of entries) {
+    const nameBytes = encoder.encode(entry.name);
+    const rawBytes = encoder.encode(entry.content);
+    const crc = computeCrc32(rawBytes);
+    const { method, data: compBytes } = await deflateRawBytes(rawBytes);
+    // Bit 11 (0x0800): UTF-8 filename encoding for Windows Explorer / macOS / Linux
+    const flags = 0x0800;
+
+    const localHeader = new Uint8Array(30 + nameBytes.byteLength);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, flags, true);
+    lv.setUint16(8, method, true);
+    lv.setUint16(10, dosTime, true);
+    lv.setUint16(12, dosDate, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, compBytes.byteLength, true);
+    lv.setUint32(22, rawBytes.byteLength, true);
+    lv.setUint16(26, nameBytes.byteLength, true);
+    lv.setUint16(28, 0, true);
+    localHeader.set(nameBytes, 30);
+
+    const centralHeader = new Uint8Array(46 + nameBytes.byteLength);
+    const cv = new DataView(centralHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, flags, true);
+    cv.setUint16(10, method, true);
+    cv.setUint16(12, dosTime, true);
+    cv.setUint16(14, dosDate, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, compBytes.byteLength, true);
+    cv.setUint32(24, rawBytes.byteLength, true);
+    cv.setUint16(28, nameBytes.byteLength, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, localOffset, true);
+    centralHeader.set(nameBytes, 46);
+
+    localParts.push(toExactArrayBuffer(localHeader), toExactArrayBuffer(compBytes));
+    centralParts.push(toExactArrayBuffer(centralHeader));
+    localOffset += localHeader.byteLength + compBytes.byteLength;
+  }
+
+  let centralSize = 0;
+  for (const c of centralParts) centralSize += c.byteLength;
+
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, localOffset, true);
+  ev.setUint16(20, 0, true);
+
+  return new Blob([...localParts, ...centralParts, toExactArrayBuffer(eocd)], {
+    type: "application/zip",
+  });
+}
+
+// -------------------- Directory Index & Merged Collection Builders --------------------
+interface BuiltThreadExportDoc {
+  readonly title: string;
+  readonly projectName: string;
+  readonly threadId: string;
+  readonly updatedAtLabel: string;
+  readonly exportedAt: string;
+  readonly rounds: ReadonlyArray<ExportedRound>;
+  readonly fileName: string;
+  readonly content: string;
+}
+
+async function buildThreadDocumentData(
   ref: ScopedThreadRef,
-  overridePrefs?: Partial<ThreadExportPreferences>,
-): Promise<{ readonly fileName: string; readonly roundCount: number }> {
-  const prefs: ThreadExportPreferences = {
-    ...readThreadExportPreferences(),
-    ...overridePrefs,
-  };
+  prefs: ThreadExportPreferences,
+  indexPrefix?: string,
+): Promise<BuiltThreadExportDoc> {
   const projection = await loadThreadProjectionForExport(ref, prefs);
   const shell = readThreadShell(ref);
   const project = readProject(scopeProjectRef(ref.environmentId, projection.thread.projectId));
   const title = (shell?.title || projection.thread.title || "未命名会话").trim();
-  const projectName = project?.isScratch
-    ? "未归类"
-    : (project?.title?.trim() || "未归类");
+  const projectName = project?.isScratch ? "未归类" : (project?.title?.trim() || "未归类");
   const exportedAt = formatLocalDateTime(Date.now());
+  const updatedMs = instantToMs(shell?.updatedAt ?? projection.thread.updatedAt);
+  const updatedAtLabel = formatLocalDateTime(updatedMs) || exportedAt;
   const rounds = await extractExportedRounds(ref.environmentId, projection, prefs);
 
   const ext = prefs.format === "md" ? "md" : "html";
-  const fileName = `${sanitizeFileName(title)}.${ext}`;
+  const prefix = indexPrefix ? `${indexPrefix}_` : "";
+  const fileName = `${prefix}${sanitizeFileName(title)}.${ext}`;
   const content =
     prefs.format === "md"
       ? buildExportedMarkdown({
@@ -1244,30 +1496,197 @@ export async function exportSingleThread(
           rounds,
         });
 
-  triggerBrowserDownload(
+  return {
+    title,
+    projectName,
+    threadId: String(ref.threadId),
+    updatedAtLabel,
+    exportedAt,
+    rounds,
     fileName,
-    prefs.format === "md" ? "text/markdown" : "text/html",
     content,
-  );
-  return { fileName, roundCount: rounds.length };
+  };
 }
 
-export async function exportThreadsQuick(
-  targets: ReadonlyArray<ScopedThreadRef>,
-  format: ThreadExportFormat,
+function buildDirectoryIndexHtml(
+  folderTitle: string,
+  exportedAt: string,
+  docs: ReadonlyArray<BuiltThreadExportDoc>,
+): string {
+  const totalRounds = docs.reduce((sum, d) => sum + d.rounds.length, 0);
+  const rowsHtml = docs
+    .map((d, idx) => {
+      const firstUser =
+        d.rounds.find((r) => r.userText?.trim())?.userText?.trim().replace(/\s+/g, " ").slice(0, 90) ||
+        "无提问摘要";
+      return `<a class="card" href="./${encodeURI(d.fileName)}" data-q="${escapeHtml((d.title + " " + d.projectName + " " + firstUser).toLowerCase())}">
+        <div class="card-top">
+          <span class="idx">#${String(idx + 1).padStart(2, "0")}</span>
+          <span class="title">${escapeHtml(d.title)}</span>
+          <span class="meta">${escapeHtml(d.projectName)} · ${d.rounds.length} 轮 · ${escapeHtml(d.updatedAtLabel)}</span>
+        </div>
+        <div class="excerpt">${escapeHtml(firstUser)}</div>
+      </a>`;
+    })
+    .join("\n");
+
+  return `<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${escapeHtml(folderTitle)} · 会话导出总目录</title>
+<style>
+  :root[data-theme="dark"] {
+    --bg: #0b1120; --card: #111a2e; --border: rgba(148,163,184,0.18);
+    --fg: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
+  }
+  :root[data-theme="light"] {
+    --bg: #f8fafc; --card: #ffffff; --border: rgba(15,23,42,0.12);
+    --fg: #0f172a; --muted: #64748b; --accent: #0284c7;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 20px 60px; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 880px; margin: 0 auto; }
+  header {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+    padding-bottom: 18px; border-bottom: 1px solid var(--border); margin-bottom: 18px; flex-wrap: wrap;
+  }
+  h1 { margin: 0 0 6px; font-size: 22px; }
+  .sub { font-size: 13px; color: var(--muted); }
+  .bar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
+  input {
+    flex: 1; height: 36px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--card); color: var(--fg); padding: 0 12px; font-size: 13px; outline: none;
+  }
+  button {
+    height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--card); color: var(--fg); cursor: pointer; font-size: 12.5px;
+  }
+  .list { display: flex; flex-direction: column; gap: 10px; }
+  .card {
+    display: block; text-decoration: none; color: inherit; background: var(--card);
+    border: 1px solid var(--border); border-radius: 10px; padding: 13px 16px;
+    transition: border-color 140ms ease, transform 100ms ease;
+  }
+  .card:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .card-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 5px; }
+  .idx { font-family: ui-monospace, monospace; font-size: 12px; color: var(--accent); font-weight: 600; }
+  .title { font-size: 14.5px; font-weight: 600; flex: 1; min-width: 180px; }
+  .meta { font-size: 12px; color: var(--muted); }
+  .excerpt { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>${escapeHtml(folderTitle)} · 会话总目录</h1>
+      <div class="sub">共 ${docs.length} 条会话 · 合计 ${totalRounds} 轮对话 · 导出于 ${escapeHtml(exportedAt)}</div>
+    </div>
+    <button type="button" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme==='light'?'dark':'light'">深/浅色切换</button>
+  </header>
+  <div class="bar">
+    <input type="search" placeholder="输入关键词筛选会话标题或首条提问…" oninput="const q=this.value.trim().toLowerCase();document.querySelectorAll('.card').forEach(el=>{el.style.display=!q||el.dataset.q.includes(q)?'block':'none';});" />
+  </div>
+  <div class="list">${rowsHtml}</div>
+</div>
+</body>
+</html>`;
+}
+
+function buildDirectoryIndexMarkdown(
+  folderTitle: string,
+  exportedAt: string,
+  docs: ReadonlyArray<BuiltThreadExportDoc>,
+): string {
+  const totalRounds = docs.reduce((sum, d) => sum + d.rounds.length, 0);
+  const lines: string[] = [
+    `# ${folderTitle} · 会话导出总目录`,
+    "",
+    `- **会话数量**：${docs.length} 条（合计 ${totalRounds} 轮对话）`,
+    `- **导出时间**：${exportedAt}`,
+    "",
+    "| 序号 | 会话标题 | 所属项目 | 轮数 | 最后更新 |",
+    "| --- | --- | --- | --- | --- |",
+  ];
+  docs.forEach((d, idx) => {
+    lines.push(
+      `| ${String(idx + 1).padStart(2, "0")} | [${d.title.replaceAll("|", "\\|")}](./${encodeURI(d.fileName)}) | ${d.projectName.replaceAll("|", "\\|")} | ${d.rounds.length} | ${d.updatedAtLabel} |`,
+    );
+  });
+  lines.push("");
+  return lines.join("\n");
+}
+
+function buildMergedMarkdownCollection(
+  folderTitle: string,
+  exportedAt: string,
+  docs: ReadonlyArray<BuiltThreadExportDoc>,
+): string {
+  const header = [
+    `# ${folderTitle}（合并会话归档 · 共 ${docs.length} 条）`,
+    "",
+    `> 导出时间：${exportedAt}`,
+    "",
+    "## 目录",
+    ...docs.map((d, i) => `${i + 1}. **${d.title}**（${d.projectName} · ${d.rounds.length} 轮）`),
+    "",
+    "---",
+    "",
+  ].join("\n");
+  return header + docs.map((d) => d.content).join("\n\n---\n\n");
+}
+
+// -------------------- Public Export Runners --------------------
+export async function exportSingleThread(
+  ref: ScopedThreadRef,
   overridePrefs?: Partial<ThreadExportPreferences>,
-): Promise<void> {
-  if (!readThreadExportEnabled() || targets.length === 0) return;
+): Promise<{ readonly fileName: string; readonly roundCount: number }> {
   const prefs: ThreadExportPreferences = {
     ...readThreadExportPreferences(),
     ...overridePrefs,
-    format,
+  };
+  const built = await buildThreadDocumentData(ref, prefs);
+  triggerBrowserDownload(
+    built.fileName,
+    prefs.format === "md" ? "text/markdown" : "text/html",
+    built.content,
+  );
+  return { fileName: built.fileName, roundCount: built.rounds.length };
+}
+
+export async function exportThreadsBundle(input: {
+  readonly targets: ReadonlyArray<ScopedThreadRef>;
+  readonly prefs?: Partial<ThreadExportPreferences>;
+  readonly folderTitle?: string | undefined;
+  readonly onProgress?: ((done: number, total: number, currentTitle: string) => void) | undefined;
+}): Promise<void> {
+  const { targets, folderTitle, onProgress } = input;
+  if (targets.length === 0) {
+    toastManager.add({
+      type: "error",
+      title: "暂无可导出的会话",
+      description: "当前项目或筛选范围内没有可导出的对话记录。",
+    });
+    return;
+  }
+
+  const prefs: ThreadExportPreferences = {
+    ...readThreadExportPreferences(),
+    ...input.prefs,
   };
   saveThreadExportPreferences(prefs);
 
   try {
-    if (targets.length === 1) {
+    if (targets.length === 1 && !folderTitle) {
+      const firstShell = readThreadShell(targets[0]!);
+      onProgress?.(0, 1, firstShell?.title || "当前会话");
       const res = await exportSingleThread(targets[0]!, prefs);
+      onProgress?.(1, 1, res.fileName);
       toastManager.add({
         type: "success",
         title: `已导出 ${res.fileName}`,
@@ -1276,15 +1695,119 @@ export async function exportThreadsQuick(
       return;
     }
 
-    let okCount = 0;
-    for (const ref of targets) {
-      await exportSingleThread(ref, prefs);
-      okCount += 1;
-      await new Promise((r) => window.setTimeout(r, 140));
+    const padLen = Math.max(2, String(targets.length).length);
+    const usedNames = new Set<string>();
+    const docs: BuiltThreadExportDoc[] = [];
+
+    for (let i = 0; i < targets.length; i++) {
+      const ref = targets[i]!;
+      const shell = readThreadShell(ref);
+      onProgress?.(i, targets.length, shell?.title || `第 ${i + 1} 条会话`);
+      const prefix = String(i + 1).padStart(padLen, "0");
+      const doc = await buildThreadDocumentData(ref, prefs, prefix);
+      let uniqueName = doc.fileName;
+      let dup = 2;
+      while (usedNames.has(uniqueName.toLowerCase())) {
+        const dotIdx = doc.fileName.lastIndexOf(".");
+        uniqueName =
+          dotIdx > 0
+            ? `${doc.fileName.slice(0, dotIdx)}_${dup}${doc.fileName.slice(dotIdx)}`
+            : `${doc.fileName}_${dup}`;
+        dup += 1;
+      }
+      usedNames.add(uniqueName.toLowerCase());
+      docs.push(uniqueName === doc.fileName ? doc : { ...doc, fileName: uniqueName });
     }
+
+    const exportedAt = formatLocalDateTime(Date.now());
+    const dateSlug = exportedAt.slice(0, 10) || "export";
+    const baseFolderLabel = sanitizeFileName(
+      folderTitle?.trim() || docs[0]?.projectName || `批量会话_${docs.length}条`,
+    );
+
+    if (prefs.multiBundleMode === "separate") {
+      for (const d of docs) {
+        triggerBrowserDownload(
+          d.fileName,
+          prefs.format === "md" ? "text/markdown" : "text/html",
+          d.content,
+        );
+        await new Promise((r) => window.setTimeout(r, 140));
+      }
+      onProgress?.(targets.length, targets.length, "全部完成");
+      toastManager.add({
+        type: "success",
+        title: `已逐条导出 ${docs.length} 个会话 (.${prefs.format})`,
+      });
+      return;
+    }
+
+    if (prefs.multiBundleMode === "merged") {
+      if (prefs.format === "md") {
+        const mergedMd = buildMergedMarkdownCollection(baseFolderLabel, exportedAt, docs);
+        const outName = `${baseFolderLabel}_合集_${dateSlug}.md`;
+        triggerBrowserDownload(outName, "text/markdown", mergedMd);
+        onProgress?.(targets.length, targets.length, outName);
+        toastManager.add({
+          type: "success",
+          title: `已导出合并文档 ${outName}`,
+          description: `共合并 ${docs.length} 条会话`,
+        });
+        return;
+      }
+      const combinedRounds: ExportedRound[] = [];
+      let roundCursor = 1;
+      for (const d of docs) {
+        for (const r of d.rounds) {
+          combinedRounds.push({
+            ...r,
+            index: roundCursor++,
+            userText:
+              r.index === 1
+                ? `【会话：${d.title}】\n\n${r.userText ?? ""}`.trim()
+                : r.userText,
+          });
+        }
+      }
+      const outName = `${baseFolderLabel}_合集_${dateSlug}.html`;
+      const mergedHtml = buildExportedHtml({
+        title: `${baseFolderLabel}（合并归档 · 共 ${docs.length} 条会话）`,
+        projectName: baseFolderLabel,
+        threadId: "merged-collection",
+        exportedAt,
+        rounds: combinedRounds,
+      });
+      triggerBrowserDownload(outName, "text/html", mergedHtml);
+      onProgress?.(targets.length, targets.length, outName);
+      toastManager.add({
+        type: "success",
+        title: `已导出合并网页 ${outName}`,
+        description: `共合并 ${docs.length} 条会话 · ${combinedRounds.length} 轮对话`,
+      });
+      return;
+    }
+
+    // Default: clean .zip folder archive with clickable 00_项目会话总目录 index
+    const indexEntryName =
+      prefs.format === "md" ? "00_项目会话总目录.md" : "00_项目会话总目录.html";
+    const indexContent =
+      prefs.format === "md"
+        ? buildDirectoryIndexMarkdown(baseFolderLabel, exportedAt, docs)
+        : buildDirectoryIndexHtml(baseFolderLabel, exportedAt, docs);
+
+    const subFolder = `${baseFolderLabel}_${dateSlug}`;
+    const zipEntries = [
+      { name: `${subFolder}/${indexEntryName}`, content: indexContent },
+      ...docs.map((d) => ({ name: `${subFolder}/${d.fileName}`, content: d.content })),
+    ];
+    const zipBlob = await buildZipArchiveBlob(zipEntries);
+    const zipFileName = `${subFolder}.zip`;
+    triggerBlobDownload(zipFileName, zipBlob);
+    onProgress?.(targets.length, targets.length, zipFileName);
     toastManager.add({
       type: "success",
-      title: `已批量导出 ${okCount} 个会话 (.${format})`,
+      title: `已导出文件夹压缩包 ${zipFileName}`,
+      description: `内含总目录索引与 ${docs.length} 条会话 (.${prefs.format})`,
     });
   } catch (error) {
     toastManager.add({
@@ -1295,18 +1818,216 @@ export async function exportThreadsQuick(
   }
 }
 
+export async function exportThreadsQuick(
+  targets: ReadonlyArray<ScopedThreadRef>,
+  format: ThreadExportFormat,
+  overridePrefs?: Partial<ThreadExportPreferences>,
+): Promise<void> {
+  if (targets.length === 0) return;
+  await exportThreadsBundle({
+    targets,
+    prefs: {
+      ...overridePrefs,
+      format,
+    },
+  });
+}
+
+function isTopLevelUserThread(shell: {
+  readonly deletedAt: string | null;
+  readonly lineage: { readonly parentThreadId?: unknown } | null | undefined;
+  readonly delegatedFrom: unknown;
+  readonly workflowRun: unknown;
+}): boolean {
+  if (shell.deletedAt !== null) return false;
+  if (shell.lineage && shell.lineage.parentThreadId != null) return false;
+  if (shell.delegatedFrom != null) return false;
+  if (shell.workflowRun != null) return false;
+  return true;
+}
+
+export async function exportProjectFolderZip(input: {
+  readonly projectRefs: ReadonlyArray<ScopedProjectRef>;
+  readonly projectTitle: string;
+  readonly format: ThreadExportFormat;
+  readonly includeArchived?: boolean;
+}): Promise<void> {
+  const keySet = new Set(input.projectRefs.map((r) => `${r.environmentId}:${r.projectId}`));
+  const allShells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+  const matched = allShells
+    .filter((t) => {
+      if (!isTopLevelUserThread(t)) return false;
+      if (!input.includeArchived && t.archivedAt !== null) return false;
+      return keySet.has(`${t.environmentId}:${t.projectId}`);
+    })
+    .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+
+  if (matched.length === 0) {
+    toastManager.add({
+      type: "error",
+      title: `「${input.projectTitle}」暂无可导出的未归档会话`,
+      description: "如该项目下仅有已归档会话，可点「勾选会话 / 含已归档…」导出。",
+    });
+    return;
+  }
+
+  toastManager.add({
+    type: "info",
+    title: `正在打包「${input.projectTitle}」(${matched.length} 条会话)…`,
+    description: "正在拉取完整对话历史并生成带目录索引的压缩包",
+  });
+
+  await exportThreadsBundle({
+    targets: matched.map((t) => scopeThreadRef(t.environmentId, t.id)),
+    folderTitle: input.projectTitle,
+    prefs: {
+      format: input.format,
+      multiBundleMode: "zip",
+    },
+  });
+}
+
+function readActiveRouteThreadInfo(): {
+  readonly threadRef: ScopedThreadRef;
+  readonly title: string;
+  readonly projectName: string;
+} | null {
+  if (typeof window === "undefined") return null;
+  const segs = window.location.pathname.split("/").filter(Boolean);
+  if (segs.length !== 2) return null;
+  const reserved = new Set(["settings", "projects", "pair", "login", "welcome", "chat"]);
+  if (reserved.has(segs[0]!) || reserved.has(segs[1]!)) return null;
+  try {
+    const envId = decodeURIComponent(segs[0]!) as EnvironmentId;
+    const tid = decodeURIComponent(segs[1]!) as ThreadId;
+    const ref = scopeThreadRef(envId, tid);
+    const shell = readThreadShell(ref);
+    if (!shell) return null;
+    const proj = readProject(scopeProjectRef(envId, shell.projectId));
+    return {
+      threadRef: ref,
+      title: shell.title?.trim() || "未命名会话",
+      projectName: proj?.isScratch ? "未归类" : (proj?.title?.trim() || "未归类"),
+    };
+  } catch {
+    return null;
+  }
+}
+
+if (typeof window !== "undefined") {
+  (
+    window as unknown as {
+      __t3mThreadExport?: unknown;
+    }
+  ).__t3mThreadExport = {
+    isEnabled: readThreadExportEnabled,
+    setEnabled: setThreadExportEnabled,
+    toggle: toggleThreadExportEnabled,
+    getPreferences: readThreadExportPreferences,
+    updatePreferences: updateThreadExportPreferences,
+    getActiveThreadInfo: readActiveRouteThreadInfo,
+    exportActiveThread: async (format: ThreadExportFormat) => {
+      const active = readActiveRouteThreadInfo();
+      if (!active) {
+        toastManager.add({
+          type: "error",
+          title: "当前未打开具体会话",
+          description: "请先点开一条对话，或使用下方的「按项目 / 勾选会话批量导出…」。",
+        });
+        return;
+      }
+      await exportThreadsQuick([active.threadRef], format);
+    },
+    openActiveThreadCustomDialog: () => {
+      const active = readActiveRouteThreadInfo();
+      if (active) {
+        openThreadExportDialog([active.threadRef]);
+      } else {
+        openProjectBatchExportDialog();
+      }
+    },
+    openBatchPickerDialog: (raw?: {
+      readonly projectRefs?: ReadonlyArray<{
+        readonly environmentId: string;
+        readonly projectId: string;
+      }>;
+      readonly projectTitle?: string;
+    }) => {
+      openProjectBatchExportDialog({
+        ...(raw?.projectTitle !== undefined ? { projectTitle: raw.projectTitle } : {}),
+        projectRefs: (raw?.projectRefs ?? []).map((r) =>
+          scopeProjectRef(r.environmentId as EnvironmentId, r.projectId as ProjectId),
+        ),
+      });
+    },
+    exportProjectFolderZip: async (raw: {
+      readonly projectRefs: ReadonlyArray<{
+        readonly environmentId: string;
+        readonly projectId: string;
+      }>;
+      readonly projectTitle: string;
+      readonly format: ThreadExportFormat;
+    }) => {
+      await exportProjectFolderZip({
+        projectTitle: raw.projectTitle,
+        format: raw.format,
+        projectRefs: raw.projectRefs.map((r) =>
+          scopeProjectRef(r.environmentId as EnvironmentId, r.projectId as ProjectId),
+        ),
+      });
+    },
+    countProjectThreads: (
+      rawRefs: ReadonlyArray<{ readonly environmentId: string; readonly projectId: string }>,
+    ) => {
+      try {
+        const keySet = new Set(rawRefs.map((r) => `${r.environmentId}:${r.projectId}`));
+        const allShells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+        let activeOrSettled = 0;
+        let archived = 0;
+        for (const t of allShells) {
+          if (!isTopLevelUserThread(t)) continue;
+          if (!keySet.has(`${t.environmentId}:${t.projectId}`)) continue;
+          if (t.archivedAt !== null) archived += 1;
+          else activeOrSettled += 1;
+        }
+        return { activeOrSettled, archived, total: activeOrSettled + archived };
+      } catch {
+        return { activeOrSettled: 0, archived: 0, total: 0 };
+      }
+    },
+    listProjectsSnapshot: () => {
+      try {
+        return appAtomRegistry.get(environmentProjects.projectsAtom);
+      } catch {
+        return [];
+      }
+    },
+  };
+}
+
 // -------------------- Shared Export Options Panel --------------------
 function ExportOptionsForm({
   targets,
   titleHint,
+  folderTitle,
+  showSwitchToBatch,
   onDone,
 }: {
   readonly targets: ReadonlyArray<ScopedThreadRef>;
   readonly titleHint?: string | undefined;
+  readonly folderTitle?: string | undefined;
+  readonly showSwitchToBatch?: boolean | undefined;
   readonly onDone: () => void;
 }) {
   const [prefs, setPrefs] = useState<ThreadExportPreferences>(() => readThreadExportPreferences());
   const [busy, setBusy] = useState(false);
+  const [progressText, setProgressText] = useState<string | null>(null);
+
+  useEffect(() => {
+    const sync = () => setPrefs(readThreadExportPreferences());
+    window.addEventListener(THREAD_EXPORT_PREFS_CHANGED_EVENT, sync);
+    return () => window.removeEventListener(THREAD_EXPORT_PREFS_CHANGED_EVENT, sync);
+  }, []);
 
   const updatePref = <K extends keyof ThreadExportPreferences>(
     key: K,
@@ -1328,16 +2049,27 @@ function ExportOptionsForm({
   const handleExport = async () => {
     if (busy || targets.length === 0) return;
     setBusy(true);
+    setProgressText("正在准备会话数据…");
     try {
-      await exportThreadsQuick(targets, prefs.format, prefs);
+      await exportThreadsBundle({
+        targets,
+        folderTitle,
+        prefs,
+        onProgress: (done, total, cur) => {
+          setProgressText(
+            total > 1 ? `正在导出 (${done + 1}/${total})：${cur}` : `正在导出：${cur}`,
+          );
+        },
+      });
       onDone();
     } finally {
       setBusy(false);
+      setProgressText(null);
     }
   };
 
   const toggleRows: ReadonlyArray<{
-    readonly key: keyof Omit<ThreadExportPreferences, "format">;
+    readonly key: "loadFullHistory" | "includeReasoning" | "includeToolSummary" | "inlineImagesBase64";
     readonly label: string;
     readonly hidden?: boolean;
   }> = [
@@ -1350,6 +2082,8 @@ function ExportOptionsForm({
       hidden: prefs.format !== "html",
     },
   ];
+
+  const isMulti = targets.length > 1 || Boolean(folderTitle);
 
   return (
     <div className="space-y-3 text-xs">
@@ -1372,7 +2106,7 @@ function ExportOptionsForm({
             <span className="text-[10px] font-medium text-primary">推荐</span>
           </span>
           <span className="text-[10.5px] text-muted-foreground">
-            单文件离线阅读 · 目录与深浅色
+            离线阅读 · 带轮次目录与深浅色
           </span>
         </button>
 
@@ -1398,6 +2132,36 @@ function ExportOptionsForm({
           </span>
         </button>
       </div>
+
+      {isMulti ? (
+        <div className="space-y-1">
+          <div className="text-[11px] font-medium text-muted-foreground">多会话打包方式</div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { id: "zip", label: "ZIP 文件夹", sub: "含总目录索引" },
+                { id: "merged", label: "合并单文件", sub: "合一阅读" },
+                { id: "separate", label: "逐条下载", sub: "独立单文件" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => updatePref("multiBundleMode", opt.id)}
+                className={cn(
+                  "flex cursor-pointer flex-col rounded-md border px-2 py-1.5 text-left transition-colors duration-120",
+                  prefs.multiBundleMode === opt.id
+                    ? "border-primary bg-primary/12 text-foreground"
+                    : "border-border/60 bg-muted/25 text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span className="text-[11px] font-semibold">{opt.label}</span>
+                <span className="text-[9.5px] text-muted-foreground">{opt.sub}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       <div className="space-y-1.5 rounded-lg border border-border/60 bg-muted/25 px-2.5 py-2">
         {toggleRows
@@ -1431,26 +2195,332 @@ function ExportOptionsForm({
 
       <button
         type="button"
-        disabled={busy}
+        disabled={busy || targets.length === 0}
         onClick={() => void handleExport()}
-        className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-xs transition-opacity duration-150 hover:opacity-92 active:scale-[0.98] disabled:cursor-wait disabled:opacity-65"
+        className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-xs transition-opacity duration-150 hover:opacity-92 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55"
       >
         {busy ? (
           <>
-            <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden />
-            <span>正在拉取完整历史并生成文件…</span>
+            <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin" aria-hidden />
+            <span className="truncate">{progressText || "正在生成导出文件…"}</span>
           </>
         ) : (
           <>
-            <DownloadIcon className="size-3.5" aria-hidden />
+            {isMulti && prefs.multiBundleMode === "zip" ? (
+              <FileArchiveIcon className="size-3.5 shrink-0" aria-hidden />
+            ) : (
+              <DownloadIcon className="size-3.5 shrink-0" aria-hidden />
+            )}
             <span className="truncate">
-              {targets.length > 1
-                ? `批量导出 ${targets.length} 个会话 (.${prefs.format})`
+              {isMulti
+                ? prefs.multiBundleMode === "zip"
+                  ? `打包导出 ${targets.length} 条会话 (.zip 含目录)`
+                  : prefs.multiBundleMode === "merged"
+                    ? `合并导出 ${targets.length} 条会话 (.${prefs.format})`
+                    : `逐条导出 ${targets.length} 条会话 (.${prefs.format})`
                 : `导出 ${sanitizeFileName(displayTitle)}.${prefs.format}`}
             </span>
           </>
         )}
       </button>
+
+      {showSwitchToBatch ? (
+        <button
+          type="button"
+          onClick={() => {
+            onDone();
+            openProjectBatchExportDialog({ initialTargets: targets });
+          }}
+          className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+        >
+          <FolderDownIcon className="size-3.5" aria-hidden />
+          <span>切换到按项目文件夹 / 多会话勾选导出…</span>
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+// -------------------- Batch Project / Multi-Thread Picker Panel --------------------
+function ProjectBatchExportPanel({
+  initialProjectRefs,
+  initialProjectTitle,
+  initialTargets,
+  onDone,
+}: {
+  readonly initialProjectRefs: ReadonlyArray<ScopedProjectRef>;
+  readonly initialProjectTitle: string | null;
+  readonly initialTargets: ReadonlyArray<ScopedThreadRef>;
+  readonly onDone: () => void;
+}) {
+  const projects = useProjects();
+  const allShells = useThreadShells();
+
+  const logicalGroups = useMemo(() => {
+    const byTitle = new Map<
+      string,
+      { readonly label: string; readonly keys: Set<string>; readonly refs: ScopedProjectRef[] }
+    >();
+    for (const p of projects) {
+      if (p.archivedAt !== null) continue;
+      const label = p.isScratch ? "未归类" : (p.title.trim() || "未归类");
+      let entry = byTitle.get(label);
+      if (!entry) {
+        entry = { label, keys: new Set<string>(), refs: [] };
+        byTitle.set(label, entry);
+      }
+      entry.keys.add(`${p.environmentId}:${p.id}`);
+      entry.refs.push(scopeProjectRef(p.environmentId, p.id));
+    }
+    return [...byTitle.values()].toSorted((a, b) => a.label.localeCompare(b.label, "zh-CN"));
+  }, [projects]);
+
+  const initialScopeValue = useMemo(() => {
+    if (initialProjectRefs.length > 0) {
+      const initKey = `${initialProjectRefs[0]!.environmentId}:${initialProjectRefs[0]!.projectId}`;
+      const hit = logicalGroups.find((g) => g.keys.has(initKey));
+      if (hit) return hit.label;
+    }
+    if (initialProjectTitle && logicalGroups.some((g) => g.label === initialProjectTitle)) {
+      return initialProjectTitle;
+    }
+    return "__all__";
+  }, [initialProjectRefs, initialProjectTitle, logicalGroups]);
+
+  const [scopeLabel, setScopeLabel] = useState<string>(initialScopeValue);
+  const [includeArchived, setIncludeArchived] = useState<boolean>(false);
+  const [query, setQuery] = useState<string>("");
+
+  const projectNameByKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of projects) {
+      map.set(`${p.environmentId}:${p.id}`, p.isScratch ? "未归类" : (p.title.trim() || "未归类"));
+    }
+    return map;
+  }, [projects]);
+
+  const candidateThreads = useMemo(() => {
+    const activeGroup =
+      scopeLabel === "__all__" ? null : (logicalGroups.find((g) => g.label === scopeLabel) ?? null);
+    const q = query.trim().toLowerCase();
+    return allShells
+      .filter((t) => {
+        if (!isTopLevelUserThread(t)) return false;
+        if (!includeArchived && t.archivedAt !== null) return false;
+        const pKey = `${t.environmentId}:${t.projectId}`;
+        if (activeGroup && !activeGroup.keys.has(pKey)) return false;
+        if (q) {
+          const pName = projectNameByKey.get(pKey) ?? "";
+          if (!t.title.toLowerCase().includes(q) && !pName.toLowerCase().includes(q)) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  }, [allShells, scopeLabel, logicalGroups, includeArchived, query, projectNameByKey]);
+
+  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => {
+    if (initialTargets.length > 0) {
+      return new Set(initialTargets.map((r) => scopedThreadKey(r)));
+    }
+    return new Set(
+      candidateThreads.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id))),
+    );
+  });
+
+  // When switching project folder scope cleanly, auto-select that folder's candidate threads
+  const handleScopeChange = (nextScope: string) => {
+    setScopeLabel(nextScope);
+    const nextGroup =
+      nextScope === "__all__" ? null : (logicalGroups.find((g) => g.label === nextScope) ?? null);
+    const nextMatched = allShells.filter((t) => {
+      if (!isTopLevelUserThread(t)) return false;
+      if (!includeArchived && t.archivedAt !== null) return false;
+      if (nextGroup && !nextGroup.keys.has(`${t.environmentId}:${t.projectId}`)) return false;
+      return true;
+    });
+    setSelectedKeys(
+      new Set(nextMatched.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)))),
+    );
+  };
+
+  const toggleOne = (key: string) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const selectAllVisible = () => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      for (const t of candidateThreads) {
+        next.add(scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
+      }
+      return next;
+    });
+  };
+
+  const clearVisible = () => {
+    const visibleSet = new Set(
+      candidateThreads.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id))),
+    );
+    setSelectedKeys((prev) => new Set([...prev].filter((k) => !visibleSet.has(k))));
+  };
+
+  const selectedRefs = useMemo(() => {
+    const out: ScopedThreadRef[] = [];
+    for (const t of allShells) {
+      if (!isTopLevelUserThread(t)) continue;
+      const ref = scopeThreadRef(t.environmentId, t.id);
+      if (selectedKeys.has(scopedThreadKey(ref))) {
+        out.push(ref);
+      }
+    }
+    return out;
+  }, [allShells, selectedKeys]);
+
+  const effectiveFolderTitle = scopeLabel === "__all__" ? "全部项目会话导出" : scopeLabel;
+
+  return (
+    <div className="space-y-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          aria-label="选择导出项目文件夹"
+          value={scopeLabel}
+          onChange={(e) => handleScopeChange(e.target.value)}
+          className="h-8 max-w-[210px] cursor-pointer rounded-lg border border-border/70 bg-muted/40 px-2.5 text-xs font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+        >
+          <option value="__all__">全部项目 ({allShells.filter(isTopLevelUserThread).length})</option>
+          {logicalGroups.map((g) => (
+            <option key={g.label} value={g.label}>
+              项目：{g.label}
+            </option>
+          ))}
+        </select>
+
+        <div className="relative min-w-[140px] flex-1">
+          <SearchIcon
+            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+            aria-hidden
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜索会话标题…"
+            className="h-8 w-full rounded-lg border border-border/70 bg-muted/30 pr-2.5 pl-7 text-xs text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+          />
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 px-0.5 text-[11px] text-muted-foreground">
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={includeArchived}
+          onClick={() => setIncludeArchived((v) => !v)}
+          className="inline-flex cursor-pointer items-center gap-1.5 select-none hover:text-foreground"
+        >
+          <span
+            className={cn(
+              "inline-flex size-3.5 items-center justify-center rounded-[3px] border",
+              includeArchived
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-foreground/35 bg-muted/60 text-transparent",
+            )}
+          >
+            <CheckIcon className="size-2.5 stroke-[3]" aria-hidden />
+          </span>
+          <span>包含已归档会话</span>
+        </button>
+
+        <div className="flex items-center gap-2">
+          <span>
+            已选 <strong className="text-foreground">{selectedRefs.length}</strong> / 当前列表{" "}
+            {candidateThreads.length}
+          </span>
+          <button
+            type="button"
+            onClick={selectAllVisible}
+            className="cursor-pointer text-primary hover:underline"
+          >
+            全选
+          </button>
+          <button
+            type="button"
+            onClick={clearVisible}
+            className="cursor-pointer hover:text-foreground hover:underline"
+          >
+            清空
+          </button>
+        </div>
+      </div>
+
+      <div className="max-h-[196px] space-y-1 overflow-y-auto rounded-lg border border-border/65 bg-muted/20 p-1.5">
+        {candidateThreads.length === 0 ? (
+          <div className="py-6 text-center text-[11.5px] text-muted-foreground">
+            当前筛选条件下暂无会话
+          </div>
+        ) : (
+          candidateThreads.map((t) => {
+            const ref = scopeThreadRef(t.environmentId, t.id);
+            const key = scopedThreadKey(ref);
+            const checked = selectedKeys.has(key);
+            const projLabel = projectNameByKey.get(`${t.environmentId}:${t.projectId}`) ?? "未归类";
+            const dateStr = formatLocalDateTime(Date.parse(t.updatedAt)).slice(5);
+            return (
+              <button
+                key={key}
+                type="button"
+                role="checkbox"
+                aria-checked={checked}
+                onClick={() => toggleOne(key)}
+                className={cn(
+                  "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-100",
+                  checked ? "bg-primary/10 text-foreground" : "text-foreground/80 hover:bg-muted/50",
+                )}
+              >
+                <span
+                  className={cn(
+                    "inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border",
+                    checked
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-foreground/35 bg-muted/60 text-transparent",
+                  )}
+                >
+                  <CheckIcon className="size-2.5 stroke-[3]" aria-hidden />
+                </span>
+                <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium">
+                  {t.title || "未命名会话"}
+                </span>
+                {t.archivedAt !== null ? (
+                  <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9.5px] text-muted-foreground">
+                    已归档
+                  </span>
+                ) : null}
+                {scopeLabel === "__all__" ? (
+                  <span className="max-w-[86px] shrink-0 truncate rounded bg-muted/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    {projLabel}
+                  </span>
+                ) : null}
+                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                  {dateStr}
+                </span>
+              </button>
+            );
+          })
+        )}
+      </div>
+
+      <ExportOptionsForm
+        targets={selectedRefs}
+        folderTitle={effectiveFolderTitle}
+        onDone={onDone}
+      />
     </div>
   );
 }
@@ -1488,7 +2558,7 @@ export const StardustTopbarExportButton = memo(function StardustTopbarExportButt
         <DownloadIcon className="size-3.5 shrink-0" aria-hidden />
         <span className="hidden sm:inline">导出</span>
       </SharedTooltipTrigger>
-      <PopoverPopup side="bottom" align="end" sideOffset={6} className="w-[312px] rounded-xl p-3">
+      <PopoverPopup side="bottom" align="end" sideOffset={6} className="w-[324px] rounded-xl p-3">
         <div className="mb-2 flex items-center justify-between">
           <PopoverTitle className="text-xs font-semibold text-foreground">
             导出当前会话
@@ -1500,6 +2570,7 @@ export const StardustTopbarExportButton = memo(function StardustTopbarExportButt
         <ExportOptionsForm
           targets={[threadRef]}
           titleHint={threadTitle}
+          showSwitchToBatch
           onDone={() => setOpen(false)}
         />
       </PopoverPopup>
@@ -1507,18 +2578,21 @@ export const StardustTopbarExportButton = memo(function StardustTopbarExportButt
   );
 });
 
-// -------------------- 2. Global Modal Host for Right-Click "自定义导出选项…" --------------------
+// -------------------- 2. Global Modal Host for Custom & Batch Project Export --------------------
 export const StardustThreadExportDialogHost = memo(function StardustThreadExportDialogHost() {
-  const exportEnabled = useThreadExportEnabled();
   const state = useExportDialogState();
 
-  if (!exportEnabled || !state.open || state.targets.length === 0) return null;
+  if (!state.open) return null;
+  if (state.mode === "targets" && state.targets.length === 0) return null;
 
-  const singleShell = state.targets.length === 1 ? readThreadShell(state.targets[0]!) : null;
-  const subTitle =
-    state.targets.length > 1
-      ? `将依次导出已选中的 ${state.targets.length} 个对话`
-      : singleShell?.title || "选择导出格式与包含内容";
+  const isPicker = state.mode === "picker";
+  const singleShell =
+    !isPicker && state.targets.length === 1 ? readThreadShell(state.targets[0]!) : null;
+  const subTitle = isPicker
+    ? state.projectTitle
+      ? `项目文件夹「${state.projectTitle}」· 可自由勾选会话并打包为带目录索引的压缩包`
+      : "按项目筛选或勾选多条会话，一键打包为带总目录索引的文件夹压缩包"
+    : singleShell?.title || "选择导出格式与包含内容";
 
   return (
     <Dialog
@@ -1527,14 +2601,29 @@ export const StardustThreadExportDialogHost = memo(function StardustThreadExport
         if (!nextOpen) closeThreadExportDialog();
       }}
     >
-      <DialogPopup className="max-w-[360px] p-4">
+      <DialogPopup className={cn("p-4", isPicker ? "max-w-[510px]" : "max-w-[368px]")}>
         <DialogHeader className="mb-2 space-y-1">
-          <DialogTitle className="text-sm font-semibold">导出会话</DialogTitle>
+          <DialogTitle className="text-sm font-semibold">
+            {isPicker ? "项目与批量会话导出" : "导出会话"}
+          </DialogTitle>
           <DialogDescription className="truncate text-xs text-muted-foreground">
             {subTitle}
           </DialogDescription>
         </DialogHeader>
-        <ExportOptionsForm targets={state.targets} onDone={closeThreadExportDialog} />
+        {isPicker ? (
+          <ProjectBatchExportPanel
+            initialProjectRefs={state.projectRefs}
+            initialProjectTitle={state.projectTitle}
+            initialTargets={state.targets}
+            onDone={closeThreadExportDialog}
+          />
+        ) : (
+          <ExportOptionsForm
+            targets={state.targets}
+            showSwitchToBatch
+            onDone={closeThreadExportDialog}
+          />
+        )}
       </DialogPopup>
     </Dialog>
   );
