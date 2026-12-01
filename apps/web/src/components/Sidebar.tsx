@@ -1982,7 +1982,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (
       window as unknown as {
         __t3mProjectRailBridge?: {
-          setProjectPinned: (projectKey: string, pinned: boolean) => void;
+          canPinProject: (projectKey: string) => boolean;
+          setProjectPinned: (projectKey: string, pinned: boolean) => Promise<boolean>;
           getThreadsSnapshot: () => readonly EnvironmentThreadShell[];
           getProjectsSnapshot: () => typeof projects;
           getLocalVisitedMap: () => Readonly<Record<string, string>>;
@@ -1991,11 +1992,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         };
       }
     ).__t3mProjectRailBridge = {
-      setProjectPinned: (projectKey, pinned) => {
+      canPinProject: (projectKey) => {
         const group = projectGroupByScopeKey.get(projectKey);
-        if (group && canPinProject(group)) {
-          setProjectGroupPinned(group, pinned);
-        }
+        return Boolean(group && canPinProject(group));
+      },
+      setProjectPinned: async (projectKey, pinned) => {
+        const group = projectGroupByScopeKey.get(projectKey);
+        if (!group || !canPinProject(group)) return false;
+        const result = await updateProjectGroup(
+          group.memberProjects,
+          { pinned },
+          pinned ? gt("Failed to pin project") : gt("Failed to unpin project"),
+        );
+        return result._tag === "Success";
       },
       getThreadsSnapshot: () => listedThreads,
       getProjectsSnapshot: () => projects,

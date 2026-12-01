@@ -1784,6 +1784,43 @@ copyAsset(
   }
   assertIncludes(src, "onlyWorkflowAlerts={!isAllProjectsWorkbench}", rel);
   assertIncludes(src, "getThreadsSnapshot: () => listedThreads", rel);
+  if (!src.includes("canPinProject: (projectKey: string) => boolean;")) {
+    src = src.replace(
+      `        __t3mProjectRailBridge?: {
+          setProjectPinned: (projectKey: string, pinned: boolean) => void;
+          getThreadsSnapshot: () => readonly EnvironmentThreadShell[];`,
+      `        __t3mProjectRailBridge?: {
+          canPinProject: (projectKey: string) => boolean;
+          setProjectPinned: (projectKey: string, pinned: boolean) => Promise<boolean>;
+          getThreadsSnapshot: () => readonly EnvironmentThreadShell[];`,
+    );
+    src = src.replace(
+      `    ).__t3mProjectRailBridge = {
+      setProjectPinned: (projectKey, pinned) => {
+        const group = projectGroupByScopeKey.get(projectKey);
+        if (group && canPinProject(group)) {
+          setProjectGroupPinned(group, pinned);
+        }
+      },`,
+      `    ).__t3mProjectRailBridge = {
+      canPinProject: (projectKey) => {
+        const group = projectGroupByScopeKey.get(projectKey);
+        return Boolean(group && canPinProject(group));
+      },
+      setProjectPinned: async (projectKey, pinned) => {
+        const group = projectGroupByScopeKey.get(projectKey);
+        if (!group || !canPinProject(group)) return false;
+        const result = await updateProjectGroup(
+          group.memberProjects,
+          { pinned },
+          pinned ? gt("Failed to pin project") : gt("Failed to unpin project"),
+        );
+        return result._tag === "Success";
+      },`,
+    );
+    writeText(rel, src);
+  }
+  assertIncludes(src, "canPinProject: (projectKey: string) => boolean;", rel);
 }
 
 // 7c. apps/web/src/components/ProjectFavicon.tsx -> Automatic semantic vector icons for unconfigured & CJK-monogram folders

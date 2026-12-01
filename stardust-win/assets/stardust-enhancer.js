@@ -1134,12 +1134,30 @@
     }
 
     // ==================== Rail Custom Order & Right-Click Context Menu ====================
+    function uniqueStringList(arr, allowedSet = null) {
+      if (!Array.isArray(arr)) return [];
+      const seen = new Set();
+      const out = [];
+      for (const v of arr) {
+        if (typeof v !== 'string' || !v || seen.has(v)) continue;
+        if (allowedSet && !allowedSet.has(v)) continue;
+        seen.add(v);
+        out.push(v);
+      }
+      return out;
+    }
+
     function loadRailOrder() {
       try {
         const raw = localStorage.getItem(RAIL_ORDER_KEY);
         if (!raw) return [];
         const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
+        if (!Array.isArray(parsed)) return [];
+        const clean = uniqueStringList(parsed);
+        if (clean.length !== parsed.length) {
+          saveRailOrder(clean);
+        }
+        return clean;
       } catch {
         return [];
       }
@@ -1147,29 +1165,33 @@
 
     function saveRailOrder(order) {
       try {
-        localStorage.setItem(RAIL_ORDER_KEY, JSON.stringify(order));
+        const clean = uniqueStringList(order);
+        localStorage.setItem(RAIL_ORDER_KEY, JSON.stringify(clean));
       } catch {}
     }
+
+    const ALLOWED_UTILITY_SET = new Set(DEFAULT_UTILITY_ORDER);
 
     function loadUtilityOrder() {
       try {
         const raw = localStorage.getItem(RAIL_UTILITY_ORDER_KEY);
         if (!raw) return [...DEFAULT_UTILITY_ORDER];
         const parsed = JSON.parse(raw);
-        const valid = Array.isArray(parsed)
-          ? parsed.filter((v) => DEFAULT_UTILITY_ORDER.includes(v))
-          : [];
-        let migratedExport = false;
+        const valid = uniqueStringList(parsed, ALLOWED_UTILITY_SET);
+        let changed = Array.isArray(parsed) && valid.length !== parsed.length;
         if (!valid.includes('__export__')) {
           const notifyIdx = valid.indexOf('__notify__');
           if (notifyIdx >= 0) valid.splice(notifyIdx + 1, 0, '__export__');
           else valid.push('__export__');
-          migratedExport = true;
+          changed = true;
         }
         for (const id of DEFAULT_UTILITY_ORDER) {
-          if (!valid.includes(id)) valid.push(id);
+          if (!valid.includes(id)) {
+            valid.push(id);
+            changed = true;
+          }
         }
-        if (migratedExport) {
+        if (changed) {
           saveUtilityOrder(valid);
         }
         return valid;
@@ -1180,7 +1202,11 @@
 
     function saveUtilityOrder(order) {
       try {
-        localStorage.setItem(RAIL_UTILITY_ORDER_KEY, JSON.stringify(order));
+        const clean = uniqueStringList(order, ALLOWED_UTILITY_SET);
+        for (const id of DEFAULT_UTILITY_ORDER) {
+          if (!clean.includes(id)) clean.push(id);
+        }
+        localStorage.setItem(RAIL_UTILITY_ORDER_KEY, JSON.stringify(clean));
       } catch {}
     }
 
@@ -1189,9 +1215,7 @@
         const raw = localStorage.getItem(RAIL_UTILITY_TOP_SET_KEY);
         if (!raw) return new Set();
         const parsed = JSON.parse(raw);
-        return new Set(
-          Array.isArray(parsed) ? parsed.filter((v) => DEFAULT_UTILITY_ORDER.includes(v)) : []
-        );
+        return new Set(uniqueStringList(parsed, ALLOWED_UTILITY_SET));
       } catch {
         return new Set();
       }
@@ -1199,33 +1223,46 @@
 
     function saveUtilityTopSet(setObj) {
       try {
-        localStorage.setItem(RAIL_UTILITY_TOP_SET_KEY, JSON.stringify([...setObj]));
+        localStorage.setItem(
+          RAIL_UTILITY_TOP_SET_KEY,
+          JSON.stringify(uniqueStringList([...setObj], ALLOWED_UTILITY_SET))
+        );
       } catch {}
     }
 
-    function moveUtilityItem(targetValue, direction, tierValues) {
-      const pos = tierValues.indexOf(targetValue);
-      const swapPos = pos + direction;
-      if (pos < 0 || swapPos < 0 || swapPos >= tierValues.length) return;
-      const nextTier = [...tierValues];
-      const tmp = nextTier[pos];
-      nextTier[pos] = nextTier[swapPos];
-      nextTier[swapPos] = tmp;
-
+    function moveUtilityItem(targetValue, direction, fallbackTierValues) {
+      const topSet = loadUtilityTopSet();
       const full = loadUtilityOrder();
-      const tierSet = new Set(tierValues);
-      let cursor = 0;
-      const merged = full.map((v) => (tierSet.has(v) ? nextTier[cursor++] : v));
-      saveUtilityOrder(merged);
+      const isTop = topSet.has(targetValue);
+      const topTier = full.filter((v) => topSet.has(v));
+      const botTier = full.filter((v) => !topSet.has(v));
+      const activeTier = isTop ? topTier : botTier.length ? botTier : [...(fallbackTierValues || [])];
+      const pos = activeTier.indexOf(targetValue);
+      const swapPos = pos + direction;
+      if (pos < 0 || swapPos < 0 || swapPos >= activeTier.length) return;
+      const tmp = activeTier[pos];
+      activeTier[pos] = activeTier[swapPos];
+      activeTier[swapPos] = tmp;
+
+      saveUtilityOrder([...topTier, ...botTier]);
       lastRailSignature = '';
       renderProjectRail();
     }
 
     function toggleUtilityItemTop(targetValue) {
       const topSet = loadUtilityTopSet();
-      if (topSet.has(targetValue)) topSet.delete(targetValue);
-      else topSet.add(targetValue);
+      const full = loadUtilityOrder();
+      const topTier = full.filter((v) => topSet.has(v) && v !== targetValue);
+      const botTier = full.filter((v) => !topSet.has(v) && v !== targetValue);
+      if (topSet.has(targetValue)) {
+        topSet.delete(targetValue);
+        botTier.unshift(targetValue);
+      } else {
+        topSet.add(targetValue);
+        topTier.push(targetValue);
+      }
       saveUtilityTopSet(topSet);
+      saveUtilityOrder([...topTier, ...botTier]);
       lastRailSignature = '';
       renderProjectRail();
     }
@@ -1303,15 +1340,92 @@
     }
 
     const optimisticPinMap = new Map();
+    let optimisticPinSeq = 0;
 
     function isItemEffectivelyPinned(value, rawPinned) {
       const ov = optimisticPinMap.get(value);
       if (ov && ov.until > Date.now()) {
-        if (ov.pinned === rawPinned) optimisticPinMap.delete(value);
+        if (ov.pinned === rawPinned) {
+          optimisticPinMap.delete(value);
+          return rawPinned;
+        }
         return ov.pinned;
       }
       if (ov) optimisticPinMap.delete(value);
       return rawPinned;
+    }
+
+    function setOptimisticProjectPinned(projectValue, nextPinned) {
+      const bridge = window.__t3mProjectRailBridge;
+      if (
+        bridge &&
+        typeof bridge.canPinProject === 'function' &&
+        !bridge.canPinProject(projectValue)
+      ) {
+        return false;
+      }
+      const seq = ++optimisticPinSeq;
+      optimisticPinMap.set(projectValue, {
+        pinned: nextPinned,
+        until: Date.now() + 20000,
+        seq,
+      });
+      if (bridge && typeof bridge.setProjectPinned === 'function') {
+        try {
+          const res = bridge.setProjectPinned(projectValue, nextPinned);
+          if (res && typeof res.then === 'function') {
+            res.then(
+              (ok) => {
+                const cur = optimisticPinMap.get(projectValue);
+                if (!cur || cur.seq !== seq) return;
+                if (ok === false) {
+                  optimisticPinMap.delete(projectValue);
+                  lastRailSignature = '';
+                  renderProjectRail();
+                }
+              },
+              () => {
+                const cur = optimisticPinMap.get(projectValue);
+                if (!cur || cur.seq !== seq) return;
+                optimisticPinMap.delete(projectValue);
+                lastRailSignature = '';
+                renderProjectRail();
+              }
+            );
+          }
+        } catch {
+          optimisticPinMap.delete(projectValue);
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function readCurrentRailTierValues() {
+      const scrollBox = document.querySelector('#t3-project-rail .t3-rail-scroll');
+      if (!scrollBox) return null;
+      const pinned = [];
+      const unpinned = [];
+      scrollBox
+        .querySelectorAll('button.t3-rail-btn[data-rail-kind="project"]')
+        .forEach((b) => {
+          const val = b.getAttribute('data-rail-value');
+          if (!val) return;
+          if (b.getAttribute('data-rail-pinned') === '1') pinned.push(val);
+          else unpinned.push(val);
+        });
+      return {
+        pinned: uniqueStringList(pinned),
+        unpinned: uniqueStringList(unpinned),
+      };
+    }
+
+    function persistCanonicalProjectOrder(pinnedValues, unpinnedValues) {
+      const combined = uniqueStringList([...pinnedValues, ...unpinnedValues]);
+      const activeSet = new Set(combined);
+      const rest = loadRailOrder().filter((v) => !activeSet.has(v));
+      saveRailOrder([...combined, ...rest]);
+      window.dispatchEvent(new CustomEvent('t3m:rail-order-updated'));
     }
 
     function sortRailItemsWithOrder(items) {
@@ -1319,7 +1433,7 @@
       const known = new Set(order);
       let orderChanged = false;
       for (const it of items) {
-        if (it && typeof it.value === 'string' && !known.has(it.value)) {
+        if (it && typeof it.value === 'string' && it.value && !known.has(it.value)) {
           order.push(it.value);
           known.add(it.value);
           orderChanged = true;
@@ -1328,7 +1442,10 @@
       if (orderChanged) {
         saveRailOrder(order);
       }
-      const idxMap = new Map(order.map((val, i) => [val, i]));
+      const idxMap = new Map();
+      for (let i = 0; i < order.length; i++) {
+        if (!idxMap.has(order[i])) idxMap.set(order[i], i);
+      }
       const sortTier = (arr) =>
         [...arr].sort((a, b) => {
           const ia = idxMap.has(a.value) ? idxMap.get(a.value) : 1e9;
@@ -1341,37 +1458,50 @@
       return { pinnedTier, unpinnedTier, combined: [...pinnedTier, ...unpinnedTier] };
     }
 
-    function moveRailItem(targetValue, direction, tierItems) {
-      const values = tierItems.map((it) => it.value);
-      const pos = values.indexOf(targetValue);
+    function moveRailItem(targetValue, direction, fallbackTierItems) {
+      const live = readCurrentRailTierValues();
+      let pinned = live ? [...live.pinned] : [];
+      let unpinned = live ? [...live.unpinned] : [];
+      if (!live && Array.isArray(fallbackTierItems)) {
+        for (const it of fallbackTierItems) {
+          if (!it?.value) continue;
+          if (it.pinned) pinned.push(it.value);
+          else unpinned.push(it.value);
+        }
+      }
+      const inPinned = pinned.includes(targetValue);
+      const tier = inPinned ? pinned : unpinned;
+      const pos = tier.indexOf(targetValue);
       const swapPos = pos + direction;
-      if (pos < 0 || swapPos < 0 || swapPos >= values.length) return;
-      const nextTier = [...values];
-      const tmp = nextTier[pos];
-      nextTier[pos] = nextTier[swapPos];
-      nextTier[swapPos] = tmp;
+      if (pos < 0 || swapPos < 0 || swapPos >= tier.length) return;
+      const tmp = tier[pos];
+      tier[pos] = tier[swapPos];
+      tier[swapPos] = tmp;
 
-      const existing = loadRailOrder().filter((v) => !values.includes(v));
-      saveRailOrder([...nextTier, ...existing]);
-      window.dispatchEvent(new CustomEvent('t3m:rail-order-updated'));
+      persistCanonicalProjectOrder(pinned, unpinned);
       lastRailSignature = '';
       renderProjectRail();
     }
 
     function toggleRailItemPin(item, allTierValues) {
+      if (item.canPin === false) return;
       const nextPinned = !item.pinned;
-      optimisticPinMap.set(item.value, { pinned: nextPinned, until: Date.now() + 1800 });
-      const curOrder = loadRailOrder().filter((v) => v !== item.value);
-      saveRailOrder(
-        nextPinned
-          ? [item.value, ...curOrder]
-          : [...allTierValues.filter((v) => v !== item.value), item.value, ...curOrder]
-      );
+      if (!setOptimisticProjectPinned(item.value, nextPinned)) return;
 
-      const bridge = window.__t3mProjectRailBridge;
-      if (bridge && typeof bridge.setProjectPinned === 'function') {
-        bridge.setProjectPinned(item.value, nextPinned);
+      const live = readCurrentRailTierValues();
+      let pinned = live
+        ? live.pinned.filter((v) => v !== item.value)
+        : [];
+      let unpinned = live
+        ? live.unpinned.filter((v) => v !== item.value)
+        : (allTierValues || []).filter((v) => v !== item.value);
+
+      if (nextPinned) {
+        pinned = [item.value, ...pinned];
+      } else {
+        unpinned = [item.value, ...unpinned];
       }
+      persistCanonicalProjectOrder(pinned, unpinned);
       lastRailSignature = '';
       renderProjectRail();
     }
@@ -1565,7 +1695,7 @@
           id: 'pin',
           label: item.pinned ? '取消置顶' : '置顶',
           icon: item.pinned ? 'pin-off' : 'pin',
-          disabled: false,
+          disabled: item.canPin === false,
           onRun: () => toggleRailItemPin(item, allCombinedValues),
         },
         {
@@ -1654,6 +1784,7 @@
 
     function renderNotifPopoverContent() {
       const pop = ensureNotifPopover();
+      const prevNpScroll = pop.querySelector('.t3-np-list')?.scrollTop || 0;
       pop.innerHTML = '';
 
       const header = document.createElement('div');
@@ -1715,6 +1846,9 @@
         }
       }
       pop.appendChild(list);
+      if (prevNpScroll > 0) {
+        list.scrollTop = prevNpScroll;
+      }
     }
 
     function toggleNotifPopover(anchorBtn) {
@@ -3175,6 +3309,7 @@
     let latestSidebarCtx = null;
     let lastRailSignature = '';
     let activeRailDrag = null;
+    let pendingRailRenderAfterDrag = false;
     let suppressRailClickUntil = 0;
 
     function ensureDragOverlays() {
@@ -3202,57 +3337,78 @@
       activeRailDrag = null;
     }
 
-    function computeRailDropTarget(drag, clientY) {
+    function computeRailDropTarget(drag, rawClientY) {
       const rail = document.getElementById('t3-project-rail');
       if (!rail) return null;
       const railRect = rail.getBoundingClientRect();
+      const dragHeight = Number(drag.height) > 0 ? Number(drag.height) : 54;
+      const dragOffsetY = Number.isFinite(drag.offsetY) ? drag.offsetY : dragHeight / 2;
+      const probeY = rawClientY - dragOffsetY + dragHeight / 2;
 
       if (drag.kind === 'project') {
         const scrollBox = rail.querySelector('.t3-rail-scroll');
         if (!scrollBox) return null;
+        const scRect = scrollBox.getBoundingClientRect();
         const divider = scrollBox.querySelector('.t3-rail-divider');
-        const allBtns = [...scrollBox.querySelectorAll('button.t3-rail-btn[data-rail-kind="project"]')];
+        const allBtns = [
+          ...scrollBox.querySelectorAll('button.t3-rail-btn[data-rail-kind="project"]'),
+        ];
         if (!allBtns.length) return null;
 
-        let targetPinned = drag.pinned;
-        if (divider) {
+        let targetPinned = Boolean(drag.pinned);
+        if (divider && drag.canPin !== false) {
           const divRect = divider.getBoundingClientRect();
-          targetPinned = clientY < divRect.top + divRect.height / 2;
+          const clampedProbeY = Math.max(scRect.top + 1, Math.min(scRect.bottom - 1, probeY));
+          targetPinned = clampedProbeY < divRect.top + divRect.height / 2;
         }
 
-        const tierBtns = divider
+        const sameTierBtns = divider
           ? allBtns.filter((b) => (b.getAttribute('data-rail-pinned') === '1') === targetPinned)
           : allBtns;
+        const origIdxInTier = sameTierBtns.findIndex(
+          (b) => b.getAttribute('data-rail-value') === drag.value
+        );
+        const otherBtns = sameTierBtns.filter(
+          (b) => b.getAttribute('data-rail-value') !== drag.value
+        );
 
-        let insertIndex = tierBtns.length;
-        let indicatorY = scrollBox.getBoundingClientRect().top + 4;
-
-        if (tierBtns.length > 0) {
-          for (let i = 0; i < tierBtns.length; i++) {
-            const r = tierBtns[i].getBoundingClientRect();
-            const mid = r.top + r.height / 2;
-            if (clientY < mid) {
-              insertIndex = i;
-              indicatorY = r.top - 1;
-              break;
-            }
+        let insertIndex = otherBtns.length;
+        for (let i = 0; i < otherBtns.length; i++) {
+          const r = otherBtns[i].getBoundingClientRect();
+          if (probeY < r.top + r.height / 2) {
+            insertIndex = i;
+            break;
           }
-          if (insertIndex === tierBtns.length) {
-            const lastRect = tierBtns[tierBtns.length - 1].getBoundingClientRect();
-            indicatorY = lastRect.bottom + 1;
-          }
-        } else if (divider) {
-          const divRect = divider.getBoundingClientRect();
-          indicatorY = targetPinned ? divRect.top - 3 : divRect.bottom + 3;
         }
 
-        const scRect = scrollBox.getBoundingClientRect();
+        const isNoOp =
+          targetPinned === Boolean(drag.pinned) &&
+          origIdxInTier >= 0 &&
+          insertIndex === origIdxInTier;
+
+        let indicatorY = scRect.top + 4;
+        if (otherBtns.length === 0) {
+          if (divider) {
+            const divRect = divider.getBoundingClientRect();
+            indicatorY = targetPinned ? divRect.top - 3 : divRect.bottom + 3;
+          }
+        } else if (insertIndex <= 0) {
+          indicatorY = otherBtns[0].getBoundingClientRect().top - 2;
+        } else if (insertIndex >= otherBtns.length) {
+          indicatorY = otherBtns[otherBtns.length - 1].getBoundingClientRect().bottom + 1;
+        } else {
+          const prevRect = otherBtns[insertIndex - 1].getBoundingClientRect();
+          const nextRect = otherBtns[insertIndex].getBoundingClientRect();
+          indicatorY = (prevRect.bottom + nextRect.top) / 2;
+        }
+
         indicatorY = Math.max(scRect.top + 2, Math.min(scRect.bottom - 2, indicatorY));
 
         return {
           kind: 'project',
           targetPinned,
           insertIndex,
+          isNoOp,
           indicatorLeft: railRect.left + 8,
           indicatorWidth: railRect.width - 16,
           indicatorY,
@@ -3263,35 +3419,69 @@
         const topBox = rail.querySelector('.t3-rail-top');
         const bottomBox = rail.querySelector('.t3-rail-bottom');
         const topRect = topBox?.getBoundingClientRect();
-        const targetTop = Boolean(topRect && clientY <= topRect.bottom + 12);
+        const bottomRect = bottomBox?.getBoundingClientRect();
+
+        let targetTop = Boolean(drag.isAtTop);
+        if (drag.isAtTop) {
+          if (!topRect) {
+            targetTop = false;
+          } else {
+            const leaveTopThreshold = bottomRect
+              ? Math.min(bottomRect.top - 8, topRect.bottom + 42)
+              : topRect.bottom + 42;
+            if (probeY > leaveTopThreshold) targetTop = false;
+          }
+        } else if (topRect && probeY <= topRect.bottom + 24) {
+          targetTop = true;
+        }
+
         const zoneEl = targetTop ? topBox : bottomBox;
-        const zoneBtns = zoneEl
+        const sameZoneBtns = zoneEl
           ? [...zoneEl.querySelectorAll('button.t3-rail-btn[data-rail-kind="utility"]')]
           : [];
+        const origIdxInZone = sameZoneBtns.findIndex(
+          (b) => b.getAttribute('data-rail-value') === drag.value
+        );
+        const otherBtns = sameZoneBtns.filter(
+          (b) => b.getAttribute('data-rail-value') !== drag.value
+        );
 
-        let insertIndex = zoneBtns.length;
+        let insertIndex = otherBtns.length;
+        for (let i = 0; i < otherBtns.length; i++) {
+          const r = otherBtns[i].getBoundingClientRect();
+          if (probeY < r.top + r.height / 2) {
+            insertIndex = i;
+            break;
+          }
+        }
+
+        const isNoOp =
+          targetTop === Boolean(drag.isAtTop) &&
+          origIdxInZone >= 0 &&
+          insertIndex === origIdxInZone;
+
         let indicatorY = zoneEl
           ? targetTop
             ? zoneEl.getBoundingClientRect().bottom - 4
             : zoneEl.getBoundingClientRect().top + 3
-          : clientY;
-
-        for (let i = 0; i < zoneBtns.length; i++) {
-          const r = zoneBtns[i].getBoundingClientRect();
-          if (clientY < r.top + r.height / 2) {
-            insertIndex = i;
-            indicatorY = r.top - 1;
-            break;
+          : probeY;
+        if (otherBtns.length > 0) {
+          if (insertIndex <= 0) {
+            indicatorY = otherBtns[0].getBoundingClientRect().top - 2;
+          } else if (insertIndex >= otherBtns.length) {
+            indicatorY = otherBtns[otherBtns.length - 1].getBoundingClientRect().bottom + 1;
+          } else {
+            const prevRect = otherBtns[insertIndex - 1].getBoundingClientRect();
+            const nextRect = otherBtns[insertIndex].getBoundingClientRect();
+            indicatorY = (prevRect.bottom + nextRect.top) / 2;
           }
-        }
-        if (zoneBtns.length > 0 && insertIndex === zoneBtns.length) {
-          indicatorY = zoneBtns[zoneBtns.length - 1].getBoundingClientRect().bottom + 1;
         }
 
         return {
           kind: 'utility',
           targetTop,
           insertIndex,
+          isNoOp,
           indicatorLeft: railRect.left + 10,
           indicatorWidth: railRect.width - 20,
           indicatorY,
@@ -3302,40 +3492,57 @@
     }
 
     function commitRailDrop(drag, dropTarget) {
-      if (!dropTarget) return;
+      if (!dropTarget || dropTarget.isNoOp) {
+        if (pendingRailRenderAfterDrag) {
+          pendingRailRenderAfterDrag = false;
+          renderProjectRail();
+        }
+        return;
+      }
 
       if (drag.kind === 'project' && dropTarget.kind === 'project') {
-        const pinnedValues = (drag.pinnedTierValues || []).filter((v) => v !== drag.value);
-        const unpinnedValues = (drag.unpinnedTierValues || []).filter((v) => v !== drag.value);
-        const targetArr = dropTarget.targetPinned ? pinnedValues : unpinnedValues;
-
-        // Adjust insertIndex if moving downward within the same tier after removing self
-        const origTier = drag.pinned ? drag.pinnedTierValues || [] : drag.unpinnedTierValues || [];
-        const origIdx = origTier.indexOf(drag.value);
-        let adjIdx = dropTarget.insertIndex;
-        if (drag.pinned === dropTarget.targetPinned && origIdx >= 0 && origIdx < adjIdx) {
-          adjIdx -= 1;
-        }
-        adjIdx = Math.max(0, Math.min(targetArr.length, adjIdx));
-        targetArr.splice(adjIdx, 0, drag.value);
-
-        if (dropTarget.targetPinned !== drag.pinned) {
-          optimisticPinMap.set(drag.value, {
-            pinned: dropTarget.targetPinned,
-            until: Date.now() + 2200,
-          });
-          const bridge = window.__t3mProjectRailBridge;
-          if (bridge && typeof bridge.setProjectPinned === 'function') {
-            bridge.setProjectPinned(drag.value, dropTarget.targetPinned);
+        const nextPinned = Boolean(dropTarget.targetPinned);
+        if (nextPinned !== Boolean(drag.pinned)) {
+          if (!setOptimisticProjectPinned(drag.value, nextPinned)) {
+            if (pendingRailRenderAfterDrag) {
+              pendingRailRenderAfterDrag = false;
+              renderProjectRail();
+            }
+            return;
           }
         }
 
-        const combinedNew = [...pinnedValues, ...unpinnedValues];
-        const existingRest = loadRailOrder().filter((v) => !combinedNew.includes(v));
-        saveRailOrder([...combinedNew, ...existingRest]);
-        window.dispatchEvent(new CustomEvent('t3m:rail-order-updated'));
+        const live = readCurrentRailTierValues();
+        const pinnedValues = (live ? live.pinned : drag.pinnedTierValues || []).filter(
+          (v) => v !== drag.value
+        );
+        const unpinnedValues = (live ? live.unpinned : drag.unpinnedTierValues || []).filter(
+          (v) => v !== drag.value
+        );
+        const targetArr = nextPinned ? pinnedValues : unpinnedValues;
+        const clampedIdx = Math.max(0, Math.min(targetArr.length, dropTarget.insertIndex));
+        targetArr.splice(clampedIdx, 0, drag.value);
+
+        persistCanonicalProjectOrder(pinnedValues, unpinnedValues);
+        pendingRailRenderAfterDrag = false;
         lastRailSignature = '';
         renderProjectRail();
+
+        const scrollBox = document.querySelector('#t3-project-rail .t3-rail-scroll');
+        if (scrollBox) {
+          const landedBtn = [
+            ...scrollBox.querySelectorAll('button.t3-rail-btn[data-rail-kind="project"]'),
+          ].find((b) => b.getAttribute('data-rail-value') === drag.value);
+          if (landedBtn) {
+            const bRect = landedBtn.getBoundingClientRect();
+            const sRect = scrollBox.getBoundingClientRect();
+            if (bRect.top < sRect.top + 2) {
+              scrollBox.scrollTop = Math.max(0, scrollBox.scrollTop - Math.ceil(sRect.top + 4 - bRect.top));
+            } else if (bRect.bottom > sRect.bottom - 2) {
+              scrollBox.scrollTop += Math.ceil(bRect.bottom - (sRect.bottom - 4));
+            }
+          }
+        }
         return;
       }
 
@@ -3345,26 +3552,38 @@
         const topVals = curOrder.filter((v) => curTopSet.has(v) && v !== drag.value);
         const botVals = curOrder.filter((v) => !curTopSet.has(v) && v !== drag.value);
         const targetArr = dropTarget.targetTop ? topVals : botVals;
-
-        const origTier = drag.isAtTop
-          ? curOrder.filter((v) => curTopSet.has(v))
-          : curOrder.filter((v) => !curTopSet.has(v));
-        const origIdx = origTier.indexOf(drag.value);
-        let adjIdx = dropTarget.insertIndex;
-        if (drag.isAtTop === dropTarget.targetTop && origIdx >= 0 && origIdx < adjIdx) {
-          adjIdx -= 1;
-        }
-        adjIdx = Math.max(0, Math.min(targetArr.length, adjIdx));
-        targetArr.splice(adjIdx, 0, drag.value);
+        const clampedIdx = Math.max(0, Math.min(targetArr.length, dropTarget.insertIndex));
+        targetArr.splice(clampedIdx, 0, drag.value);
 
         if (dropTarget.targetTop) curTopSet.add(drag.value);
         else curTopSet.delete(drag.value);
 
         saveUtilityTopSet(curTopSet);
         saveUtilityOrder([...topVals, ...botVals]);
+        pendingRailRenderAfterDrag = false;
         lastRailSignature = '';
         renderProjectRail();
       }
+    }
+
+    function updateRailDragOverlay(drag) {
+      if (!drag || !drag.started) return null;
+      const ghost = document.getElementById('t3-rail-drag-ghost');
+      if (ghost) {
+        ghost.style.top = `${Math.round(drag.lastY - drag.offsetY)}px`;
+      }
+      const target = computeRailDropTarget(drag, drag.lastY);
+      drag.dropTarget = target;
+      const line = ensureDragOverlays();
+      if (target && !target.isNoOp) {
+        line.style.left = `${Math.round(target.indicatorLeft)}px`;
+        line.style.width = `${Math.round(target.indicatorWidth)}px`;
+        line.style.top = `${Math.round(target.indicatorY)}px`;
+        line.setAttribute('data-visible', '1');
+      } else {
+        line.setAttribute('data-visible', '0');
+      }
+      return target;
     }
 
     function attachRailDragBehavior(btn, dragMeta) {
@@ -3383,6 +3602,7 @@
           startX: e.clientX,
           startY: e.clientY,
           lastY: e.clientY,
+          height: rect.height || 54,
           offsetY: e.clientY - rect.top,
           railLeft: rect.left,
           started: false,
@@ -3398,17 +3618,33 @@
             if (scrollBox) {
               const sr = scrollBox.getBoundingClientRect();
               const edge = 28;
+              const prevTop = scrollBox.scrollTop;
               if (drag.lastY < sr.top + edge && scrollBox.scrollTop > 0) {
-                scrollBox.scrollTop -= Math.ceil(((sr.top + edge - drag.lastY) / edge) * 7);
+                scrollBox.scrollTop = Math.max(
+                  0,
+                  scrollBox.scrollTop - Math.ceil(((sr.top + edge - drag.lastY) / edge) * 7)
+                );
               } else if (
                 drag.lastY > sr.bottom - edge &&
                 scrollBox.scrollTop < scrollBox.scrollHeight - scrollBox.clientHeight
               ) {
-                scrollBox.scrollTop += Math.ceil(((drag.lastY - (sr.bottom - edge)) / edge) * 7);
+                scrollBox.scrollTop = Math.min(
+                  scrollBox.scrollHeight - scrollBox.clientHeight,
+                  scrollBox.scrollTop + Math.ceil(((drag.lastY - (sr.bottom - edge)) / edge) * 7)
+                );
+              }
+              if (scrollBox.scrollTop !== prevTop) {
+                updateRailDragOverlay(drag);
               }
             }
           }
           drag.scrollRaf = requestAnimationFrame(tickAutoScroll);
+        };
+
+        const onScrollWhileDragging = () => {
+          if (activeRailDrag === drag && drag.started) {
+            updateRailDragOverlay(drag);
+          }
         };
 
         const onMove = (ev) => {
@@ -3429,6 +3665,7 @@
 
             const ghost = btn.cloneNode(true);
             ghost.id = 't3-rail-drag-ghost';
+            ghost.setAttribute('data-quota-ui-managed', 'true');
             ghost.removeAttribute('data-dragging');
             ghost.style.left = `${Math.round(drag.railLeft)}px`;
             ghost.style.top = `${Math.round(ev.clientY - drag.offsetY)}px`;
@@ -3437,28 +3674,35 @@
           }
 
           ev.preventDefault();
-          const ghost = document.getElementById('t3-rail-drag-ghost');
-          if (ghost) {
-            ghost.style.top = `${Math.round(ev.clientY - drag.offsetY)}px`;
-          }
-          const target = computeRailDropTarget(drag, ev.clientY);
-          drag.dropTarget = target;
-          const line = ensureDragOverlays();
-          if (target) {
-            line.style.left = `${Math.round(target.indicatorLeft)}px`;
-            line.style.width = `${Math.round(target.indicatorWidth)}px`;
-            line.style.top = `${Math.round(target.indicatorY)}px`;
-            line.setAttribute('data-visible', '1');
-          } else {
-            line.setAttribute('data-visible', '0');
+          updateRailDragOverlay(drag);
+        };
+
+        const detachListeners = () => {
+          window.removeEventListener('pointermove', onMove, true);
+          window.removeEventListener('pointerup', onEnd, true);
+          window.removeEventListener('pointercancel', onEnd, true);
+          window.removeEventListener('scroll', onScrollWhileDragging, true);
+          window.removeEventListener('blur', onWindowBlur);
+        };
+
+        const onWindowBlur = () => {
+          if (activeRailDrag !== drag) return;
+          detachListeners();
+          const wasStarted = drag.started;
+          cleanupRailDragVisuals();
+          if (wasStarted || pendingRailRenderAfterDrag) {
+            pendingRailRenderAfterDrag = false;
+            lastRailSignature = '';
+            renderProjectRail();
           }
         };
 
         const onEnd = (ev) => {
           if (ev.pointerId !== drag.pointerId) return;
-          window.removeEventListener('pointermove', onMove, true);
-          window.removeEventListener('pointerup', onEnd, true);
-          window.removeEventListener('pointercancel', onEnd, true);
+          detachListeners();
+          if (Number.isFinite(ev.clientY)) {
+            drag.lastY = ev.clientY;
+          }
           try {
             if (btn.hasPointerCapture?.(ev.pointerId)) {
               btn.releasePointerCapture(ev.pointerId);
@@ -3466,7 +3710,10 @@
           } catch {}
 
           const wasStarted = drag.started;
-          const finalTarget = drag.dropTarget;
+          const finalTarget =
+            wasStarted && ev.type === 'pointerup'
+              ? computeRailDropTarget(drag, drag.lastY)
+              : null;
           cleanupRailDragVisuals();
 
           if (wasStarted) {
@@ -3474,15 +3721,21 @@
             if (ev.type === 'pointerup' && finalTarget) {
               commitRailDrop(drag, finalTarget);
             } else {
+              pendingRailRenderAfterDrag = false;
               lastRailSignature = '';
               renderProjectRail();
             }
+          } else if (pendingRailRenderAfterDrag) {
+            pendingRailRenderAfterDrag = false;
+            renderProjectRail();
           }
         };
 
         window.addEventListener('pointermove', onMove, true);
         window.addEventListener('pointerup', onEnd, true);
         window.addEventListener('pointercancel', onEnd, true);
+        window.addEventListener('scroll', onScrollWhileDragging, true);
+        window.addEventListener('blur', onWindowBlur);
       });
     }
 
@@ -3658,7 +3911,10 @@
     }
 
     function renderProjectRail() {
-      if (activeRailDrag && activeRailDrag.started) return;
+      if (activeRailDrag) {
+        pendingRailRenderAfterDrag = true;
+        return;
+      }
       const ctx = findSidebarState();
       if (!ctx) {
         unmountRailCleanly();
@@ -3690,12 +3946,17 @@
 
       const stats = computeProjectStats(projects, threads);
       const completedCount = completedHistory.length;
+      const bridge = window.__t3mProjectRailBridge;
 
       const rawEnriched = projectItems.map((it) => {
         const rec = matchProjectRecord(it, projects);
         const st = (rec?.id && stats.byProjectId.get(rec.id)) || { active: 0, running: 0 };
         const rawPinned = Boolean(it.pinned ?? rec?.pinned ?? rec?.pinnedAt);
         const pinned = isItemEffectivelyPinned(it.value, rawPinned);
+        const canPin =
+          bridge && typeof bridge.canPinProject === 'function'
+            ? Boolean(bridge.canPinProject(it.value))
+            : true;
         const iconObj = rec?.projectIcon || null;
         const sem = resolveSemanticProjectIcon(it.label);
         const explicitLucide = iconObj?.kind === 'lucide' && iconObj.name ? iconObj.name : null;
@@ -3719,6 +3980,7 @@
           label: it.label,
           shortLabel: shortRailLabel(it.label),
           pinned,
+          canPin,
           colorHex,
           iconKey: chosenIconName || `mono:${monogram}`,
           iconSvg,
@@ -3747,6 +4009,7 @@
           e.value,
           e.label,
           e.pinned ? 1 : 0,
+          e.canPin ? 1 : 0,
           e.colorHex,
           e.iconKey,
           e.activeCount,
@@ -3794,16 +4057,39 @@
       }
       sidebar.setAttribute('data-rail-mounted', '1');
 
-      const prevScrollTop = rail.querySelector('.t3-rail-scroll')?.scrollTop || 0;
+      let dragCap = rail.querySelector('.t3-rail-drag-cap');
+      let topBox = rail.querySelector('.t3-rail-top');
+      let scrollBox = rail.querySelector('.t3-rail-scroll');
+      let bottomBox = rail.querySelector('.t3-rail-bottom');
+
+      const prevScrollTop = scrollBox ? scrollBox.scrollTop || 0 : 0;
       const exportPopOpen =
         document.getElementById('t3-export-popover')?.getAttribute('data-open') === '1';
-      rail.innerHTML = '';
 
-      if (IS_ELECTRON) {
-        const dragCap = document.createElement('div');
+      if (!topBox || !scrollBox || !bottomBox) {
+        rail.innerHTML = '';
+        if (IS_ELECTRON) {
+          dragCap = document.createElement('div');
+          dragCap.className = 't3-rail-drag-cap';
+          dragCap.setAttribute('aria-hidden', 'true');
+          rail.appendChild(dragCap);
+        }
+        topBox = document.createElement('div');
+        topBox.className = 't3-rail-top';
+        scrollBox = document.createElement('div');
+        scrollBox.className = 't3-rail-scroll';
+        scrollBox.setAttribute('role', 'tablist');
+        scrollBox.setAttribute('aria-orientation', 'vertical');
+        bottomBox = document.createElement('div');
+        bottomBox.className = 't3-rail-bottom';
+        rail.appendChild(topBox);
+        rail.appendChild(scrollBox);
+        rail.appendChild(bottomBox);
+      } else if (IS_ELECTRON && !dragCap) {
+        dragCap = document.createElement('div');
         dragCap.className = 't3-rail-drag-cap';
         dragCap.setAttribute('aria-hidden', 'true');
-        rail.appendChild(dragCap);
+        rail.prepend(dragCap);
       }
 
       const utilitySpecs = {
@@ -3889,8 +4175,7 @@
       const bottomUtilityValues = utilityOrder.filter((id) => !utilityTopSet.has(id));
 
       // 1. Top sticky "所有项目" (+ any top-pinned utility actions)
-      const topBox = document.createElement('div');
-      topBox.className = 't3-rail-top';
+      const topNodes = [];
       const allSelected = selectedSet.has('all');
       const allStatusText =
         stats.totalRunning > 0
@@ -3898,7 +4183,7 @@
           : stats.totalActive > 0
             ? `${stats.totalActive} 个活跃会话`
             : '全部项目';
-      topBox.appendChild(
+      topNodes.push(
         createRailButton({
           value: 'all',
           label: '所有项目',
@@ -3927,19 +4212,14 @@
           onContextMenu: (e) => openUtilityContextMenu(e, spec, topUtilityValues, true),
         });
         if (id === '__export__' && exportPopOpen) btn.setAttribute('data-popover-open', '1');
-        topBox.appendChild(btn);
+        topNodes.push(btn);
       }
       const topDiv = document.createElement('div');
       topDiv.className = 't3-rail-divider';
-      topBox.appendChild(topDiv);
-      rail.appendChild(topBox);
+      topNodes.push(topDiv);
 
       // 2. Scrollable project list
-      const scrollBox = document.createElement('div');
-      scrollBox.className = 't3-rail-scroll';
-      scrollBox.setAttribute('role', 'tablist');
-      scrollBox.setAttribute('aria-orientation', 'vertical');
-
+      const scrollNodes = [];
       let sawPinned = false;
       let insertedUnpinnedDivider = false;
 
@@ -3950,7 +4230,7 @@
           insertedUnpinnedDivider = true;
           const div = document.createElement('div');
           div.className = 't3-rail-divider';
-          scrollBox.appendChild(div);
+          scrollNodes.push(div);
         }
 
         const subParts = [];
@@ -3960,7 +4240,7 @@
         subParts.push('支持拖动排序 · 右键可置顶或导出文件夹');
 
         const tierForItem = item.pinned ? pinnedTier : unpinnedTier;
-        scrollBox.appendChild(
+        scrollNodes.push(
           createRailButton({
             value: item.value,
             label: item.label,
@@ -3979,6 +4259,7 @@
               kind: 'project',
               value: item.value,
               pinned: item.pinned,
+              canPin: item.canPin,
               pinnedTierValues,
               unpinnedTierValues,
             },
@@ -3988,12 +4269,8 @@
         );
       }
 
-      rail.appendChild(scrollBox);
-      if (prevScrollTop > 0) scrollBox.scrollTop = prevScrollTop;
-
       // 3. Bottom sticky utility actions + compact locked bottommost 工作流 quick hub
-      const bottomBox = document.createElement('div');
-      bottomBox.className = 't3-rail-bottom';
+      const bottomNodes = [];
       for (const id of bottomUtilityValues) {
         const spec = utilitySpecs[id];
         if (!spec) continue;
@@ -4003,13 +4280,13 @@
           onContextMenu: (e) => openUtilityContextMenu(e, spec, bottomUtilityValues, false),
         });
         if (id === '__export__' && exportPopOpen) btn.setAttribute('data-popover-open', '1');
-        bottomBox.appendChild(btn);
+        bottomNodes.push(btn);
       }
       if (bottomUtilityValues.length > 0) {
         const wfDiv = document.createElement('div');
         wfDiv.className = 't3-rail-divider t3-rail-divider--tight';
         wfDiv.setAttribute('aria-hidden', 'true');
-        bottomBox.appendChild(wfDiv);
+        bottomNodes.push(wfDiv);
       }
       const wfTipSub =
         wfSummary.activeCount > 0
@@ -4045,8 +4322,14 @@
         },
       });
       if (wfSummary.open) wfBtn.setAttribute('data-popover-open', '1');
-      bottomBox.appendChild(wfBtn);
-      rail.appendChild(bottomBox);
+      bottomNodes.push(wfBtn);
+
+      topBox.replaceChildren(...topNodes);
+      bottomBox.replaceChildren(...bottomNodes);
+      scrollBox.replaceChildren(...scrollNodes);
+      if (prevScrollTop > 0) {
+        scrollBox.scrollTop = prevScrollTop;
+      }
     }
 
     function renderAll() {
@@ -4134,7 +4417,20 @@
       });
     };
 
-    const obs = new MutationObserver(schedule);
+    const isManagedMutationTarget = (node) => {
+      if (!node) return false;
+      const el = node.nodeType === 1 ? node : node.parentElement;
+      return Boolean(el && typeof el.closest === 'function' && el.closest('[data-quota-ui-managed="true"]'));
+    };
+
+    const obs = new MutationObserver((records) => {
+      for (let i = 0; i < records.length; i++) {
+        if (!isManagedMutationTarget(records[i].target)) {
+          schedule();
+          return;
+        }
+      }
+    });
     obs.observe(document.documentElement, { childList: true, subtree: true });
     renderAll();
     const initTimer = setTimeout(() => {
@@ -4178,6 +4474,16 @@
       }
       if (!ev || !ev.key || ev.key === 't3m:ack-attention:v1') {
         checkTaskTransitions();
+      }
+      if (
+        !ev ||
+        !ev.key ||
+        ev.key === RAIL_ORDER_KEY ||
+        ev.key === RAIL_UTILITY_ORDER_KEY ||
+        ev.key === RAIL_UTILITY_TOP_SET_KEY
+      ) {
+        lastRailSignature = '';
+        renderProjectRail();
       }
     };
     document.addEventListener('visibilitychange', onVisChange);

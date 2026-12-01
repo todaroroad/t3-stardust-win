@@ -153,6 +153,11 @@ export const StardustSidebarCategoryModals = memo(function StardustSidebarCatego
   );
 
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverSlot, setDragOverSlot] = useState<{
+    readonly idx: number;
+    readonly after: boolean;
+  } | null>(null);
+  const [dragArmedId, setDragArmedId] = useState<string | null>(null);
   const [keywordInputs, setKeywordInputs] = useState<Record<string, string>>({});
   const [suggestBusy, setSuggestBusy] = useState(false);
   const [suggestError, setSuggestError] = useState<string | null>(null);
@@ -260,6 +265,14 @@ export const StardustSidebarCategoryModals = memo(function StardustSidebarCatego
     if (!picked) return;
     copy.splice(toIdx, 0, picked);
     saveCategories(copy);
+  };
+
+  const dropCategoryAtSlot = (fromIdx: number, slot: { readonly idx: number; readonly after: boolean }) => {
+    if (fromIdx < 0 || fromIdx >= editableCategories.length) return;
+    const rawInsertBefore = slot.after ? slot.idx + 1 : slot.idx;
+    const targetIdx = fromIdx < rawInsertBefore ? rawInsertBefore - 1 : rawInsertBefore;
+    if (targetIdx === fromIdx || targetIdx < 0 || targetIdx >= editableCategories.length) return;
+    moveCategory(fromIdx, targetIdx);
   };
 
   const deleteCategory = (id: string) => {
@@ -494,27 +507,77 @@ export const StardustSidebarCategoryModals = memo(function StardustSidebarCatego
                   <div className="divide-y divide-border/60 rounded-xl border border-border/75 bg-card/35">
                     {editableCategories.map((cat, idx) => {
                       const count = countsByCategory.get(cat.id) ?? 0;
+                      const showDropBefore =
+                        dragIndex !== null &&
+                        dragOverSlot?.idx === idx &&
+                        !dragOverSlot.after &&
+                        dragIndex !== idx &&
+                        dragIndex !== idx - 1;
+                      const showDropAfter =
+                        dragIndex !== null &&
+                        dragOverSlot?.idx === idx &&
+                        dragOverSlot.after &&
+                        dragIndex !== idx &&
+                        dragIndex !== idx + 1;
                       return (
                         <div
                           key={cat.id}
-                          draggable
-                          onDragStart={() => setDragIndex(idx)}
-                          onDragOver={(e) => e.preventDefault()}
-                          onDrop={() => {
-                            if (dragIndex !== null && dragIndex !== idx) {
-                              moveCategory(dragIndex, idx);
+                          draggable={dragArmedId === cat.id}
+                          onDragStart={(e) => {
+                            const targetEl = e.target as HTMLElement | null;
+                            if (targetEl?.closest("input, textarea, button, select")) {
+                              e.preventDefault();
+                              setDragArmedId(null);
+                              return;
+                            }
+                            setDragIndex(idx);
+                            setDragOverSlot(null);
+                            try {
+                              e.dataTransfer.effectAllowed = "move";
+                            } catch {}
+                          }}
+                          onDragOver={(e) => {
+                            if (dragIndex === null) return;
+                            e.preventDefault();
+                            const r = e.currentTarget.getBoundingClientRect();
+                            const after = e.clientY >= r.top + r.height / 2;
+                            setDragOverSlot((prev) =>
+                              prev?.idx === idx && prev.after === after ? prev : { idx, after },
+                            );
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            if (dragIndex !== null) {
+                              const r = e.currentTarget.getBoundingClientRect();
+                              const slot =
+                                dragOverSlot?.idx === idx
+                                  ? dragOverSlot
+                                  : { idx, after: e.clientY >= r.top + r.height / 2 };
+                              dropCategoryAtSlot(dragIndex, slot);
                             }
                             setDragIndex(null);
+                            setDragOverSlot(null);
+                            setDragArmedId(null);
                           }}
-                          onDragEnd={() => setDragIndex(null)}
+                          onDragEnd={() => {
+                            setDragIndex(null);
+                            setDragOverSlot(null);
+                            setDragArmedId(null);
+                          }}
                           className={cn(
-                            "flex flex-wrap items-start gap-3 px-3.5 py-3 transition-colors sm:flex-nowrap",
-                            dragIndex === idx && "bg-muted/45 opacity-75",
+                            "relative flex flex-wrap items-start gap-3 px-3.5 py-3 transition-colors sm:flex-nowrap",
+                            dragIndex === idx && "bg-muted/45 opacity-65",
+                            showDropBefore && "shadow-[inset_0_2px_0_0_var(--primary)]",
+                            showDropAfter && "shadow-[inset_0_-2px_0_0_var(--primary)]",
                           )}
                         >
                           <div className="flex shrink-0 items-center gap-2 pt-1">
                             <span
                               title="拖动排序"
+                              onPointerDown={() => setDragArmedId(cat.id)}
+                              onPointerUp={() => {
+                                if (dragIndex === null) setDragArmedId(null);
+                              }}
                               className="cursor-grab text-muted-foreground/65 hover:text-foreground active:cursor-grabbing"
                             >
                               <GripVerticalIcon className="size-4" />
