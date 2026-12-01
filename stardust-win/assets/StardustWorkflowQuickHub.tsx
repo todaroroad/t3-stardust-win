@@ -30,6 +30,8 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import {
   ArrowUpRightIcon,
   ChevronRightIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
   ClockIcon,
   FileCode2Icon,
   FolderIcon,
@@ -70,6 +72,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 const WORKFLOW_HUB_STATE_EVENT = "t3m:workflow-hub-state";
+const QUICK_HUB_HEIGHT_PX = 560;
 const QUICK_DROPDOWN_MAX_RESULTS = 5;
 const FULL_PAGE_MAX_RESULTS = 50;
 
@@ -133,8 +136,10 @@ function computeHubAnchorPosition(anchorEl?: HTMLElement | null): { left: number
     return { left: 78, bottom: 12 };
   }
   const rect = el.getBoundingClientRect();
+  const effectiveHeight = Math.min(QUICK_HUB_HEIGHT_PX, Math.max(240, window.innerHeight - 24));
+  const maxBottom = Math.max(12, window.innerHeight - effectiveHeight - 12);
   const left = Math.max(12, Math.min(window.innerWidth - 360, Math.round(rect.right + 10)));
-  const bottom = Math.max(12, Math.round(window.innerHeight - rect.bottom));
+  const bottom = Math.max(12, Math.min(maxBottom, Math.round(window.innerHeight - rect.bottom)));
   return { left, bottom };
 }
 
@@ -720,12 +725,27 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
     }
   };
 
-  const statusBadge =
-    task.lastRunStatus === "running" ? (
-      <span className="inline-flex items-center rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
-        运行中
-      </span>
-    ) : !task.enabled ? (
+  const isTaskCurrentlyRunning =
+    task.lastRunStatus === "running" ||
+    visibleRecords.some((r) => r.status === "running") ||
+    Boolean(
+      boundShell &&
+        (boundShell.latestRun?.status === "running" ||
+          boundShell.latestRun?.status === "starting" ||
+          boundShell.runtime?.activeRunId != null),
+    ) ||
+    Boolean(
+      spawnedThreads[0] &&
+        (spawnedThreads[0].latestRun?.status === "running" ||
+          spawnedThreads[0].latestRun?.status === "starting" ||
+          spawnedThreads[0].runtime?.activeRunId != null),
+    );
+
+  const statusBadge = isTaskCurrentlyRunning ? (
+    <span className="inline-flex items-center rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
+      运行中
+    </span>
+  ) : !task.enabled ? (
       <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
         已暂停
       </span>
@@ -1150,6 +1170,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
   const [activeTab, setActiveTab] = useState<QuickHubTab>("all");
   const [query, setQuery] = useState("");
   const [expandedTaskKeys, setExpandedTaskKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const didInitialExpandRef = useRef(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const prevPathnameRef = useRef(pathname);
 
@@ -1194,16 +1215,17 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
     }
   }, [pathname]);
 
-  // Auto-expand the first scheduled task when opening if none expanded yet
+  // Auto-expand the first scheduled task once when first opened; never re-trigger when user collapses all
   useEffect(() => {
     if (!posState.open) return;
-    if (expandedTaskKeys.size === 0 && scheduledTaskItems.length > 0) {
+    if (!didInitialExpandRef.current && scheduledTaskItems.length > 0) {
+      didInitialExpandRef.current = true;
       const first = scheduledTaskItems[0];
       if (first) {
         setExpandedTaskKeys(new Set([`${first.environmentId}:${first.task.id}`]));
       }
     }
-  }, [expandedTaskKeys.size, posState.open, scheduledTaskItems]);
+  }, [posState.open, scheduledTaskItems]);
 
   // Outside click & Escape dismissal
   useEffect(() => {
@@ -1269,6 +1291,27 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
   const showRuns = activeTab === "all" || activeTab === "runs";
   const showDefs = activeTab === "all" || activeTab === "defs";
 
+  const filteredTaskKeys = filteredTasks.map((it) => `${it.environmentId}:${it.task.id}`);
+  const expandedFilteredCount = filteredTaskKeys.filter((k) => expandedTaskKeys.has(k)).length;
+  const allFilteredExpanded =
+    filteredTaskKeys.length > 0 && expandedFilteredCount === filteredTaskKeys.length;
+  const noneFilteredExpanded = expandedFilteredCount === 0;
+
+  const expandAllFilteredTasks = () => {
+    setExpandedTaskKeys((prev) => new Set([...prev, ...filteredTaskKeys]));
+  };
+
+  const collapseAllFilteredTasks = () => {
+    const removeSet = new Set(filteredTaskKeys);
+    setExpandedTaskKeys((prev) => {
+      const next = new Set<string>();
+      for (const k of prev) {
+        if (!removeSet.has(k)) next.add(k);
+      }
+      return next;
+    });
+  };
+
   const toggleTaskAccordion = (scopedKey: string) => {
     setExpandedTaskKeys((prev) => {
       const next = new Set(prev);
@@ -1311,7 +1354,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
         left: `${posState.left}px`,
         bottom: `${posState.bottom}px`,
       }}
-      className="fixed z-[90] flex max-h-[min(600px,calc(100vh-24px))] w-[min(560px,calc(100vw-92px))] flex-col overflow-hidden rounded-xl border border-border/85 bg-popover text-popover-foreground shadow-2xl [-webkit-app-region:no-drag]"
+      className="fixed z-[90] flex h-[min(560px,calc(100vh-24px))] w-[min(560px,calc(100vw-92px))] flex-col overflow-hidden rounded-xl border border-border/85 bg-popover text-popover-foreground shadow-2xl [-webkit-app-region:no-drag]"
     >
       {/* Top Header */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/65 px-3.5 py-2.5">
@@ -1416,12 +1459,32 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
         {showTasks && filteredTasks.length > 0 ? (
           <div className="flex flex-col gap-2">
-            {activeTab === "all" && (filteredRuns.length > 0 || filteredDefs.length > 0) ? (
-              <div className="flex items-center gap-1.5 px-1 text-[11px] font-semibold text-muted-foreground">
-                <ClockIcon className="size-3" />
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+                <ClockIcon className="size-3" aria-hidden />
                 <span>定时任务与最近 {QUICK_DROPDOWN_MAX_RESULTS} 次执行结果</span>
               </div>
-            ) : null}
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={allFilteredExpanded}
+                  onClick={expandAllFilteredTasks}
+                  className="inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-35"
+                >
+                  <ChevronsUpDownIcon className="size-3" aria-hidden />
+                  <span>全部展开</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={noneFilteredExpanded}
+                  onClick={collapseAllFilteredTasks}
+                  className="inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-35"
+                >
+                  <ChevronsDownUpIcon className="size-3" aria-hidden />
+                  <span>全部收起</span>
+                </button>
+              </div>
+            </div>
             {filteredTasks.map((entry) => {
               const key = `${entry.environmentId}:${entry.task.id}`;
               return (
@@ -1644,18 +1707,21 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
   const [query, setQuery] = useState("");
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const lastAutoFocusedTaskRef = useRef<string | undefined>(undefined);
+  const initializedScopeRef = useRef<string | null>(null);
+  const scopeToken = projectFilter ?? "__all__";
 
   const scopedTasks = useMemo(
     () => scheduledTaskItems.filter((it) => matchesProjectFilter(it, projectFilter)),
     [projectFilter, scheduledTaskItems],
   );
 
-  // Auto-expand focused task (or first task in the project) when landing on full page
+  // Auto-expand focused task (or first task once per project scope); never re-trigger when user collapses all
   useEffect(() => {
     if (focusedTaskId && lastAutoFocusedTaskRef.current !== focusedTaskId) {
       const hit = scopedTasks.find((it) => it.task.id === focusedTaskId);
       if (hit) {
         lastAutoFocusedTaskRef.current = focusedTaskId;
+        initializedScopeRef.current = scopeToken;
         const key = `${hit.environmentId}:${hit.task.id}`;
         setExpandedKeys((prev) => new Set([...prev, key]));
         requestAnimationFrame(() => {
@@ -1665,13 +1731,14 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
         return;
       }
     }
-    if (expandedKeys.size === 0 && scopedTasks.length > 0) {
+    if (initializedScopeRef.current !== scopeToken && scopedTasks.length > 0) {
+      initializedScopeRef.current = scopeToken;
       const first = scopedTasks[0];
       if (first) {
         setExpandedKeys(new Set([`${first.environmentId}:${first.task.id}`]));
       }
     }
-  }, [expandedKeys.size, focusedTaskId, scopedTasks]);
+  }, [focusedTaskId, scopeToken, scopedTasks]);
 
   const trimmedQuery = query.trim().toLocaleLowerCase();
   const visibleTasks = scopedTasks.filter((it) => {
@@ -1715,6 +1782,27 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
     }
     return opts;
   }, [projectFilter, projectGroups, scheduledTaskItems]);
+
+  const visibleTaskKeys = visibleTasks.map((it) => `${it.environmentId}:${it.task.id}`);
+  const expandedVisibleCount = visibleTaskKeys.filter((k) => expandedKeys.has(k)).length;
+  const allVisibleExpanded =
+    visibleTaskKeys.length > 0 && expandedVisibleCount === visibleTaskKeys.length;
+  const noneVisibleExpanded = expandedVisibleCount === 0;
+
+  const expandAllVisible = () => {
+    setExpandedKeys((prev) => new Set([...prev, ...visibleTaskKeys]));
+  };
+
+  const collapseAllVisible = () => {
+    const removeSet = new Set(visibleTaskKeys);
+    setExpandedKeys((prev) => {
+      const next = new Set<string>();
+      for (const k of prev) {
+        if (!removeSet.has(k)) next.add(k);
+      }
+      return next;
+    });
+  };
 
   const toggleExpand = (key: string) => {
     setExpandedKeys((prev) => {
@@ -1764,7 +1852,29 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {visibleTasks.length > 0 ? (
+              <div className="inline-flex items-center gap-1 rounded-md border border-border/75 bg-background/65 p-0.5">
+                <button
+                  type="button"
+                  disabled={allVisibleExpanded}
+                  onClick={expandAllVisible}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-xs px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-35"
+                >
+                  <ChevronsUpDownIcon className="size-3.5" aria-hidden />
+                  <span>全部展开</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={noneVisibleExpanded}
+                  onClick={collapseAllVisible}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-xs px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-35"
+                >
+                  <ChevronsDownUpIcon className="size-3.5" aria-hidden />
+                  <span>全部收起</span>
+                </button>
+              </div>
+            ) : null}
             <label className="flex h-8 min-w-[180px] items-center gap-1.5 rounded-md border border-border/80 bg-background/75 px-2.5 text-xs text-muted-foreground focus-within:border-primary/50 focus-within:text-foreground">
               <SearchIcon className="size-3.5 shrink-0" />
               <input
