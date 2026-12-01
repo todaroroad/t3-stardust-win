@@ -2,7 +2,7 @@ import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { FileCode2Icon } from "lucide-react";
+import { ClockIcon, FileCode2Icon, WorkflowIcon } from "lucide-react";
 import { lazy, Suspense, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
@@ -28,6 +28,10 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { WorkflowRunsView, WorkflowsEmpty } from "./WorkflowRunsView";
+import {
+  StardustScheduledTasksFullView,
+  useScheduledTasksTotalCount,
+} from "./StardustWorkflowQuickHub";
 import WorkflowPane from "./WorkflowPane";
 import {
   activeWorkflowPaneTab,
@@ -46,6 +50,9 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   /** Show the definition files instead of the runs: all of them, or `file` in the editor. */
   readonly definitions?: boolean;
   readonly file?: string;
+  readonly project?: string;
+  readonly section?: "scheduled" | "runs";
+  readonly task?: string;
 }
 
 export function WorkflowsPage() {
@@ -88,6 +95,14 @@ export function WorkflowsPage() {
       : null;
   const run = search.run === undefined ? {} : { run: search.run };
   const editing = search.definitions === true || search.file !== undefined;
+  const scheduledCount = useScheduledTasksTotalCount();
+  const showingScheduled =
+    !editing &&
+    (search.section === "scheduled" ||
+      (search.section === undefined &&
+        (search.project !== undefined ||
+          search.task !== undefined ||
+          (turnedOff && scheduledCount > 0))));
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);
@@ -122,7 +137,7 @@ export function WorkflowsPage() {
     go({ ...env, ...run, definitions: true, ...(file === null ? {} : { file }) });
   // What is open beside the run, which belongs to the run: picking another one closes it.
   const pane: WorkflowPaneState =
-    environmentId === null || editing || search.pane === undefined
+    environmentId === null || editing || showingScheduled || search.pane === undefined
       ? {}
       : search.tab === undefined
         ? { pane: search.pane }
@@ -242,6 +257,50 @@ export function WorkflowsPage() {
                 </SelectPopup>
               </Select>
             ) : null}
+            {editing ? null : (
+              <div
+                role="tablist"
+                aria-label="工作流与定时任务视图切换"
+                className="inline-flex items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={showingScheduled}
+                  onClick={() =>
+                    select({
+                      ...env,
+                      section: "scheduled",
+                      ...(search.project === undefined ? {} : { project: search.project }),
+                    })
+                  }
+                  className={cn(
+                    "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors",
+                    showingScheduled
+                      ? "bg-background font-semibold text-foreground shadow-2xs"
+                      : "font-medium text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <ClockIcon className="size-3.5" />
+                  <span>定时任务 ({scheduledCount})</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!showingScheduled}
+                  onClick={() => select({ ...env, ...run, section: "runs" })}
+                  className={cn(
+                    "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors",
+                    !showingScheduled
+                      ? "bg-background font-semibold text-foreground shadow-2xs"
+                      : "font-medium text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <WorkflowIcon className="size-3.5" />
+                  <span>工作流运行</span>
+                </button>
+              </div>
+            )}
             {search.file === undefined ? null : (
               <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />
             )}
@@ -269,6 +328,18 @@ export function WorkflowsPage() {
                 actions={fileActions}
               />
             </Suspense>
+          ) : showingScheduled ? (
+            <StardustScheduledTasksFullView
+              projectFilter={search.project}
+              focusedTaskId={search.task}
+              onChangeProjectFilter={(nextProject) =>
+                select({
+                  ...env,
+                  section: "scheduled",
+                  ...(nextProject === undefined ? {} : { project: nextProject }),
+                })
+              }
+            />
           ) : away !== null ? (
             <WorkflowsEmpty
               title={gt("{name} is not connected", { name: away })}

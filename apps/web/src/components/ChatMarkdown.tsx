@@ -209,6 +209,7 @@ import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
+import { MarkdownCarouselBlock } from "./chat/MarkdownCarouselBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
 import {
@@ -1881,9 +1882,23 @@ const CHAT_MARKDOWN_COMPONENTS = {
   },
   pre: function MarkdownPre({ node, children, ...props }) {
     const gt = useGT();
-    const { resolvedTheme, diffThemeName, expandMedia, isStreaming, onRunShellCommand } = use(
-      ChatMarkdownRendererContext,
-    );
+    const {
+      cwd,
+      diffThemeName,
+      environmentId,
+      expandMedia,
+      headingLevelOffset,
+      imageBaseDir,
+      isStreaming,
+      onRunShellCommand,
+      onUseArtifactTemplate,
+      resolvedTheme,
+      skills,
+      sourceControlMedia,
+      sourceControlMediaRepository,
+      threadRef,
+      workspaceMutationId,
+    } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const codeBlock = extractCodeBlock(children);
     if (!codeBlock) {
@@ -1913,6 +1928,34 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Suspense>
       </RenderErrorBoundary>
     );
+    if (language === "carousel") {
+      const streamingOpen = isStreaming && !isClosedCodeFence(node, text, codeBlock.code);
+      return (
+        <MarkdownCarouselBlock
+          code={codeBlock.code}
+          fenceTitle={fenceTitle}
+          isStreaming={streamingOpen}
+          fallbackCode={highlightedCode}
+          renderSlide={(slideMarkdown) => (
+            <ChatMarkdown
+              text={slideMarkdown}
+              cwd={cwd}
+              environmentId={environmentId ?? undefined}
+              threadRef={threadRef}
+              imageBaseDir={imageBaseDir}
+              workspaceMutationId={workspaceMutationId}
+              skills={skills}
+              onImageExpand={expandMedia}
+              onUseArtifactTemplate={onUseArtifactTemplate}
+              onRunShellCommand={!isStreaming ? onRunShellCommand : undefined}
+              sourceControlMedia={sourceControlMedia}
+              sourceControlMediaRepository={sourceControlMediaRepository}
+              headingLevelOffset={headingLevelOffset}
+            />
+          )}
+        />
+      );
+    }
     if (language === "mermaid") {
       return (
         <MarkdownMermaidCodeBlock

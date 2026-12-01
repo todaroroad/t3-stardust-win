@@ -3563,6 +3563,248 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
   assertIncludes(signInSrc, "const hideT3ConnectUi =", signInRel);
 }
 
+// ---------------------------------------------------------------------------
+// 10. Workflow Quick Hub (`StardustWorkflowQuickHub.tsx`), Project Full-Screen
+//     Scheduled Tasks View (`WorkflowsPage.tsx`), & `carousel` Code Fence (`MarkdownCarouselBlock.tsx`)
+// ---------------------------------------------------------------------------
+copyAsset(
+  "StardustWorkflowQuickHub.tsx",
+  "apps/web/src/components/workflows/StardustWorkflowQuickHub.tsx",
+);
+copyAsset(
+  "MarkdownCarouselBlock.tsx",
+  "apps/web/src/components/chat/MarkdownCarouselBlock.tsx",
+);
+
+// 10a. apps/web/src/components/Sidebar.tsx -> Mount StardustWorkflowQuickHubHost
+{
+  const rel = "apps/web/src/components/Sidebar.tsx";
+  let src = readText(rel);
+  if (!src.includes("StardustWorkflowQuickHubHost")) {
+    src = src.replace(
+      '} from "./chat/StardustThreadExport";',
+      '} from "./chat/StardustThreadExport";\nimport { StardustWorkflowQuickHubHost } from "./workflows/StardustWorkflowQuickHub";',
+    );
+    src = src.replace(
+      "      <StardustThreadExportDialogHost />\n    </SidebarFolderDrop>",
+      "      <StardustThreadExportDialogHost />\n      <StardustWorkflowQuickHubHost />\n    </SidebarFolderDrop>",
+    );
+    writeText(rel, src);
+  }
+  assertIncludes(src, "StardustWorkflowQuickHubHost", rel);
+}
+
+// 10b. apps/web/src/routes/_chat.workflows.tsx -> Project & Section Search Params
+{
+  const rel = "apps/web/src/routes/_chat.workflows.tsx";
+  let src = readText(rel);
+  if (!src.includes("raw.section === \"scheduled\"")) {
+    src = src.replace(
+      '    ...(typeof raw.file === "string" && raw.file ? { file: sliceParam(raw.file) } : {}),\n  }),',
+      `    ...(typeof raw.file === "string" && raw.file ? { file: sliceParam(raw.file) } : {}),
+    ...(typeof raw.project === "string" && raw.project ? { project: sliceParam(raw.project) } : {}),
+    ...(raw.section === "scheduled" || raw.section === "runs" ? { section: raw.section } : {}),
+    ...(typeof raw.task === "string" && raw.task ? { task: sliceParam(raw.task) } : {}),
+  }),`,
+    );
+    writeText(rel, src);
+  }
+  assertIncludes(src, 'raw.section === "scheduled"', rel);
+}
+
+// 10c. apps/web/src/components/workflows/WorkflowsPage.tsx -> Project-Scoped Scheduled Tasks Full View
+{
+  const rel = "apps/web/src/components/workflows/WorkflowsPage.tsx";
+  let src = readText(rel);
+  if (!src.includes("StardustScheduledTasksFullView")) {
+    src = src.replace(
+      'import { FileCode2Icon } from "lucide-react";',
+      'import { ClockIcon, FileCode2Icon, WorkflowIcon } from "lucide-react";',
+    );
+    src = src.replace(
+      'import { WorkflowRunsView, WorkflowsEmpty } from "./WorkflowRunsView";',
+      `import { WorkflowRunsView, WorkflowsEmpty } from "./WorkflowRunsView";\nimport {\n  StardustScheduledTasksFullView,\n  useScheduledTasksTotalCount,\n} from "./StardustWorkflowQuickHub";`,
+    );
+    src = src.replace(
+      "  readonly definitions?: boolean;\n  readonly file?: string;\n}",
+      "  readonly definitions?: boolean;\n  readonly file?: string;\n  readonly project?: string;\n  readonly section?: \"scheduled\" | \"runs\";\n  readonly task?: string;\n}",
+    );
+    src = src.replace(
+      "  const editing = search.definitions === true || search.file !== undefined;",
+      `  const editing = search.definitions === true || search.file !== undefined;
+  const scheduledCount = useScheduledTasksTotalCount();
+  const showingScheduled =
+    !editing &&
+    (search.section === "scheduled" ||
+      (search.section === undefined &&
+        (search.project !== undefined ||
+          search.task !== undefined ||
+          (turnedOff && scheduledCount > 0))));`,
+    );
+    src = src.replace(
+      "    environmentId === null || editing || search.pane === undefined",
+      "    environmentId === null || editing || showingScheduled || search.pane === undefined",
+    );
+    src = src.replace(
+      `            {search.file === undefined ? null : (\n              <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />\n            )}\n            {environmentId === null || editing ? null : (\n              <Button size="sm" variant="outline" onClick={() => openDefinitions(null)}>\n                <FileCode2Icon />\n                <T context="workflow definition files">Definitions</T>\n              </Button>\n            )}\n          </WorkspacePageHeader>\n          {editing && fileEnvironmentId !== null ? (\n            <Suspense\n              fallback={\n                <p className="p-6 text-sm text-muted-foreground" role="status">\n                  <T>Loading the editor…</T>\n                </p>\n              }\n            >\n              <WorkflowDefinitionEditor\n                key={fileEnvironmentId}\n                environmentId={fileEnvironmentId}\n                file={search.file ?? null}\n                away={away}\n                onOpen={openDefinitions}\n                actions={fileActions}\n              />\n            </Suspense>\n          ) : away !== null ? (`,
+      `            {editing ? null : (
+              <div
+                role="tablist"
+                aria-label="工作流与定时任务视图切换"
+                className="inline-flex items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={showingScheduled}
+                  onClick={() =>
+                    select({
+                      ...env,
+                      section: "scheduled",
+                      ...(search.project === undefined ? {} : { project: search.project }),
+                    })
+                  }
+                  className={cn(
+                    "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors",
+                    showingScheduled
+                      ? "bg-background font-semibold text-foreground shadow-2xs"
+                      : "font-medium text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <ClockIcon className="size-3.5" />
+                  <span>定时任务 ({scheduledCount})</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!showingScheduled}
+                  onClick={() => select({ ...env, ...run, section: "runs" })}
+                  className={cn(
+                    "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors",
+                    !showingScheduled
+                      ? "bg-background font-semibold text-foreground shadow-2xs"
+                      : "font-medium text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <WorkflowIcon className="size-3.5" />
+                  <span>工作流运行</span>
+                </button>
+              </div>
+            )}
+            {search.file === undefined ? null : (
+              <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />
+            )}
+            {environmentId === null || editing ? null : (
+              <Button size="sm" variant="outline" onClick={() => openDefinitions(null)}>
+                <FileCode2Icon />
+                <T context="workflow definition files">Definitions</T>
+              </Button>
+            )}
+          </WorkspacePageHeader>
+          {editing && fileEnvironmentId !== null ? (
+            <Suspense
+              fallback={
+                <p className="p-6 text-sm text-muted-foreground" role="status">
+                  <T>Loading the editor…</T>
+                </p>
+              }
+            >
+              <WorkflowDefinitionEditor
+                key={fileEnvironmentId}
+                environmentId={fileEnvironmentId}
+                file={search.file ?? null}
+                away={away}
+                onOpen={openDefinitions}
+                actions={fileActions}
+              />
+            </Suspense>
+          ) : showingScheduled ? (
+            <StardustScheduledTasksFullView
+              projectFilter={search.project}
+              focusedTaskId={search.task}
+              onChangeProjectFilter={(nextProject) =>
+                select({
+                  ...env,
+                  section: "scheduled",
+                  ...(nextProject === undefined ? {} : { project: nextProject }),
+                })
+              }
+            />
+          ) : away !== null ? (`,
+    );
+    writeText(rel, src);
+  }
+  assertIncludes(src, "StardustScheduledTasksFullView", rel);
+}
+
+// 10d. apps/web/src/components/ChatMarkdown.tsx -> Native `carousel` Fence Block
+{
+  const rel = "apps/web/src/components/ChatMarkdown.tsx";
+  let src = readText(rel);
+  if (!src.includes("MarkdownCarouselBlock")) {
+    src = src.replace(
+      'import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";',
+      'import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";\nimport { MarkdownCarouselBlock } from "./chat/MarkdownCarouselBlock";',
+    );
+    src = src.replace(
+      `  pre: function MarkdownPre({ node, children, ...props }) {\n    const gt = useGT();\n    const { resolvedTheme, diffThemeName, expandMedia, isStreaming, onRunShellCommand } = use(\n      ChatMarkdownRendererContext,\n    );`,
+      `  pre: function MarkdownPre({ node, children, ...props }) {
+    const gt = useGT();
+    const {
+      cwd,
+      diffThemeName,
+      environmentId,
+      expandMedia,
+      headingLevelOffset,
+      imageBaseDir,
+      isStreaming,
+      onRunShellCommand,
+      onUseArtifactTemplate,
+      resolvedTheme,
+      skills,
+      sourceControlMedia,
+      sourceControlMediaRepository,
+      threadRef,
+      workspaceMutationId,
+    } = use(ChatMarkdownRendererContext);`,
+    );
+    src = src.replace(
+      '    if (language === "mermaid") {',
+      `    if (language === "carousel") {
+      const streamingOpen = isStreaming && !isClosedCodeFence(node, text, codeBlock.code);
+      return (
+        <MarkdownCarouselBlock
+          code={codeBlock.code}
+          fenceTitle={fenceTitle}
+          isStreaming={streamingOpen}
+          fallbackCode={highlightedCode}
+          renderSlide={(slideMarkdown) => (
+            <ChatMarkdown
+              text={slideMarkdown}
+              cwd={cwd}
+              environmentId={environmentId ?? undefined}
+              threadRef={threadRef}
+              imageBaseDir={imageBaseDir}
+              workspaceMutationId={workspaceMutationId}
+              skills={skills}
+              onImageExpand={expandMedia}
+              onUseArtifactTemplate={onUseArtifactTemplate}
+              onRunShellCommand={!isStreaming ? onRunShellCommand : undefined}
+              sourceControlMedia={sourceControlMedia}
+              sourceControlMediaRepository={sourceControlMediaRepository}
+              headingLevelOffset={headingLevelOffset}
+            />
+          )}
+        />
+      );
+    }
+    if (language === "mermaid") {`,
+    );
+    writeText(rel, src);
+  }
+  assertIncludes(src, "MarkdownCarouselBlock", rel);
+}
+
 console.log(
   `[apply-overlay] Successfully applied & verified ${DISPLAY_BRAND_NAME} overlay on pure official base (${TARGET_REPO}).`,
 );

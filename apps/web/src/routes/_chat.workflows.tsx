@@ -13,6 +13,9 @@ export const Route = createFileRoute("/_chat/workflows")({
     ...readWorkflowPane(raw.pane, raw.tab),
     ...(raw.definitions === true || raw.definitions === "true" ? { definitions: true } : {}),
     ...(typeof raw.file === "string" && raw.file ? { file: sliceParam(raw.file) } : {}),
+    ...(typeof raw.project === "string" && raw.project ? { project: sliceParam(raw.project) } : {}),
+    ...(raw.section === "scheduled" || raw.section === "runs" ? { section: raw.section } : {}),
+    ...(typeof raw.task === "string" && raw.task ? { task: sliceParam(raw.task) } : {}),
   }),
   component: WorkflowsPage,
 });

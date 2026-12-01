@@ -1097,10 +1097,41 @@
         closeRailContextMenu();
         closeExportPopover();
         closeNotifPopover();
+        closeWorkflowQuickHubFromRail();
       }
     };
     document.addEventListener('pointerdown', onDocPointerDown);
     document.addEventListener('keydown', onDocKeyDown);
+
+    function closeWorkflowQuickHubFromRail() {
+      try {
+        window.__t3mWorkflowHub?.close?.();
+      } catch {}
+    }
+
+    function readWorkflowHubSummary() {
+      try {
+        const hub = window.__t3mWorkflowHub;
+        if (hub && typeof hub.getSummary === 'function') {
+          const s = hub.getSummary();
+          return {
+            open: Boolean(s?.open),
+            activeCount: Number(s?.activeCount) || 0,
+            attentionCount: Number(s?.attentionCount) || 0,
+          };
+        }
+      } catch {}
+      return { open: false, activeCount: 0, attentionCount: 0 };
+    }
+
+    function syncWorkflowButtonOpenAttr(isOpen) {
+      document
+        .querySelectorAll('#t3-project-rail button[data-rail-value="__workflow_fixed__"]')
+        .forEach((btn) => {
+          if (isOpen) btn.setAttribute('data-popover-open', '1');
+          else btn.removeAttribute('data-popover-open');
+        });
+    }
 
     // ==================== Rail Custom Order & Right-Click Context Menu ====================
     function loadRailOrder() {
@@ -1205,6 +1236,7 @@
       hideRailTooltip();
       closeNotifPopover();
       closeExportPopover();
+      closeWorkflowQuickHubFromRail();
       closeRailSubmenu();
 
       const idx = tierValues.indexOf(cfg.value);
@@ -1284,6 +1316,18 @@
 
     function sortRailItemsWithOrder(items) {
       const order = loadRailOrder();
+      const known = new Set(order);
+      let orderChanged = false;
+      for (const it of items) {
+        if (it && typeof it.value === 'string' && !known.has(it.value)) {
+          order.push(it.value);
+          known.add(it.value);
+          orderChanged = true;
+        }
+      }
+      if (orderChanged) {
+        saveRailOrder(order);
+      }
       const idxMap = new Map(order.map((val, i) => [val, i]));
       const sortTier = (arr) =>
         [...arr].sort((a, b) => {
@@ -1501,6 +1545,7 @@
       hideRailTooltip();
       closeNotifPopover();
       closeExportPopover();
+      closeWorkflowQuickHubFromRail();
       closeRailSubmenu();
 
       const tierIdx = tierItems.findIndex((it) => it.value === item.value);
@@ -1674,6 +1719,7 @@
 
     function toggleNotifPopover(anchorBtn) {
       closeExportPopover();
+      closeWorkflowQuickHubFromRail();
       closeRailContextMenu();
       const pop = ensureNotifPopover();
       if (pop.getAttribute('data-open') === '1') {
@@ -1896,6 +1942,7 @@
 
     function toggleExportPopover(anchorBtn) {
       closeNotifPopover();
+      closeWorkflowQuickHubFromRail();
       closeRailContextMenu();
       const pop = ensureExportPopover();
       if (pop.getAttribute('data-open') === '1') {
@@ -2035,11 +2082,13 @@
 
     // ==================== Styles ====================
     function ensureStyles() {
-      const oldStyle = document.getElementById('t3-stardust-enhancer-v400-style');
-      if (oldStyle) oldStyle.remove();
-      if (document.getElementById('t3-stardust-enhancer-v401-style')) return;
+      const oldStyle400 = document.getElementById('t3-stardust-enhancer-v400-style');
+      if (oldStyle400) oldStyle400.remove();
+      const oldStyle401 = document.getElementById('t3-stardust-enhancer-v401-style');
+      if (oldStyle401) oldStyle401.remove();
+      if (document.getElementById('t3-stardust-enhancer-v402-style')) return;
       const style = document.createElement('style');
-      style.id = 't3-stardust-enhancer-v401-style';
+      style.id = 't3-stardust-enhancer-v402-style';
       style.textContent = `
         :root {
           --t3-rail-width: ${RAIL_WIDTH}px;
@@ -2169,6 +2218,10 @@
           border-radius: 1px;
         }
 
+        .t3-rail-divider--tight {
+          margin: 3px auto;
+        }
+
         .t3-rail-btn {
           position: relative;
           flex-shrink: 0;
@@ -2243,12 +2296,14 @@
           box-shadow: 0 0 0 2px var(--focus, var(--primary));
         }
 
-        .t3-rail-btn[aria-selected="true"] {
+        .t3-rail-btn[aria-selected="true"],
+        .t3-rail-btn[data-popover-open="1"] {
           background: var(--t3-rail-active-bg);
           color: var(--sidebar-foreground, var(--foreground));
         }
 
-        .t3-rail-btn[aria-selected="true"]::before {
+        .t3-rail-btn[aria-selected="true"]::before,
+        .t3-rail-btn[data-popover-open="1"]::before {
           content: "";
           position: absolute;
           left: -3px;
@@ -3366,6 +3421,7 @@
             closeRailContextMenu();
             closeNotifPopover();
             closeExportPopover();
+            closeWorkflowQuickHubFromRail();
             btn.setAttribute('data-dragging', '1');
             try {
               btn.setPointerCapture(ev.pointerId);
@@ -3484,16 +3540,21 @@
         targetValue !== 'add-project' &&
         !(mouseEvent && mouseEvent.shiftKey);
 
-      const finalItem = isSingleSelected
-        ? items.find((it) => it && it.value === 'all') || item
-        : item;
+      if (isSingleSelected) {
+        const p = window.location.pathname;
+        if (p === '/workflows' || p === '/pull-requests' || p === '/issues' || p === '/usage') {
+          const router = findTanStackRouter();
+          if (router) void router.navigate({ to: '/' });
+        }
+        return;
+      }
 
       const syntheticEvent =
         mouseEvent instanceof MouseEvent
           ? mouseEvent
           : new MouseEvent('click', { shiftKey: Boolean(mouseEvent?.shiftKey) });
 
-      cbProps.onValueChange(finalItem, {
+      cbProps.onValueChange(item, {
         event: syntheticEvent,
         reason: 'item-press',
         cancel: () => {},
@@ -3672,12 +3733,14 @@
       const allCombinedValues = enriched.map((e) => e.value);
       const utilityOrder = loadUtilityOrder();
       const utilityTopSet = loadUtilityTopSet();
+      const wfSummary = readWorkflowHubSummary();
 
       const sig = JSON.stringify({
-        sel: [...selectedSet],
         totalA: stats.totalActive,
         totalR: stats.totalRunning,
         doneN: completedCount,
+        wfA: wfSummary.activeCount,
+        wfAtt: wfSummary.attentionCount,
         uOrd: utilityOrder,
         uTop: [...utilityTopSet],
         list: enriched.map((e) => [
@@ -3694,6 +3757,14 @@
       let rail = document.getElementById('t3-project-rail');
       if (rail && rail.parentElement === container && sig === lastRailSignature) {
         sidebar.setAttribute('data-rail-mounted', '1');
+        rail.querySelectorAll('button.t3-rail-btn[role="tab"]').forEach((tabBtn) => {
+          const val = tabBtn.getAttribute('data-rail-value') || '';
+          const shouldSelect = selectedSet.has(val) ? 'true' : 'false';
+          if (tabBtn.getAttribute('aria-selected') !== shouldSelect) {
+            tabBtn.setAttribute('aria-selected', shouldSelect);
+          }
+        });
+        syncWorkflowButtonOpenAttr(wfSummary.open);
         return;
       }
       lastRailSignature = sig;
@@ -3920,24 +3991,61 @@
       rail.appendChild(scrollBox);
       if (prevScrollTop > 0) scrollBox.scrollTop = prevScrollTop;
 
-      // 3. Bottom sticky utility actions (always mounted so drag-back drop zone stays valid)
+      // 3. Bottom sticky utility actions + compact locked bottommost 工作流 quick hub
       const bottomBox = document.createElement('div');
       bottomBox.className = 't3-rail-bottom';
-      if (bottomUtilityValues.length === 0) {
-        bottomBox.setAttribute('data-empty', '1');
-      } else {
-        for (const id of bottomUtilityValues) {
-          const spec = utilitySpecs[id];
-          if (!spec) continue;
-          const btn = createRailButton({
-            ...spec,
-            dragMeta: { kind: 'utility', value: spec.value, isAtTop: false },
-            onContextMenu: (e) => openUtilityContextMenu(e, spec, bottomUtilityValues, false),
-          });
-          if (id === '__export__' && exportPopOpen) btn.setAttribute('data-popover-open', '1');
-          bottomBox.appendChild(btn);
-        }
+      for (const id of bottomUtilityValues) {
+        const spec = utilitySpecs[id];
+        if (!spec) continue;
+        const btn = createRailButton({
+          ...spec,
+          dragMeta: { kind: 'utility', value: spec.value, isAtTop: false },
+          onContextMenu: (e) => openUtilityContextMenu(e, spec, bottomUtilityValues, false),
+        });
+        if (id === '__export__' && exportPopOpen) btn.setAttribute('data-popover-open', '1');
+        bottomBox.appendChild(btn);
       }
+      if (bottomUtilityValues.length > 0) {
+        const wfDiv = document.createElement('div');
+        wfDiv.className = 't3-rail-divider t3-rail-divider--tight';
+        wfDiv.setAttribute('aria-hidden', 'true');
+        bottomBox.appendChild(wfDiv);
+      }
+      const wfTipSub =
+        wfSummary.activeCount > 0
+          ? `${wfSummary.activeCount} 个运行或待处理 · 点击查看定时任务结果与工作流（固定最底端）`
+          : '浏览定时任务历次结果、工作流运行与模板定义（固定最底端）';
+      const wfBtn = createRailButton({
+        value: '__workflow_fixed__',
+        label: '工作流',
+        shortLabel: '工作流',
+        ariaLabel: `工作流快捷总览${wfSummary.activeCount > 0 ? `，${wfSummary.activeCount} 个活跃` : ''}`,
+        tipTitle: '工作流快捷总览',
+        tipSub: wfTipSub,
+        compact: true,
+        utility: true,
+        iconSvg: svgIcon('workflow', 16),
+        badgeCount: wfSummary.activeCount,
+        badgeRunning: wfSummary.activeCount > 0,
+        onClick: (_e, btnEl) => {
+          closeNotifPopover();
+          closeExportPopover();
+          closeRailContextMenu();
+          const hub = window.__t3mWorkflowHub;
+          if (hub && typeof hub.toggle === 'function') {
+            hub.toggle(btnEl);
+          } else {
+            const router = findTanStackRouter();
+            if (router) void router.navigate({ to: '/workflows' });
+          }
+        },
+        onContextMenu: (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        },
+      });
+      if (wfSummary.open) wfBtn.setAttribute('data-popover-open', '1');
+      bottomBox.appendChild(wfBtn);
       rail.appendChild(bottomBox);
     }
 
@@ -4054,6 +4162,11 @@
         renderExportPopoverContent();
       }
     };
+    const onWorkflowHubState = () => {
+      const s = readWorkflowHubSummary();
+      syncWorkflowButtonOpenAttr(s.open);
+      renderProjectRail();
+    };
     const onStorageSync = (ev) => {
       if (
         !ev ||
@@ -4071,6 +4184,7 @@
     window.addEventListener('t3m:ack-attention-sync', onAckAttentionSync);
     window.addEventListener('t3m:thread-export-changed', onExportChanged);
     window.addEventListener('t3m:thread-export-prefs-changed', onExportChanged);
+    window.addEventListener('t3m:workflow-hub-state', onWorkflowHubState);
     window.addEventListener('storage', onStorageSync);
 
     window.__T3_WEB_ENHANCER_CLEANUP__ = () => {
@@ -4081,6 +4195,7 @@
       window.removeEventListener('t3m:ack-attention-sync', onAckAttentionSync);
       window.removeEventListener('t3m:thread-export-changed', onExportChanged);
       window.removeEventListener('t3m:thread-export-prefs-changed', onExportChanged);
+      window.removeEventListener('t3m:workflow-hub-state', onWorkflowHubState);
       window.removeEventListener('storage', onStorageSync);
       document.removeEventListener('pointerdown', onDocPointerDown);
       document.removeEventListener('keydown', onDocKeyDown);
@@ -4088,6 +4203,7 @@
       hideRailTooltip();
       closeNotifPopover();
       closeExportPopover();
+      closeWorkflowQuickHubFromRail();
       closeRailContextMenu();
       cleanupRailDragVisuals();
     };

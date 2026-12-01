@@ -15,6 +15,7 @@ import {
   openThreadExportDialog,
   readThreadExportEnabled,
 } from "./chat/StardustThreadExport";
+import { StardustWorkflowQuickHubHost } from "./workflows/StardustWorkflowQuickHub";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m } from "../i18n/messages";
@@ -4160,6 +4161,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         })}
       />
       <StardustThreadExportDialogHost />
+      <StardustWorkflowQuickHubHost />
     </SidebarFolderDrop>
   );
 }
