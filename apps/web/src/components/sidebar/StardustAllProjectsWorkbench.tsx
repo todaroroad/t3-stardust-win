@@ -78,9 +78,18 @@ function isThreadUnreadCompleted(
   return resolveSidebarRowStatus(enriched) === "ready" && hasUnseenCompletion(enriched);
 }
 
-type AttentionKind = "approval" | "question" | "failed" | "unread";
+type AttentionKind = "approval" | "question" | "failed" | "unread" | "workflow_unread";
 
 const ACK_ATTENTION_STORAGE_KEY = "t3m:ack-attention:v1";
+const UNVISITED_WORKFLOW_MAX_AGE_MS = 72 * 60 * 60 * 1000;
+
+function isWorkflowStepThread(t: EnvironmentThreadShell): boolean {
+  return (
+    t.workflowRun != null ||
+    t.lineage?.workflowStep === true ||
+    String(t.id).startsWith("workflow:")
+  );
+}
 
 function readAckAttentionMap(): Readonly<Record<string, string>> {
   try {
@@ -109,6 +118,24 @@ function writeAckAttentionMap(next: Readonly<Record<string, string>>) {
 
 function attentionFailureToken(t: EnvironmentThreadShell): string {
   return t.latestRun?.runId ?? t.latestRun?.completedAt ?? "failed";
+}
+
+function attentionCompletionToken(t: EnvironmentThreadShell): string {
+  return t.latestRun?.runId ?? t.latestRun?.completedAt ?? "completed";
+}
+
+function resolveEffectiveVisitedMs(
+  t: EnvironmentThreadShell,
+  localLastVisitedAtById: Readonly<Record<string, string>>,
+): number {
+  const key = scopedThreadKey(scopeThreadRef(t.environmentId, t.id));
+  const sMs = t.lastVisitedAt ? Date.parse(t.lastVisitedAt) : Number.NaN;
+  const lStr = localLastVisitedAtById[key];
+  const lMs = lStr ? Date.parse(lStr) : Number.NaN;
+  if (Number.isFinite(sMs) && Number.isFinite(lMs)) return Math.max(sMs, lMs);
+  if (Number.isFinite(sMs)) return sMs;
+  if (Number.isFinite(lMs)) return lMs;
+  return Number.NaN;
 }
 
 function getThreadAttentionKind(
@@ -151,6 +178,8 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
   allThreads,
   connectedEnvironmentIds,
   routeRowThreadKey,
+  projectDisplayNameByKey,
+  onlyWorkflowAlerts = false,
   onNavigateToThread,
   onOpenWorkflows,
   onSettleThread,
@@ -160,6 +189,7 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly routeRowThreadKey: string | null;
   readonly projectDisplayNameByKey?: ReadonlyMap<string, string> | undefined;
+  readonly onlyWorkflowAlerts?: boolean | undefined;
   readonly onNavigateToThread: (ref: ScopedThreadRef) => void;
   readonly onOpenWorkflows: (target?: {
     readonly env: EnvironmentId;
@@ -182,18 +212,101 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
     readAckAttentionMap(),
   );
 
+  const acknowledgeEntry = (key: string, token: string) => {
+    const nowIso = new Date().toISOString();
+    useUiStateStore.getState().markThreadVisited(key, nowIso);
+    setAcknowledgedMap((prev) => {
+      if (prev[key] === token) return prev;
+      const next = { ...prev, [key]: token };
+      writeAckAttentionMap(next);
+      return next;
+    });
+    window.dispatchEvent(
+      new CustomEvent("t3m:ack-attention-sync", { detail: { key, token } }),
+    );
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs cross-panel workflow read acknowledgements from left-rail bell popover and multi-window storage
+  useEffect(() => {
+    const syncFromStorage = () => {
+      const latest = readAckAttentionMap();
+      setAcknowledgedMap((prev) => {
+        const prevKeys = Object.keys(prev);
+        const latestKeys = Object.keys(latest);
+        if (
+          prevKeys.length === latestKeys.length &&
+          latestKeys.every((k) => prev[k] === latest[k])
+        ) {
+          return prev;
+        }
+        return latest;
+      });
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (!ev.key || ev.key === ACK_ATTENTION_STORAGE_KEY) {
+        syncFromStorage();
+      }
+    };
+    window.addEventListener("t3m:ack-attention-sync", syncFromStorage);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("t3m:ack-attention-sync", syncFromStorage);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening a completed workflow thread marks its completion token acknowledged across sidebar and rail bell
+  useEffect(() => {
+    if (!routeRowThreadKey) return;
+    const opened = allThreads.find(
+      (t) =>
+        isWorkflowStepThread(t) &&
+        scopedThreadKey(scopeThreadRef(t.environmentId, t.id)) === routeRowThreadKey,
+    );
+    if (!opened || opened.latestRun?.status !== "completed" || !opened.latestRun.completedAt) {
+      return;
+    }
+    const token = attentionCompletionToken(opened);
+    if (acknowledgedMap[routeRowThreadKey] === token) return;
+    const next = { ...readAckAttentionMap(), [routeRowThreadKey]: token };
+    writeAckAttentionMap(next);
+    setAcknowledgedMap(next);
+    window.dispatchEvent(
+      new CustomEvent("t3m:ack-attention-sync", {
+        detail: { key: routeRowThreadKey, token },
+      }),
+    );
+  }, [routeRowThreadKey, allThreads, acknowledgedMap]);
+
   const envKey = useMemo(() => JSON.stringify(connectedEnvironmentIds), [connectedEnvironmentIds]);
   const workflowsAcross = useAtomValue(serverEnvironment.workflowsLiveAcross(envKey));
 
+  const activeWorkflowRunKeySet = useMemo(() => {
+    const set = new Set<string>();
+    for (const { environmentId, result } of workflowsAcross) {
+      if (!AsyncResult.isSuccess(result) || !result.value) continue;
+      for (const run of result.value.runs ?? []) {
+        if (run.status === "running" || run.status === "waiting") {
+          set.add(`${environmentId}:${run.runId}`);
+        }
+      }
+    }
+    return set;
+  }, [workflowsAcross]);
+
   const attentionRows = useMemo(() => {
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
     const out: Array<{
       readonly key: string;
       readonly thread: EnvironmentThreadShell;
       readonly kind: AttentionKind;
     }> = [];
+    const seenKeys = new Set<string>();
+
     for (const t of allThreads) {
       if (
+        t.deletedAt ||
         t.archivedAt ||
         t.settledOverride === "settled" ||
         t.settledAt ||
@@ -202,6 +315,9 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
       ) {
         continue;
       }
+      const isWf = isWorkflowStepThread(t);
+      if (onlyWorkflowAlerts && !isWf) continue;
+
       const kind = getThreadAttentionKind(
         t,
         acknowledgedMap,
@@ -209,15 +325,78 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
         localLastVisitedAtById,
       );
       if (kind) {
+        const key = scopedThreadKey(scopeThreadRef(t.environmentId, t.id));
+        seenKeys.add(key);
         out.push({
-          key: scopedThreadKey(scopeThreadRef(t.environmentId, t.id)),
+          key,
           thread: t,
           kind,
         });
       }
     }
+
+    const latestByWorkflowRun = new Map<
+      string,
+      { readonly thread: EnvironmentThreadShell; readonly completedMs: number }
+    >();
+    for (const t of allThreads) {
+      if (
+        !isWorkflowStepThread(t) ||
+        t.deletedAt ||
+        t.archivedAt ||
+        t.settledOverride === "settled" ||
+        t.settledAt ||
+        effectiveSnoozed(t, { now: nowIso })
+      ) {
+        continue;
+      }
+      if (t.runtime?.activeRunId != null || isThreadActivelyRunning(t)) continue;
+      if (t.latestRun?.status !== "completed" || !t.latestRun.completedAt) continue;
+      const completedMs = Date.parse(t.latestRun.completedAt);
+      if (!Number.isFinite(completedMs)) continue;
+
+      const key = scopedThreadKey(scopeThreadRef(t.environmentId, t.id));
+      const wfGroupKey = t.workflowRun
+        ? `${t.workflowRun.environmentId}:${t.workflowRun.runId}`
+        : key;
+      if (activeWorkflowRunKeySet.has(wfGroupKey)) continue;
+
+      const existing = latestByWorkflowRun.get(wfGroupKey);
+      if (!existing || completedMs >= existing.completedMs) {
+        latestByWorkflowRun.set(wfGroupKey, { thread: t, completedMs });
+      }
+    }
+
+    const sortedWorkflowCandidates = [...latestByWorkflowRun.values()].sort(
+      (a, b) => b.completedMs - a.completedMs,
+    );
+    for (const { thread: t, completedMs } of sortedWorkflowCandidates) {
+      const key = scopedThreadKey(scopeThreadRef(t.environmentId, t.id));
+      if (seenKeys.has(key) || routeRowThreadKey === key) continue;
+      const token = attentionCompletionToken(t);
+      if (acknowledgedMap[key] === token) continue;
+      const visitedMs = resolveEffectiveVisitedMs(t, localLastVisitedAtById);
+      const isUnread = Number.isFinite(visitedMs)
+        ? completedMs > visitedMs
+        : nowMs - completedMs <= UNVISITED_WORKFLOW_MAX_AGE_MS;
+      if (!isUnread) continue;
+      seenKeys.add(key);
+      out.push({
+        key,
+        thread: t,
+        kind: "workflow_unread",
+      });
+    }
+
     return out;
-  }, [allThreads, acknowledgedMap, routeRowThreadKey, localLastVisitedAtById]);
+  }, [
+    allThreads,
+    acknowledgedMap,
+    routeRowThreadKey,
+    localLastVisitedAtById,
+    onlyWorkflowAlerts,
+    activeWorkflowRunKeySet,
+  ]);
 
   const liveWorkflowItems = useMemo(() => {
     const items: Array<{
@@ -328,6 +507,9 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
               <div className="mt-1 space-y-0.5 px-1">
                 {attentionRows.map(({ key, thread, kind }) => {
                   const ref = scopeThreadRef(thread.environmentId, thread.id);
+                  const projName = projectDisplayNameByKey?.get(
+                    `${thread.environmentId}:${thread.projectId}`,
+                  );
                   const badgeLabel =
                     kind === "approval"
                       ? "待授权"
@@ -335,7 +517,15 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
                         ? "待回答"
                         : kind === "failed"
                           ? "运行异常"
-                          : "待查看";
+                          : kind === "workflow_unread"
+                            ? projName
+                              ? `${projName} · 工作流已出结果 · 点击直达`
+                              : "工作流已出结果 · 点击直达"
+                            : "待查看";
+                  const ackToken =
+                    kind === "workflow_unread"
+                      ? attentionCompletionToken(thread)
+                      : attentionFailureToken(thread);
                   return (
                     <div
                       key={key}
@@ -350,39 +540,46 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
                       }}
                       className="group flex items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-sidebar-row-hover"
                     >
-                      <AlertCircleIcon
-                        className={cn(
-                          "size-3.5 shrink-0",
-                          kind === "failed" ? "text-destructive" : "text-amber-400",
-                        )}
-                      />
+                      {kind === "workflow_unread" ? (
+                        <WorkflowIcon className="size-3.5 shrink-0 text-amber-400" />
+                      ) : (
+                        <AlertCircleIcon
+                          className={cn(
+                            "size-3.5 shrink-0",
+                            kind === "failed" ? "text-destructive" : "text-amber-400",
+                          )}
+                        />
+                      )}
                       <button
                         type="button"
-                        onClick={() => onNavigateToThread(ref)}
+                        onClick={() => {
+                          if (kind === "workflow_unread") {
+                            acknowledgeEntry(key, ackToken);
+                          }
+                          onNavigateToThread(ref);
+                        }}
                         className="min-w-0 flex-1 cursor-pointer text-left"
                       >
                         <div className="truncate font-medium text-sidebar-foreground">
-                          {thread.title || "未命名会话"}
+                          {thread.title || thread.workflowRun?.workflow || "未命名会话"}
                         </div>
-                        <div className="text-[10.5px] text-amber-400/90">{badgeLabel}</div>
+                        <div className="truncate text-[10.5px] text-amber-400/90">{badgeLabel}</div>
                       </button>
-                      <div className="hidden shrink-0 items-center gap-1 group-hover:flex">
-                        {kind === "failed" || kind === "unread" ? (
+                      <div
+                        className={cn(
+                          "shrink-0 items-center gap-1",
+                          kind === "workflow_unread" ? "flex" : "hidden group-hover:flex",
+                        )}
+                      >
+                        {kind === "workflow_unread" || kind === "failed" || kind === "unread" ? (
                           <button
                             type="button"
                             title="标为已阅"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setAcknowledgedMap((prev) => {
-                                const next = {
-                                  ...prev,
-                                  [key]: attentionFailureToken(thread),
-                                };
-                                writeAckAttentionMap(next);
-                                return next;
-                              });
+                              acknowledgeEntry(key, ackToken);
                             }}
-                            className="inline-flex h-5 cursor-pointer items-center rounded border border-sidebar-border bg-sidebar px-1.5 text-[10.5px] text-sidebar-muted-foreground hover:text-sidebar-foreground"
+                            className="inline-flex h-5 cursor-pointer items-center rounded border border-sidebar-border bg-sidebar px-1.5 text-[10.5px] text-sidebar-muted-foreground transition-colors hover:text-sidebar-foreground active:scale-[0.97]"
                           >
                             已阅
                           </button>
@@ -392,9 +589,17 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
                           title="收尾归档"
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (kind === "workflow_unread") {
+                              acknowledgeEntry(key, ackToken);
+                            }
                             onSettleThread(ref);
                           }}
-                          className="inline-flex h-5 cursor-pointer items-center rounded border border-sidebar-border bg-sidebar px-1.5 text-[10.5px] text-sidebar-muted-foreground hover:text-sidebar-foreground"
+                          className={cn(
+                            "h-5 cursor-pointer items-center rounded border border-sidebar-border bg-sidebar px-1.5 text-[10.5px] text-sidebar-muted-foreground transition-colors hover:text-sidebar-foreground active:scale-[0.97]",
+                            kind === "workflow_unread"
+                              ? "hidden group-hover:inline-flex"
+                              : "inline-flex",
+                          )}
                         >
                           <CheckIcon className="mr-0.5 size-2.5" />
                           收尾

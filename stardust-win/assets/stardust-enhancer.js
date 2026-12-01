@@ -450,6 +450,73 @@
       return next;
     }
 
+    function readAckAttentionMapFromStorage() {
+      try {
+        const raw = localStorage.getItem('t3m:ack-attention:v1');
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function acknowledgeThreadsInStorage(entriesObj, notifyReact = true) {
+      if (!entriesObj || typeof entriesObj !== 'object') return;
+      const keys = Object.keys(entriesObj);
+      if (!keys.length) return;
+      try {
+        const cur = readAckAttentionMapFromStorage();
+        let changed = false;
+        for (const k of keys) {
+          const tok = String(entriesObj[k] || 'ack');
+          if (cur[k] !== tok) {
+            cur[k] = tok;
+            changed = true;
+          }
+        }
+        if (changed) {
+          const trimmed = Object.fromEntries(Object.entries(cur).slice(-200));
+          localStorage.setItem('t3m:ack-attention:v1', JSON.stringify(trimmed));
+        }
+      } catch {}
+      const bridge = window.__t3mProjectRailBridge;
+      if (bridge && typeof bridge.markThreadVisited === 'function') {
+        const nowIso = new Date().toISOString();
+        for (const k of keys) {
+          try {
+            bridge.markThreadVisited(k, nowIso);
+          } catch {}
+        }
+      }
+      if (notifyReact) {
+        try {
+          window.dispatchEvent(new CustomEvent('t3m:ack-attention-sync'));
+        } catch {}
+      }
+    }
+
+    function isWorkflowThreadRecord(t) {
+      return Boolean(
+        t &&
+          (t.workflowRun != null ||
+            t.lineage?.workflowStep === true ||
+            String(t.id || '').startsWith('workflow:'))
+      );
+    }
+
+    function readActiveRouteScopedKey() {
+      try {
+        const segs = window.location.pathname.split('/').filter(Boolean);
+        if (segs.length !== 2) return null;
+        const reserved = new Set(['settings', 'projects', 'pair', 'login', 'welcome', 'chat', 'workflows']);
+        if (reserved.has(segs[0]) || reserved.has(segs[1])) return null;
+        return `${decodeURIComponent(segs[0])}:${decodeURIComponent(segs[1])}`;
+      } catch {
+        return null;
+      }
+    }
+
     function addCompletedRecord(entry) {
       // Replace existing record for same scoped thread so the list never stacks duplicates for one conversation
       completedHistory = completedHistory.filter(
@@ -462,15 +529,21 @@
       completedHistory.unshift({
         ...entry,
         uid: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        createdAt: Date.now(),
+        createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : Date.now(),
       });
       if (completedHistory.length > 30) completedHistory.length = 30;
       refreshCompletedUi();
     }
 
     function removeCompletedItem(uid) {
+      const target = completedHistory.find((item) => item.uid === uid);
       const before = completedHistory.length;
       completedHistory = completedHistory.filter((item) => item.uid !== uid);
+      if (target && target.environmentId && target.threadId) {
+        acknowledgeThreadsInStorage({
+          [`${target.environmentId}:${target.threadId}`]: target.ackToken || 'ack',
+        });
+      }
       if (completedHistory.length !== before) {
         refreshCompletedUi();
       }
@@ -478,7 +551,14 @@
 
     function clearAllCompletedItems() {
       if (!completedHistory.length) return;
+      const patch = {};
+      for (const item of completedHistory) {
+        if (item.environmentId && item.threadId) {
+          patch[`${item.environmentId}:${item.threadId}`] = item.ackToken || 'ack';
+        }
+      }
       completedHistory = [];
+      acknowledgeThreadsInStorage(patch);
       refreshCompletedUi();
     }
 
@@ -505,32 +585,64 @@
       return null;
     }
 
-    function jumpToTask(environmentId, threadId, projectValue) {
+    function jumpToTask(environmentId, threadId, projectValue, item) {
       if (!environmentId || !threadId) return;
       try {
         window.focus();
       } catch {}
 
-      const ctx = findSidebarState() || latestSidebarCtx;
-      if (ctx?.cbProps) {
-        const curVal = ctx.cbProps.value;
-        const curKey = !Array.isArray(curVal) ? curVal?.value : null;
-        if (curKey && curKey !== 'all' && projectValue && curKey !== projectValue) {
-          invokeProjectSelection(projectValue, new MouseEvent('click'));
+      const scopedKey = `${environmentId}:${threadId}`;
+      acknowledgeThreadsInStorage({ [scopedKey]: item?.ackToken || 'ack' });
+      const beforeLen = completedHistory.length;
+      completedHistory = completedHistory.filter(
+        (it) => !(it.threadId === threadId && (it.environmentId || '') === (environmentId || ''))
+      );
+      if (completedHistory.length !== beforeLen) {
+        refreshCompletedUi();
+      }
+
+      if (!item?.isWorkflow) {
+        const ctx = findSidebarState() || latestSidebarCtx;
+        if (ctx?.cbProps) {
+          const curVal = ctx.cbProps.value;
+          const curKey = !Array.isArray(curVal) ? curVal?.value : null;
+          if (curKey && curKey !== 'all' && projectValue && curKey !== projectValue) {
+            invokeProjectSelection(projectValue, new MouseEvent('click'));
+          }
         }
       }
 
-      const targetPath = `/${environmentId}/${threadId}`;
-      const router = findTanStackRouter();
-      if (router) {
-        Promise.resolve(router.navigate({ to: targetPath })).then(() => {
+      const bridge = window.__t3mProjectRailBridge;
+      if (bridge && typeof bridge.navigateToThread === 'function') {
+        bridge.navigateToThread(environmentId, threadId);
+        if (!item?.isWorkflow) {
           setTimeout(() => {
             const row = document.querySelector(`[data-sidebar-row="${environmentId}:${threadId}"]`);
             row?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
           }, 120);
+        }
+        closeNotifPopover();
+        return;
+      }
+
+      const encodedPath = `/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`;
+      const router = findTanStackRouter();
+      if (router) {
+        Promise.resolve(
+          router.navigate({
+            to: '/$environmentId/$threadId',
+            params: { environmentId, threadId },
+          })
+        ).then(() => {
+          if (!item?.isWorkflow) {
+            setTimeout(() => {
+              const row = document.querySelector(`[data-sidebar-row="${environmentId}:${threadId}"]`);
+              row?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+            }, 120);
+          }
         });
       } else {
-        window.location.assign(targetPath);
+        window.location.assign(encodedPath);
       }
 
       closeNotifPopover();
@@ -741,16 +853,158 @@
     // ==================== Completed-Session Recorder ====================
     const threadSnapshotMap = new Map();
     let hasBootstrappedThreads = false;
+    const UNVISITED_WORKFLOW_WINDOW_MS = 72 * 60 * 60 * 1000;
+
+    function resolveVisitedMsForThread(t, localVisitedMap) {
+      const key = `${t.environmentId || ''}:${t.id}`;
+      const sMs = t.lastVisitedAt ? Date.parse(t.lastVisitedAt) : Number.NaN;
+      const lStr = localVisitedMap ? localVisitedMap[key] : undefined;
+      const lMs = lStr ? Date.parse(lStr) : Number.NaN;
+      if (Number.isFinite(sMs) && Number.isFinite(lMs)) return Math.max(sMs, lMs);
+      if (Number.isFinite(sMs)) return sMs;
+      if (Number.isFinite(lMs)) return lMs;
+      return Number.NaN;
+    }
 
     function checkTaskTransitions() {
       const ctx = findSidebarState() || latestSidebarCtx;
-      if (!ctx || !ctx.threads?.length) return;
-      const { threads, projects, cbProps } = ctx;
-      const cbItems = Array.isArray(cbProps?.items) ? cbProps.items : [];
+      const bridge = window.__t3mProjectRailBridge;
+      const threads =
+        (bridge && typeof bridge.getThreadsSnapshot === 'function'
+          ? bridge.getThreadsSnapshot()
+          : null) || ctx?.threads;
+      if (!threads?.length) return;
+      const projects =
+        (bridge && typeof bridge.getProjectsSnapshot === 'function'
+          ? bridge.getProjectsSnapshot()
+          : null) ||
+        ctx?.projects ||
+        [];
+      const localVisitedMap =
+        bridge && typeof bridge.getLocalVisitedMap === 'function'
+          ? bridge.getLocalVisitedMap()
+          : {};
+      const cbItems = Array.isArray(ctx?.cbProps?.items) ? ctx.cbProps.items : [];
+      const activeScopedKey = readActiveRouteScopedKey();
+      const ackMap = readAckAttentionMapFromStorage();
+      const nowMs = Date.now();
+
+      let listMutated = false;
+
+      // 1. Auto-prune any item the user is actively viewing right now
+      if (activeScopedKey) {
+        const beforeLen = completedHistory.length;
+        completedHistory = completedHistory.filter(
+          (it) => `${it.environmentId || ''}:${it.threadId}` !== activeScopedKey
+        );
+        if (completedHistory.length !== beforeLen) {
+          listMutated = true;
+        }
+      }
+
+      // 2. Sync unread completed workflow runs (catches startup / background runs too!)
+      const activeWorkflowRunGroupSet = new Set();
+      const latestWorkflowByGroup = new Map();
 
       for (const t of threads) {
+        if (!t || !t.id || !isWorkflowThreadRecord(t)) continue;
+        const runStatus = t.latestRun?.status || null;
+        const isRunning =
+          runStatus === 'running' ||
+          runStatus === 'starting' ||
+          t.runtime?.activeRunId != null ||
+          Boolean(t.hasPendingApprovals) ||
+          Boolean(t.hasPendingUserInput);
+        const snapKey = `${t.environmentId || ''}:${t.id}`;
+        const wfGroupKey = t.workflowRun
+          ? `${t.workflowRun.environmentId}:${t.workflowRun.runId}`
+          : snapKey;
+        if (isRunning) {
+          activeWorkflowRunGroupSet.add(wfGroupKey);
+          continue;
+        }
+        if (
+          t.deletedAt ||
+          t.archivedAt ||
+          t.settledAt ||
+          t.settledOverride === 'settled' ||
+          runStatus !== 'completed' ||
+          !t.latestRun?.completedAt
+        ) {
+          continue;
+        }
+        const completedMs = Date.parse(t.latestRun.completedAt);
+        if (!Number.isFinite(completedMs)) continue;
+        const prevBest = latestWorkflowByGroup.get(wfGroupKey);
+        if (!prevBest || completedMs >= prevBest.completedMs) {
+          latestWorkflowByGroup.set(wfGroupKey, { thread: t, completedMs, snapKey });
+        }
+      }
+
+      const validUnreadWorkflowKeys = new Map();
+      const sortedWorkflowHits = [...latestWorkflowByGroup.values()].sort(
+        (a, b) => a.completedMs - b.completedMs
+      );
+      for (const { thread: t, completedMs, snapKey } of sortedWorkflowHits) {
+        const wfGroupKey = t.workflowRun
+          ? `${t.workflowRun.environmentId}:${t.workflowRun.runId}`
+          : snapKey;
+        if (activeWorkflowRunGroupSet.has(wfGroupKey)) continue;
+        if (activeScopedKey === snapKey) continue;
+        const ackToken = t.latestRun?.runId || t.latestRun?.completedAt || 'completed';
+        if (ackMap[snapKey] === ackToken) continue;
+        const visitedMs = resolveVisitedMsForThread(t, localVisitedMap);
+        const isUnread = Number.isFinite(visitedMs)
+          ? completedMs > visitedMs
+          : nowMs - completedMs <= UNVISITED_WORKFLOW_WINDOW_MS;
+        if (!isUnread) continue;
+
+        validUnreadWorkflowKeys.set(snapKey, ackToken);
+        const existing = completedHistory.find(
+          (it) => `${it.environmentId || ''}:${it.threadId}` === snapKey
+        );
+        if (!existing || existing.ackToken !== ackToken) {
+          const projVis = resolveProjectVisual(t.projectId, projects, cbItems);
+          const durationStr = fmtDuration(t.latestRun?.startedAt, t.latestRun?.completedAt);
+          completedHistory = completedHistory.filter(
+            (it) => `${it.environmentId || ''}:${it.threadId}` !== snapKey
+          );
+          completedHistory.unshift({
+            environmentId: t.environmentId,
+            threadId: t.id,
+            title: t.title || t.workflowRun?.workflow || '工作流结果',
+            projectTitle:
+              projVis.projectTitle && projVis.projectTitle !== '未归类'
+                ? `${projVis.projectTitle} · 工作流`
+                : '工作流结果',
+            projectValue: projVis.projectValue,
+            colorHex: '#f59e0b',
+            durationStr,
+            isWorkflow: true,
+            ackToken,
+            uid: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            createdAt: completedMs,
+          });
+          if (completedHistory.length > 30) completedHistory.length = 30;
+          listMutated = true;
+        }
+      }
+
+      // Prune workflow items from completedHistory once acknowledged or visited elsewhere
+      const beforePrune = completedHistory.length;
+      completedHistory = completedHistory.filter((it) => {
+        if (!it.isWorkflow) return true;
+        const k = `${it.environmentId || ''}:${it.threadId}`;
+        return validUnreadWorkflowKeys.get(k) === it.ackToken;
+      });
+      if (completedHistory.length !== beforePrune) {
+        listMutated = true;
+      }
+
+      // 3. Ordinary user threads: real-time completion recorder
+      for (const t of threads) {
         if (!t || !t.id || t.deletedAt || t.archivedAt) continue;
-        if (t.lineage?.parentThreadId) continue;
+        if (t.lineage?.parentThreadId || isWorkflowThreadRecord(t)) continue;
 
         const runId = t.latestRun?.runId || t.runtime?.activeRunId || null;
         const runStatus = t.latestRun?.status || null;
@@ -765,6 +1019,7 @@
 
         if (!hasBootstrappedThreads) continue;
         if (!prev) continue;
+        if (activeScopedKey === snapKey) continue;
 
         const completedJustNow =
           (prev.isRunning && !isRunning && runStatus === 'completed') ||
@@ -774,12 +1029,19 @@
             prev.runId !== runId &&
             runStatus === 'completed' &&
             t.latestRun?.completedAt &&
-            Date.now() - Date.parse(t.latestRun.completedAt) < 15000);
+            nowMs - Date.parse(t.latestRun.completedAt) < 15000);
 
         if (completedJustNow) {
           const projVis = resolveProjectVisual(t.projectId, projects, cbItems);
           const durationStr = fmtDuration(t.latestRun?.startedAt, t.latestRun?.completedAt);
-          addCompletedRecord({
+          completedHistory = completedHistory.filter(
+            (item) =>
+              !(
+                item.threadId === t.id &&
+                (item.environmentId || '') === (t.environmentId || '')
+              )
+          );
+          completedHistory.unshift({
             environmentId: t.environmentId,
             threadId: t.id,
             title: t.title || '未命名会话',
@@ -787,11 +1049,19 @@
             projectValue: projVis.projectValue,
             colorHex: projVis.colorHex,
             durationStr,
+            ackToken: runId || t.latestRun?.completedAt || 'completed',
+            uid: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            createdAt: Date.now(),
           });
+          if (completedHistory.length > 30) completedHistory.length = 30;
+          listMutated = true;
         }
       }
 
       hasBootstrappedThreads = true;
+      if (listMutated) {
+        refreshCompletedUi();
+      }
     }
 
     // ==================== Global Popover & Context Menu Dismissal ====================
@@ -1371,23 +1641,26 @@
         for (const item of completedHistory) {
           const row = document.createElement('div');
           row.className = 't3-np-item';
+          const iconHtml = item.isWorkflow
+            ? `<span class="t3-np-item-wf-icon" style="display:inline-flex;align-items:center;color:#f59e0b;flex-shrink:0;margin-top:2px;">${svgIcon('workflow', 13)}</span>`
+            : `<span class="t3-np-item-dot" style="--dot-color:${item.colorHex || '#10b981'}"></span>`;
           row.innerHTML = `
             <button type="button" class="t3-np-item-jump">
-              <span class="t3-np-item-dot" style="--dot-color:${item.colorHex || '#10b981'}"></span>
+              ${iconHtml}
               <span class="t3-np-item-main">
                 <span class="t3-np-item-top">
-                  <span class="t3-np-item-proj"></span>
+                  <span class="t3-np-item-proj" style="${item.isWorkflow ? 'color:#f59e0b;font-weight:600;' : ''}"></span>
                   <span class="t3-np-item-time">${item.durationStr ? `${item.durationStr} · ` : ''}${fmtClockTime(item.createdAt)}</span>
                 </span>
                 <span class="t3-np-item-title"></span>
               </span>
             </button>
-            <button type="button" class="t3-np-item-remove" aria-label="移除该记录" title="从列表移除">${svgIcon('x', 13)}</button>
+            <button type="button" class="t3-np-item-remove" aria-label="标为已阅并移除" title="标为已阅并移除">${svgIcon('x', 13)}</button>
           `;
           row.querySelector('.t3-np-item-proj').textContent = item.projectTitle || '未归类';
           row.querySelector('.t3-np-item-title').textContent = item.title || '未命名会话';
           row.querySelector('.t3-np-item-jump').addEventListener('click', () => {
-            jumpToTask(item.environmentId, item.threadId, item.projectValue);
+            jumpToTask(item.environmentId, item.threadId, item.projectValue, item);
           });
           row.querySelector('.t3-np-item-remove').addEventListener('click', (e) => {
             e.stopPropagation();
@@ -3756,7 +4029,10 @@
     const obs = new MutationObserver(schedule);
     obs.observe(document.documentElement, { childList: true, subtree: true });
     renderAll();
-    const initTimer = setTimeout(renderAll, 500);
+    const initTimer = setTimeout(() => {
+      checkTaskTransitions();
+      renderAll();
+    }, 500);
     const pollTimer = setInterval(() => {
       checkTaskTransitions();
       if (document.visibilityState === 'visible') {
@@ -3766,8 +4042,12 @@
 
     const onVisChange = () => {
       if (document.visibilityState === 'visible') {
+        checkTaskTransitions();
         renderAll();
       }
+    };
+    const onAckAttentionSync = () => {
+      checkTaskTransitions();
     };
     const onExportChanged = () => {
       if (document.getElementById('t3-export-popover')?.getAttribute('data-open') === '1') {
@@ -3783,8 +4063,12 @@
       ) {
         onExportChanged();
       }
+      if (!ev || !ev.key || ev.key === 't3m:ack-attention:v1') {
+        checkTaskTransitions();
+      }
     };
     document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('t3m:ack-attention-sync', onAckAttentionSync);
     window.addEventListener('t3m:thread-export-changed', onExportChanged);
     window.addEventListener('t3m:thread-export-prefs-changed', onExportChanged);
     window.addEventListener('storage', onStorageSync);
@@ -3794,6 +4078,7 @@
       clearTimeout(initTimer);
       clearInterval(pollTimer);
       document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('t3m:ack-attention-sync', onAckAttentionSync);
       window.removeEventListener('t3m:thread-export-changed', onExportChanged);
       window.removeEventListener('t3m:thread-export-prefs-changed', onExportChanged);
       window.removeEventListener('storage', onStorageSync);

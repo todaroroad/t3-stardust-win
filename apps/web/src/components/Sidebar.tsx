@@ -1982,6 +1982,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       window as unknown as {
         __t3mProjectRailBridge?: {
           setProjectPinned: (projectKey: string, pinned: boolean) => void;
+          getThreadsSnapshot: () => readonly EnvironmentThreadShell[];
+          getProjectsSnapshot: () => typeof projects;
+          getLocalVisitedMap: () => Readonly<Record<string, string>>;
+          markThreadVisited: (scopedKey: string, visitedAt?: string) => void;
+          navigateToThread: (environmentId: string, threadId: string) => void;
         };
       }
     ).__t3mProjectRailBridge = {
@@ -1990,6 +1995,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (group && canPinProject(group)) {
           setProjectGroupPinned(group, pinned);
         }
+      },
+      getThreadsSnapshot: () => listedThreads,
+      getProjectsSnapshot: () => projects,
+      getLocalVisitedMap: () => useUiStateStore.getState().threadLastVisitedAtById,
+      markThreadVisited: (scopedKey, visitedAt) => {
+        useUiStateStore.getState().markThreadVisited(scopedKey, visitedAt ?? new Date().toISOString());
+      },
+      navigateToThread: (environmentId, threadId) => {
+        void navigateToThread(scopeThreadRef(environmentId as EnvironmentId, threadId as ThreadId));
       },
     };
   });
@@ -3904,7 +3918,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onThreadContextMenu={handleThreadContextMenu}
                         onProjectClick={handleJumpToProjectIcon}
                       />,
-                      ...(isAllProjectsWorkbench
+                      ...(!isSearchingThreads
                         ? [
                             <StardustAllProjectsTopWorkbench
                               key="t3m-top-workbench"
@@ -3912,6 +3926,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               connectedEnvironmentIds={connectedEnvironmentIds}
                               routeRowThreadKey={routeRowThreadKey}
                               projectDisplayNameByKey={projectDisplayNameByKey}
+                              onlyWorkflowAlerts={!isAllProjectsWorkbench}
                               onNavigateToThread={navigateToThread}
                               onOpenWorkflows={(target) => {
                                 if (isMobile) setOpenMobile(false);

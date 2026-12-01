@@ -1695,6 +1695,95 @@ copyAsset(
   assertIncludes(src, "beautifyAllProjectIcons", rel);
   assertIncludes(src, 'className="w-full max-w-xl overflow-hidden"', rel);
   assertIncludes(src, 'data-slot="command-footer"', rel);
+
+  // 7b-3. Surface unread/active workflow alerts across all project scopes & expose snapshot helpers on __t3mProjectRailBridge
+  if (!src.includes("onlyWorkflowAlerts={!isAllProjectsWorkbench}")) {
+    assertIncludes(src, "...(isAllProjectsWorkbench\n                        ? [\n                            <StardustAllProjectsTopWorkbench", rel);
+    src = src.replace(
+      `                      ...(isAllProjectsWorkbench
+                        ? [
+                            <StardustAllProjectsTopWorkbench
+                              key="t3m-top-workbench"
+                              allThreads={listedThreads}
+                              connectedEnvironmentIds={connectedEnvironmentIds}
+                              routeRowThreadKey={routeRowThreadKey}
+                              projectDisplayNameByKey={projectDisplayNameByKey}`,
+      `                      ...(!isSearchingThreads
+                        ? [
+                            <StardustAllProjectsTopWorkbench
+                              key="t3m-top-workbench"
+                              allThreads={listedThreads}
+                              connectedEnvironmentIds={connectedEnvironmentIds}
+                              routeRowThreadKey={routeRowThreadKey}
+                              projectDisplayNameByKey={projectDisplayNameByKey}
+                              onlyWorkflowAlerts={!isAllProjectsWorkbench}`,
+    );
+    assertIncludes(
+      src,
+      `    (
+      window as unknown as {
+        __t3mProjectRailBridge?: {
+          setProjectPinned: (projectKey: string, pinned: boolean) => void;
+        };
+      }
+    ).__t3mProjectRailBridge = {
+      setProjectPinned: (projectKey, pinned) => {
+        const group = projectGroupByScopeKey.get(projectKey);
+        if (group && canPinProject(group)) {
+          setProjectGroupPinned(group, pinned);
+        }
+      },
+    };`,
+      rel,
+    );
+    src = src.replace(
+      `    (
+      window as unknown as {
+        __t3mProjectRailBridge?: {
+          setProjectPinned: (projectKey: string, pinned: boolean) => void;
+        };
+      }
+    ).__t3mProjectRailBridge = {
+      setProjectPinned: (projectKey, pinned) => {
+        const group = projectGroupByScopeKey.get(projectKey);
+        if (group && canPinProject(group)) {
+          setProjectGroupPinned(group, pinned);
+        }
+      },
+    };`,
+      `    (
+      window as unknown as {
+        __t3mProjectRailBridge?: {
+          setProjectPinned: (projectKey: string, pinned: boolean) => void;
+          getThreadsSnapshot: () => readonly EnvironmentThreadShell[];
+          getProjectsSnapshot: () => typeof projects;
+          getLocalVisitedMap: () => Readonly<Record<string, string>>;
+          markThreadVisited: (scopedKey: string, visitedAt?: string) => void;
+          navigateToThread: (environmentId: string, threadId: string) => void;
+        };
+      }
+    ).__t3mProjectRailBridge = {
+      setProjectPinned: (projectKey, pinned) => {
+        const group = projectGroupByScopeKey.get(projectKey);
+        if (group && canPinProject(group)) {
+          setProjectGroupPinned(group, pinned);
+        }
+      },
+      getThreadsSnapshot: () => listedThreads,
+      getProjectsSnapshot: () => projects,
+      getLocalVisitedMap: () => useUiStateStore.getState().threadLastVisitedAtById,
+      markThreadVisited: (scopedKey, visitedAt) => {
+        useUiStateStore.getState().markThreadVisited(scopedKey, visitedAt ?? new Date().toISOString());
+      },
+      navigateToThread: (environmentId, threadId) => {
+        void navigateToThread(scopeThreadRef(environmentId as EnvironmentId, threadId as ThreadId));
+      },
+    };`,
+    );
+    writeText(rel, src);
+  }
+  assertIncludes(src, "onlyWorkflowAlerts={!isAllProjectsWorkbench}", rel);
+  assertIncludes(src, "getThreadsSnapshot: () => listedThreads", rel);
 }
 
 // 7c. apps/web/src/components/ProjectFavicon.tsx -> Automatic semantic vector icons for unconfigured & CJK-monogram folders
