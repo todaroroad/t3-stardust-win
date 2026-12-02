@@ -108,6 +108,7 @@ import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
+import { useWorkspaceFileDownloader } from "./stardustWorkspaceDownload";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
@@ -1336,6 +1337,7 @@ export default function FilePreviewPanel({
   const remoteOpenState = useRemoteOpenState(environmentId);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
+  const workspaceDownloader = useWorkspaceFileDownloader(environmentId, cwd);
   const previewAvailable = usePreviewAvailable(environmentId);
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
@@ -1782,6 +1784,38 @@ export default function FilePreviewPanel({
               name={relativePath}
               copyContents={copyLargeText}
             />
+          ) : null}
+          {canReadFiles &&
+          attachment === undefined &&
+          !isFolder &&
+          !showsLargeText &&
+          (absolutePath !== null || relativePath !== null) ? (
+            <FileSurfaceAction
+              label={workspaceDownloader.busy ? "正在准备下载…" : "下载文件"}
+              disabled={workspaceDownloader.busy}
+              onPress={() => {
+                const downloadTarget = isHostFile
+                  ? (absolutePath ?? relativePath!)
+                  : (relativePath ?? absolutePath!);
+                void workspaceDownloader.downloadFile(downloadTarget, {
+                  relativePathForUnsaved: !isHostFile ? relativePath : null,
+                  fallbackThreadId: draft ? null : threadRef.threadId,
+                  externalHostFile: isHostFile,
+                });
+              }}
+            >
+              <DownloadIcon className="size-3.5" />
+            </FileSurfaceAction>
+          ) : canReadFiles && attachment === undefined && isFolder && !isHostFile ? (
+            <FileSurfaceAction
+              label={workspaceDownloader.busy ? "正在打包文件夹…" : "打包下载当前文件夹 (.zip)"}
+              disabled={workspaceDownloader.busy}
+              onPress={() => {
+                void workspaceDownloader.downloadFolderZip(relativePath ?? "");
+              }}
+            >
+              <DownloadIcon className="size-3.5" />
+            </FileSurfaceAction>
           ) : null}
           {canOpenInBrowser ? (
             <FileSurfaceAction

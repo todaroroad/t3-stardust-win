@@ -3839,7 +3839,415 @@ copyAsset(
     );
     writeText(rel, src);
   }
-  assertIncludes(src, "MarkdownCarouselBlock", rel);
+    assertIncludes(src, "MarkdownCarouselBlock", rel);
+}
+
+// 10e. Remote & Mobile Workspace File / Folder Download (FilePreviewPanel + FileBrowserPanel)
+copyAsset(
+  "stardustWorkspaceDownload.ts",
+  "apps/web/src/components/files/stardustWorkspaceDownload.ts",
+);
+
+{
+  const rel = "apps/web/src/components/files/FilePreviewPanel.tsx";
+  let src = readText(rel);
+  if (!src.includes("useWorkspaceFileDownloader")) {
+    assertIncludes(src, 'import FileBrowserPanel from "./FileBrowserPanel";', rel);
+    src = src.replace(
+      'import FileBrowserPanel from "./FileBrowserPanel";',
+      'import FileBrowserPanel from "./FileBrowserPanel";\nimport { useWorkspaceFileDownloader } from "./stardustWorkspaceDownload";',
+    );
+    assertIncludes(
+      src,
+      "  const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);",
+      rel,
+    );
+    src = src.replace(
+      "  const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);",
+      "  const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);\n  const workspaceDownloader = useWorkspaceFileDownloader(environmentId, cwd);",
+    );
+    assertIncludes(src, "          {canOpenInBrowser ? (", rel);
+    src = src.replace(
+      "          {canOpenInBrowser ? (",
+      `          {canReadFiles &&
+          attachment === undefined &&
+          !isFolder &&
+          !showsLargeText &&
+          (absolutePath !== null || relativePath !== null) ? (
+            <FileSurfaceAction
+              label={workspaceDownloader.busy ? "正在准备下载…" : "下载文件"}
+              disabled={workspaceDownloader.busy}
+              onPress={() => {
+                const downloadTarget = isHostFile
+                  ? (absolutePath ?? relativePath!)
+                  : (relativePath ?? absolutePath!);
+                void workspaceDownloader.downloadFile(downloadTarget, {
+                  relativePathForUnsaved: !isHostFile ? relativePath : null,
+                  fallbackThreadId: draft ? null : threadRef.threadId,
+                  externalHostFile: isHostFile,
+                });
+              }}
+            >
+              <DownloadIcon className="size-3.5" />
+            </FileSurfaceAction>
+          ) : canReadFiles && attachment === undefined && isFolder && !isHostFile ? (
+            <FileSurfaceAction
+              label={workspaceDownloader.busy ? "正在打包文件夹…" : "打包下载当前文件夹 (.zip)"}
+              disabled={workspaceDownloader.busy}
+              onPress={() => {
+                void workspaceDownloader.downloadFolderZip(relativePath ?? "");
+              }}
+            >
+              <DownloadIcon className="size-3.5" />
+            </FileSurfaceAction>
+          ) : null}
+          {canOpenInBrowser ? (`,
+    );
+    writeText(rel, src);
+  }
+  assertIncludes(src, "useWorkspaceFileDownloader", rel);
+  assertIncludes(src, "打包下载当前文件夹 (.zip)", rel);
+}
+
+{
+  const rel = "apps/web/src/components/files/FileBrowserPanel.tsx";
+  let src = readText(rel);
+  if (!src.includes("useWorkspaceFileDownloader")) {
+    assertIncludes(
+      src,
+      'import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";',
+      rel,
+    );
+    src = src.replace(
+      'import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";',
+      'import { ChevronsDownUpIcon, ChevronsUpDownIcon, DownloadIcon } from "lucide-react";',
+    );
+    assertIncludes(src, 'import { useDirectoryEntries } from "./useDirectoryEntries";', rel);
+    src = src.replace(
+      'import { useDirectoryEntries } from "./useDirectoryEntries";',
+      'import { useDirectoryEntries } from "./useDirectoryEntries";\nimport { useWorkspaceFileDownloader } from "./stardustWorkspaceDownload";',
+    );
+    assertIncludes(src, "  const fileContextMenu = useFileContextMenu(environmentId);", rel);
+    src = src.replace(
+      "  const fileContextMenu = useFileContextMenu(environmentId);",
+      "  const fileContextMenu = useFileContextMenu(environmentId);\n  const workspaceDownloader = useWorkspaceFileDownloader(environmentId, cwd);",
+    );
+    assertIncludes(src, "  const [expandAll, setExpandAll] = useState(false);", rel);
+    src = src.replace(
+      "  const [expandAll, setExpandAll] = useState(false);",
+      `  const [expandAll, setExpandAll] = useState(false);
+  const [treeTargetOverride, setTreeTargetOverride] = useState<{
+    readonly forSelectedPath: string | null;
+    readonly path: string | null;
+  } | null>(null);`,
+    );
+    assertIncludes(
+      src,
+      "  const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =\n    buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);",
+      rel,
+    );
+    src = src.replace(
+      "  const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =\n    buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);",
+      `  const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =
+    buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);
+  const activeDownloadTargetPath =
+    treeTargetOverride && treeTargetOverride.forSelectedPath === selectedPath
+      ? treeTargetOverride.path
+      : selectedPath;
+  const activeDownloadTargetKind = activeDownloadTargetPath
+    ? (entryKinds.get(activeDownloadTargetPath) ?? "file")
+    : null;`,
+    );
+
+    const oldMenuBlock = `  const showEntryContextMenu = useStableCallback(
+    (item: TreeContextMenuItem, context: TreeContextMenuOpenContext) => {
+      const api = readLocalApi();
+      if (!api) {
+        context.close();
+        return;
+      }
+      const relativePath = item.path.replace(/\\/$/, "");
+      const mention = serializeComposerFileLink(panelPath(relativePath));
+      const pointer = contextMenuPointerRef.current;
+      const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
+      const anchorRect = context.anchorElement.getBoundingClientRect();
+      const position = pointerIsFresh
+        ? { x: pointer.x, y: pointer.y }
+        : { x: anchorRect.left, y: anchorRect.bottom };
+      const fileTarget = {
+        environmentId,
+        filePath: relativePath,
+        workspaceRoot: cwd,
+        isDirectory: item.kind === "directory",
+      };
+      const fileMenuItems = fileContextMenu.buildItems(fileTarget);
+      // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
+      context.close({ restoreFocus: !pointerIsFresh });
+      void settlePromise(async () => {
+        const clicked = await api.contextMenu.show(
+          [
+            ...fileMenuItems,
+            { id: "copy-path", label: gt("Copy path") },
+            { id: "copy-mention", label: gt("Copy mention") },
+            { id: "add-to-chat", label: gt("Add to chat") },
+          ],
+          position,
+          pointerIsFresh ? pointer.source : undefined,
+        );
+        if (clicked === null) return;`;
+
+    const newMenuBlock = `  const touchLongPressRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    rawPath: string;
+    timerId: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  const suppressTouchClickUntilRef = useRef<number>(0);
+
+  const clearTouchLongPress = () => {
+    if (touchLongPressRef.current !== null) {
+      clearTimeout(touchLongPressRef.current.timerId);
+      touchLongPressRef.current = null;
+    }
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending touch long-press timer on unmount
+  useEffect(() => () => clearTouchLongPress(), []);
+
+  const openEntryContextMenuAt = useStableCallback(
+    (
+      rawPath: string,
+      kind: "file" | "directory",
+      position: { x: number; y: number },
+      source?: ContextMenuSource,
+    ) => {
+      const api = readLocalApi();
+      if (!api) return;
+      const relativePath = rawPath.replace(/\\/$/, "");
+      const mention = serializeComposerFileLink(panelPath(relativePath));
+      const fileTarget = {
+        environmentId,
+        filePath: relativePath,
+        workspaceRoot: cwd,
+        isDirectory: kind === "directory",
+      };
+      const fileMenuItems = fileContextMenu.buildItems(fileTarget);
+      const downloadMenuItems =
+        kind === "directory"
+          ? hostFolder
+            ? []
+            : [
+                {
+                  id: "download-folder-zip",
+                  label: "打包下载文件夹 (.zip)",
+                  icon: "archive" as const,
+                },
+              ]
+          : [
+              { id: "download-file", label: "下载文件", icon: "download" as const },
+              ...(workspaceDownloader.canShareFiles
+                ? [{ id: "share-file", label: "分享 / 发送文件…", icon: "globe" as const }]
+                : []),
+            ];
+      void settlePromise(async () => {
+        const clicked = await api.contextMenu.show(
+          [
+            ...downloadMenuItems,
+            ...fileMenuItems,
+            { id: "copy-path", label: gt("Copy path") },
+            { id: "copy-mention", label: gt("Copy mention") },
+            { id: "add-to-chat", label: gt("Add to chat") },
+          ],
+          position,
+          source,
+        );
+        if (clicked === null) return;
+        if (clicked === "download-file") {
+          await workspaceDownloader.downloadFile(relativePath, {
+            relativePathForUnsaved: hostFolder ? null : relativePath,
+            externalHostFile: false,
+          });
+          return;
+        }
+        if (clicked === "share-file") {
+          await workspaceDownloader.shareFile(relativePath, {
+            relativePathForUnsaved: hostFolder ? null : relativePath,
+            externalHostFile: false,
+          });
+          return;
+        }
+        if (clicked === "download-folder-zip") {
+          await workspaceDownloader.downloadFolderZip(relativePath);
+          return;
+        }`;
+
+    assertIncludes(src, oldMenuBlock, rel);
+    src = src.replace(oldMenuBlock, newMenuBlock);
+
+    const oldMenuClose = `      }).then((result) => {
+        if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
+      });
+    },
+  );`;
+    const newMenuClose = `      }).then((result) => {
+        if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
+      });
+    },
+  );
+
+  const showEntryContextMenu = useStableCallback(
+    (item: TreeContextMenuItem, context: TreeContextMenuOpenContext) => {
+      const api = readLocalApi();
+      if (!api) {
+        context.close();
+        return;
+      }
+      const pointer = contextMenuPointerRef.current;
+      const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
+      const anchorRect = context.anchorElement.getBoundingClientRect();
+      const position = pointerIsFresh
+        ? { x: pointer.x, y: pointer.y }
+        : { x: anchorRect.left, y: anchorRect.bottom };
+      // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
+      context.close({ restoreFocus: !pointerIsFresh });
+      openEntryContextMenuAt(
+        item.path,
+        item.kind,
+        position,
+        pointerIsFresh ? pointer.source : undefined,
+      );
+    },
+  );`;
+    assertIncludes(src, oldMenuClose, rel);
+    src = src.replace(oldMenuClose, newMenuClose);
+
+    const oldSelectionBlock = `      const selectedPath = selectedPaths.at(-1)?.replace(/\\/$/, "");
+      if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
+        treeSelectionPathRef.current = selectedPath;
+        onOpenFile(panelPath(selectedPath));
+      }`;
+    const newSelectionBlock = `      const nextSelectedPath = selectedPaths.at(-1)?.replace(/\\/$/, "");
+      if (nextSelectedPath) {
+        setTreeTargetOverride({ forSelectedPath: selectedPath, path: nextSelectedPath });
+      }
+      if (nextSelectedPath && entryKindsRef.current.get(nextSelectedPath) === "file") {
+        treeSelectionPathRef.current = nextSelectedPath;
+        onOpenFile(panelPath(nextSelectedPath));
+      }`;
+    assertIncludes(src, oldSelectionBlock, rel);
+    src = src.replace(oldSelectionBlock, newSelectionBlock);
+
+    assertIncludes(src, "        {directoryPaths.length > 0 && !hostFolder ? (", rel);
+    src = src.replace(
+      "        {directoryPaths.length > 0 && !hostFolder ? (",
+      `        {activeDownloadTargetPath &&
+        !(activeDownloadTargetKind === "directory" && hostFolder) ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                disabled={workspaceDownloader.busy}
+                aria-label={
+                  activeDownloadTargetKind === "directory"
+                    ? "打包下载选中文件夹 (.zip)"
+                    : "下载当前选中文件"
+                }
+                onClick={() => {
+                  if (activeDownloadTargetKind === "directory") {
+                    void workspaceDownloader.downloadFolderZip(activeDownloadTargetPath);
+                  } else {
+                    void workspaceDownloader.downloadFile(activeDownloadTargetPath, {
+                      relativePathForUnsaved: hostFolder ? null : activeDownloadTargetPath,
+                      externalHostFile: false,
+                    });
+                  }
+                }}
+              />
+            }
+            label={
+              workspaceDownloader.busy
+                ? "正在处理下载…"
+                : activeDownloadTargetKind === "directory"
+                  ? \`打包下载文件夹 (\${activeDownloadTargetPath.split("/").at(-1) || activeDownloadTargetPath}.zip)\`
+                  : \`下载文件 (\${activeDownloadTargetPath.split("/").at(-1) || activeDownloadTargetPath})\`
+            }
+          >
+            <DownloadIcon className="size-3.5" />
+          </SharedTooltipTrigger>
+        ) : null}
+        {directoryPaths.length > 0 && !hostFolder ? (`,
+    );
+
+    const oldFileTreeBlock = `        <FileTree
+          model={model}
+          aria-label={gt("{projectName} files", { projectName })}
+          className="min-h-0 flex-1 overflow-hidden"
+          onClickCapture={(event) => {
+            if (`;
+    const newFileTreeBlock = `        <FileTree
+          model={model}
+          aria-label={gt("{projectName} files", { projectName })}
+          className="min-h-0 flex-1 overflow-hidden [-webkit-touch-callout:none] select-none"
+          onPointerDownCapture={(event) => {
+            if (event.pointerType !== "touch" || !event.isPrimary) return;
+            clearTouchLongPress();
+            const row = event.nativeEvent
+              .composedPath()
+              .find(
+                (node): node is Element =>
+                  node instanceof Element && node.matches('[role="treeitem"][data-item-path]'),
+              );
+            const rawPath = row?.getAttribute("data-item-path");
+            if (!rawPath) return;
+            const startX = event.clientX;
+            const startY = event.clientY;
+            const pointerId = event.pointerId;
+            const timerId = setTimeout(() => {
+              touchLongPressRef.current = null;
+              suppressTouchClickUntilRef.current = performance.now() + 900;
+              const normalized = rawPath.replace(/\\/$/, "");
+              const kind = rawPath.endsWith("/")
+                ? "directory"
+                : (entryKindsRef.current.get(normalized) ?? "file");
+              setTreeTargetOverride({ forSelectedPath: selectedPath, path: normalized });
+              openEntryContextMenuAt(rawPath, kind, { x: startX, y: startY }, "mouse");
+            }, 480);
+            touchLongPressRef.current = { pointerId, startX, startY, rawPath, timerId };
+          }}
+          onPointerMoveCapture={(event) => {
+            const active = touchLongPressRef.current;
+            if (!active || event.pointerId !== active.pointerId) return;
+            if (Math.hypot(event.clientX - active.startX, event.clientY - active.startY) > 10) {
+              clearTouchLongPress();
+            }
+          }}
+          onPointerUpCapture={(event) => {
+            if (touchLongPressRef.current?.pointerId === event.pointerId) {
+              clearTouchLongPress();
+            }
+          }}
+          onPointerCancelCapture={() => {
+            clearTouchLongPress();
+          }}
+          onClickCapture={(event) => {
+            if (performance.now() < suppressTouchClickUntilRef.current) {
+              suppressTouchClickUntilRef.current = 0;
+              event.preventDefault();
+              event.stopPropagation();
+              return;
+            }
+            if (`;
+    assertIncludes(src, oldFileTreeBlock, rel);
+    src = src.replace(oldFileTreeBlock, newFileTreeBlock);
+
+    writeText(rel, src);
+  }
+  assertIncludes(src, "useWorkspaceFileDownloader", rel);
+  assertIncludes(src, "download-folder-zip", rel);
+  assertIncludes(src, "touchLongPressRef", rel);
 }
 
 console.log(
