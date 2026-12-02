@@ -1,11 +1,15 @@
 import {
+  acknowledgeHeldCompletedThread,
+  observeThreadCompletedHoldInRender,
   openStardustThreadCategoryPicker,
+  useHeldCompletedThreadsVersion,
   usePinnedSectionCollapsed,
   useStardustCategorySettings,
 } from "./sidebar/stardustCategories";
 import {
   StardustAllProjectsCategories,
   StardustAllProjectsPinnedHeader,
+  StardustAllProjectsRecentSection,
   StardustAllProjectsTopWorkbench,
 } from "./sidebar/StardustAllProjectsWorkbench";
 import { StardustSidebarCategoryModals } from "./sidebar/StardustSidebarCategoryModals";
@@ -203,6 +207,9 @@ import {
 } from "./threadActionMenu.logic";
 import {
   applySidebarThreadDrop,
+  hasUnseenCompletion,
+  resolveSidebarRowStatus,
+  resolveThreadLastVisitedAt,
   filterSidebarV2VisibleThreads,
   groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
@@ -391,6 +398,8 @@ interface SidebarThreadPartitionInput {
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly workingShelfEnabled: boolean;
+  readonly holdUnreadInWorkingShelf?: boolean | undefined;
+  readonly localLastVisitedAtById?: Readonly<Record<string, string>> | undefined;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
   // Snooze wakes, the queued-turn grace and the Working shelf's exit grace depend
@@ -510,6 +519,8 @@ function useSidebarThreads(input: {
   );
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
+  const heldCompletedVersion = useHeldCompletedThreadsVersion();
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   const [settledTail, setSettledTail] = useState({
     scopeKey: projectScopeKey,
@@ -529,8 +540,10 @@ function useSidebarThreads(input: {
     connectedEnvironmentIds,
     optimisticDrop,
     workingShelfEnabled,
+    holdUnreadInWorkingShelf: scopedProjectKeys === null,
+    localLastVisitedAtById,
     sortActiveBySend: folderGroups !== null,
-    clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
+    clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}:${heldCompletedVersion}`,
   });
 
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
@@ -686,9 +699,39 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
   const working: EnvironmentThreadShell[] = [];
+  const isHeldUnreadCompletedInWorking = (thread: EnvironmentThreadShell): boolean => {
+    if (!input.holdUnreadInWorkingShelf) return false;
+    if (
+      thread.workflowRun != null ||
+      thread.lineage?.workflowStep === true ||
+      String(thread.id).startsWith("workflow:")
+    ) {
+      return false;
+    }
+    const tKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const activelyWorking = isThreadWorking(thread);
+    const completedToken =
+      thread.latestRun?.status === "completed"
+        ? (thread.latestRun.runId ?? thread.latestRun.completedAt ?? "done")
+        : null;
+    const heldByTransition = observeThreadCompletedHoldInRender(
+      tKey,
+      activelyWorking,
+      completedToken,
+    );
+    const lastVisitedAt = resolveThreadLastVisitedAt(
+      thread.lastVisitedAt,
+      input.localLastVisitedAtById?.[tKey],
+    );
+    const enriched = { ...thread, lastVisitedAt };
+    if (resolveSidebarRowStatus(enriched) !== "ready") return false;
+    return heldByTransition || hasUnseenCompletion(enriched);
+  };
   const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) =>
     workingShelfEnabled &&
-    (manuallyMoved ? isThreadWorking(thread) : inboxObservation.isWorking(thread))
+    (manuallyMoved
+      ? isThreadWorking(thread)
+      : inboxObservation.isWorking(thread) || isHeldUnreadCompletedInWorking(thread))
       ? working
       : active;
   const snoozed: EnvironmentThreadShell[] = [];
@@ -1598,6 +1641,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   })();
 
   const navigateToThread = (threadRef: ScopedThreadRef) => {
+    const navKey = scopedThreadKey(threadRef);
+    acknowledgeHeldCompletedThread(navKey);
+    useUiStateStore.getState().markThreadVisited(navKey, new Date().toISOString());
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
@@ -3986,6 +4032,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
                       switch (item.marker) {
                         case "pinned-header":
+                          if (isAllProjectsWorkbench) {
+                            items.push(
+                              <StardustAllProjectsRecentSection
+                                key="t3m-recent-10-section"
+                                allThreads={listedThreads}
+                                routeRowThreadKey={routeRowThreadKey}
+                                projectDisplayNameByKey={projectDisplayNameByKey}
+                                onNavigateToThread={navigateToThread}
+                                onThreadContextMenu={handleThreadContextMenu}
+                              />,
+                            );
+                          }
                           if (isAllProjectsWorkbench && pinnedThreads.length > 0) {
                             items.push(
                               <StardustAllProjectsPinnedHeader

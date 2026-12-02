@@ -78,7 +78,7 @@ export function ReadOnlyThreadTimeline(props: {
   const runningRunId = runtime?.activeRunId ?? null;
   const follow = useTimelineFollow({
     legendListRef: listRef,
-    composerTimelineInset: 0,
+    composerTimelineInset: 44,
     routeThreadKey: threadKey,
     activeThreadKey: threadKey,
     // Not a server thread: new turns follow the end instead of anchoring near the top.
@@ -135,7 +135,7 @@ export function ReadOnlyThreadTimeline(props: {
             anchorMessageId={null}
             onAnchorReady={ignore}
             onAnchorSizeChanged={ignore}
-            contentInsetEndAdjustment={0}
+            contentInsetEndAdjustment={44}
             emptyPlaceholderInset={0}
             liveFollowEnabled={follow.timelineLiveFollowEnabled}
             onIsAtEndChange={follow.onIsAtEndChangeStable}

@@ -2578,6 +2578,67 @@ export const StardustTopbarExportButton = memo(function StardustTopbarExportButt
   );
 });
 
+export const StardustBottomExportIconButton = memo(function StardustBottomExportIconButton({
+  threadRef,
+  threadTitle,
+  isServerThread,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly threadTitle: string;
+  readonly isServerThread: boolean;
+}) {
+  const exportEnabled = useThreadExportEnabled();
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!exportEnabled && open) setOpen(false);
+  }, [exportEnabled, open]);
+
+  if (!exportEnabled || !isServerThread) return null;
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <SharedTooltipTrigger
+        render={
+          <PopoverTrigger
+            data-stardust-export-trigger="true"
+            aria-label="下载或导出当前会话"
+            onPointerDown={(event) => event.preventDefault()}
+            className={cn(
+              "pointer-events-auto inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-foreground/85 transition-colors duration-150 select-none hover:bg-foreground/[0.08] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden active:scale-95",
+              open && "bg-primary/14 text-primary",
+            )}
+          />
+        }
+        label="导出 / 下载当前对话（HTML 网页或 Markdown）"
+      >
+        <DownloadIcon className="size-3.5 shrink-0" aria-hidden />
+      </SharedTooltipTrigger>
+      <PopoverPopup
+        side="top"
+        align="start"
+        sideOffset={10}
+        className="w-[min(324px,calc(100vw-1.5rem))] rounded-xl p-3"
+      >
+        <div className="mb-2 flex items-center justify-between">
+          <PopoverTitle className="text-xs font-semibold text-foreground">
+            导出当前会话
+          </PopoverTitle>
+          <span className="max-w-[170px] truncate text-[11px] text-muted-foreground">
+            {threadTitle}
+          </span>
+        </div>
+        <ExportOptionsForm
+          targets={[threadRef]}
+          titleHint={threadTitle}
+          showSwitchToBatch
+          onDone={() => setOpen(false)}
+        />
+      </PopoverPopup>
+    </Popover>
+  );
+});
+
 // -------------------- 2. Global Modal Host for Custom & Batch Project Export --------------------
 export const StardustThreadExportDialogHost = memo(function StardustThreadExportDialogHost() {
   const state = useExportDialogState();

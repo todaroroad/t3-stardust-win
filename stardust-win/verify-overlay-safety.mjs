@@ -43,6 +43,7 @@ const TARGET_FILES = [
   "apps/web/src/components/sidebar/stardustCategories.ts",
   "apps/web/src/components/sidebar/StardustSidebarCategoryModals.tsx",
   "apps/web/src/components/sidebar/StardustAllProjectsWorkbench.tsx",
+  "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
   "apps/web/src/components/sidebar/SidebarDraftBlock.tsx",
   "apps/web/src/components/sidebar/useUpdateEverything.ts",
   "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",

@@ -9,12 +9,15 @@ import type { ContextMenuSource, EnvironmentId, ScopedThreadRef } from "@t3tools
 import { AsyncResult } from "effect/reactivity";
 import {
   AlertCircleIcon,
+  CheckCircle2Icon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
+  HistoryIcon,
   LayersIcon,
+  LoaderCircleIcon,
   PinIcon,
   SparklesIcon,
   SquarePenIcon,
@@ -46,17 +49,22 @@ import {
 } from "../Sidebar.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
+  acknowledgeHeldCompletedThread,
   getVisibleCategories,
+  isThreadHeldCompletedUnread,
   resolveStardustThreadCategory,
   setCategorySettingsDialogOpen,
   setCollapsedCategories,
   setPinnedSectionCollapsed,
   toggleCategoryCollapsed,
   togglePinnedSectionCollapsed,
+  toggleRecentSectionCollapsed,
   uncollapseCategory,
   UNSORTED_CATEGORY_ID,
   useCollapsedCategories,
+  useHeldCompletedThreadsVersion,
   usePinnedSectionCollapsed,
+  useRecentSectionCollapsed,
   useSidebarNoAutoLocate,
   useStardustCategorySettings,
   useThreadCategoryOverrides,
@@ -813,6 +821,219 @@ export const StardustAllProjectsPinnedHeader = memo(function StardustAllProjects
           {pinnedThreads.length}
         </span>
       </button>
+    </li>
+  );
+});
+
+function parseMsOrZero(iso: string | null | undefined): number {
+  if (!iso) return 0;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function formatCompactRecentAge(ms: number): string {
+  if (!ms || ms <= 0) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return "刚刚";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d`;
+}
+
+/**
+ * Collapsible `最近使用` (Top 10 Most Recently Used Conversations) in `所有项目`
+ * Defaults to collapsed (`true`) until toggled by the user.
+ */
+export const StardustAllProjectsRecentSection = memo(function StardustAllProjectsRecentSection({
+  allThreads,
+  routeRowThreadKey,
+  projectDisplayNameByKey,
+  onNavigateToThread,
+  onThreadContextMenu,
+}: {
+  readonly allThreads: readonly EnvironmentThreadShell[];
+  readonly routeRowThreadKey: string | null;
+  readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
+  readonly onNavigateToThread: (ref: ScopedThreadRef) => void;
+  readonly onThreadContextMenu?:
+    | ((
+        ref: ScopedThreadRef,
+        position: { x: number; y: number },
+        source: ContextMenuSource,
+      ) => void)
+    | undefined;
+}) {
+  const isCollapsed = useRecentSectionCollapsed();
+  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const draftThreadKeys = useUnsentDraftThreadKeySet();
+  const heldVersion = useHeldCompletedThreadsVersion();
+
+  const recentEntries = useMemo(() => {
+    void heldVersion;
+    const candidates: Array<{
+      readonly key: string;
+      readonly thread: EnvironmentThreadShell;
+      readonly usedMs: number;
+      readonly isRunning: boolean;
+      readonly isUnreadDone: boolean;
+      readonly hasDraft: boolean;
+    }> = [];
+
+    for (const t of allThreads) {
+      if (t.deletedAt || t.archivedAt || t.lineage?.parentThreadId || isWorkflowStepThread(t)) {
+        continue;
+      }
+      const key = scopedThreadKey(scopeThreadRef(t.environmentId, t.id));
+      const visitedMs = resolveEffectiveVisitedMs(t, localLastVisitedAtById);
+      const usedMs = Math.max(
+        Number.isFinite(visitedMs) ? visitedMs : 0,
+        parseMsOrZero(t.latestUserAuthoredMessageAt),
+        parseMsOrZero(t.latestRun?.completedAt),
+        parseMsOrZero(t.latestRun?.requestedAt),
+        parseMsOrZero(t.updatedAt),
+        parseMsOrZero(t.createdAt),
+      );
+      const completedToken =
+        t.latestRun?.status === "completed"
+          ? (t.latestRun.runId ?? t.latestRun.completedAt ?? "done")
+          : null;
+      const running = isThreadActivelyRunning(t);
+      const unreadDone =
+        !running &&
+        (isThreadHeldCompletedUnread(key, completedToken) ||
+          (key !== routeRowThreadKey && isThreadUnreadCompleted(t, localLastVisitedAtById)));
+      candidates.push({
+        key,
+        thread: t,
+        usedMs,
+        isRunning: running,
+        isUnreadDone: unreadDone,
+        hasDraft: draftThreadKeys.has(key),
+      });
+    }
+
+    candidates.sort((a, b) => b.usedMs - a.usedMs || a.key.localeCompare(b.key));
+    return candidates.slice(0, 10);
+  }, [allThreads, localLastVisitedAtById, draftThreadKeys, routeRowThreadKey, heldVersion]);
+
+  const { hasRunning, hasUnreadCompleted, hasDraft, containsActiveRoute } = useMemo(() => {
+    let running = false;
+    let unread = false;
+    let draft = false;
+    let active = false;
+    for (const item of recentEntries) {
+      if (!running && item.isRunning) running = true;
+      if (!unread && item.isUnreadDone) unread = true;
+      if (!draft && item.hasDraft) draft = true;
+      if (!active && item.key === routeRowThreadKey) active = true;
+    }
+    return {
+      hasRunning: running,
+      hasUnreadCompleted: unread,
+      hasDraft: draft,
+      containsActiveRoute: active,
+    };
+  }, [recentEntries, routeRowThreadKey]);
+
+  if (recentEntries.length === 0) return null;
+
+  return (
+    <li className="list-none pt-1 select-none">
+      <button
+        type="button"
+        data-sidebar-row="sec:recent-10"
+        aria-expanded={!isCollapsed}
+        onClick={() => toggleRecentSectionCollapsed()}
+        className={cn(
+          "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover",
+          isCollapsed && containsActiveRoute && "bg-sidebar-row-active/45",
+        )}
+      >
+        <ChevronDownIcon
+          className={cn(
+            "size-3.5 shrink-0 text-sidebar-muted-foreground transition-transform duration-150",
+            isCollapsed && "-rotate-90",
+          )}
+        />
+        <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-cyan-500/14 text-cyan-400">
+          <HistoryIcon className="size-3" />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium">最近使用</span>
+        {isCollapsed ? (
+          <SectionStatusBadges
+            hasRunning={hasRunning}
+            hasUnreadCompleted={hasUnreadCompleted}
+            hasDraft={hasDraft}
+          />
+        ) : null}
+        <span className="shrink-0 text-xs text-sidebar-muted-foreground tabular-nums">
+          {recentEntries.length}
+        </span>
+      </button>
+      {!isCollapsed ? (
+        <ul role="presentation" className="mt-0.5 flex flex-col gap-0.5 pl-2 pr-1 pb-1">
+          {recentEntries.map(({ key, thread, usedMs, isRunning, isUnreadDone, hasDraft }) => {
+            const ref = scopeThreadRef(thread.environmentId, thread.id);
+            const isCurrent = key === routeRowThreadKey;
+            const projName =
+              projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
+            const ageLabel = formatCompactRecentAge(usedMs);
+            return (
+              <li key={`recent:${key}`} className="list-none">
+                <button
+                  type="button"
+                  onClick={() => {
+                    acknowledgeHeldCompletedThread(key);
+                    useUiStateStore.getState().markThreadVisited(key, new Date().toISOString());
+                    onNavigateToThread(ref);
+                  }}
+                  onContextMenu={(e) => {
+                    if (!onThreadContextMenu) return;
+                    e.preventDefault();
+                    onThreadContextMenu(
+                      ref,
+                      { x: e.clientX, y: e.clientY },
+                      eventContextMenuSource(e),
+                    );
+                  }}
+                  className={cn(
+                    "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+                    isCurrent
+                      ? "bg-sidebar-row-active text-sidebar-foreground"
+                      : "text-sidebar-foreground/90 hover:bg-sidebar-row-hover",
+                  )}
+                >
+                  {isRunning ? (
+                    <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-sky-400" />
+                  ) : isUnreadDone ? (
+                    <CheckCircle2Icon className="size-3.5 shrink-0 text-emerald-400" />
+                  ) : hasDraft ? (
+                    <SquarePenIcon className="size-3 shrink-0 text-amber-400" />
+                  ) : (
+                    <span className="size-1.5 shrink-0 rounded-full bg-sidebar-muted-foreground/45" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate font-medium">
+                    {thread.title || "未命名会话"}
+                  </span>
+                  {projName ? (
+                    <span className="max-w-[76px] shrink-0 truncate rounded bg-sidebar-foreground/[0.06] px-1 py-0.25 text-[10px] text-sidebar-muted-foreground">
+                      {projName}
+                    </span>
+                  ) : null}
+                  {ageLabel ? (
+                    <span className="shrink-0 text-[10.5px] text-sidebar-muted-foreground tabular-nums">
+                      {ageLabel}
+                    </span>
+                  ) : null}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
     </li>
   );
 });

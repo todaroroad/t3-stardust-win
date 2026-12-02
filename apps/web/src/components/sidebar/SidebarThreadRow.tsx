@@ -146,6 +146,7 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import { isThreadHeldCompletedUnread, useHeldCompletedThreadsVersion } from "./stardustCategories";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -809,7 +810,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
-  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
+  useHeldCompletedThreadsVersion();
+  const heldCompletedToken =
+    thread.latestRun?.status === "completed"
+      ? (thread.latestRun.runId ?? thread.latestRun.completedAt ?? "done")
+      : null;
+  const isUnread =
+    hasUnseenCompletion({ ...thread, lastVisitedAt }) ||
+    isThreadHeldCompletedUnread(threadKey, heldCompletedToken);
   const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);

@@ -744,3 +744,130 @@ export function expandAllAssistantResponses(threadKey: string): void {
   map.delete(threadKey);
   persistAndNotifyResponseCollapse();
 }
+
+// -------------------- Recent 10 Conversations Section (Default Collapsed) --------------------
+const RECENT_SECTION_COLLAPSED_STORAGE_KEY = "t3m:recent-10-collapsed:v1";
+let cachedRecentCollapsedRaw: string | null | undefined;
+let cachedRecentCollapsed = true;
+
+export function readRecentSectionCollapsed(): boolean {
+  if (typeof window === "undefined") return true;
+  let raw: string | null = null;
+  try {
+    raw = window.localStorage.getItem(RECENT_SECTION_COLLAPSED_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  if (raw !== cachedRecentCollapsedRaw) {
+    cachedRecentCollapsedRaw = raw;
+    // Default is collapsed (`true`) when unset
+    cachedRecentCollapsed = raw === null ? true : raw !== "0" && raw !== "false";
+  }
+  return cachedRecentCollapsed;
+}
+
+export function setRecentSectionCollapsed(collapsed: boolean): void {
+  try {
+    window.localStorage.setItem(RECENT_SECTION_COLLAPSED_STORAGE_KEY, collapsed ? "1" : "0");
+  } catch {
+    // ignore
+  }
+  cachedRecentCollapsedRaw = undefined;
+  notifyStoreChange();
+}
+
+export function toggleRecentSectionCollapsed(): void {
+  setRecentSectionCollapsed(!readRecentSectionCollapsed());
+}
+
+export function useRecentSectionCollapsed(): boolean {
+  return useSyncExternalStore(subscribeStore, readRecentSectionCollapsed, () => true);
+}
+
+// -------------------- Hold Completed Threads in Top Working Shelf Until Clicked --------------------
+const UNREAD_COMPLETED_HOLD_STORAGE_KEY = "t3m:working-completed-hold:v1";
+let completedHoldMapCache: Map<string, string> | null = null;
+const observedRunningKeys = new Set<string>();
+let completedHoldVersion = 0;
+
+function ensureCompletedHoldMap(): Map<string, string> {
+  if (completedHoldMapCache !== null) return completedHoldMapCache;
+  completedHoldMapCache = new Map<string, string>();
+  if (typeof window === "undefined") return completedHoldMapCache;
+  try {
+    const raw = window.localStorage.getItem(UNREAD_COMPLETED_HOLD_STORAGE_KEY);
+    if (!raw) return completedHoldMapCache;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return completedHoldMapCache;
+    }
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "string" && v.length > 0) {
+        completedHoldMapCache.set(k, v);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return completedHoldMapCache;
+}
+
+function persistCompletedHoldMapSilent(): void {
+  if (typeof window === "undefined" || completedHoldMapCache === null) return;
+  try {
+    const entries = [...completedHoldMapCache.entries()].slice(-150);
+    window.localStorage.setItem(
+      UNREAD_COMPLETED_HOLD_STORAGE_KEY,
+      JSON.stringify(Object.fromEntries(entries)),
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function observeThreadCompletedHoldInRender(
+  threadKey: string,
+  isActivelyWorking: boolean,
+  completedToken: string | null,
+): boolean {
+  const holdMap = ensureCompletedHoldMap();
+  if (isActivelyWorking) {
+    observedRunningKeys.add(threadKey);
+    if (holdMap.delete(threadKey)) {
+      persistCompletedHoldMapSilent();
+    }
+    return false;
+  }
+  if (observedRunningKeys.delete(threadKey) && completedToken !== null) {
+    holdMap.set(threadKey, completedToken);
+    persistCompletedHoldMapSilent();
+    return true;
+  }
+  return completedToken !== null && holdMap.get(threadKey) === completedToken;
+}
+
+export function isThreadHeldCompletedUnread(
+  threadKey: string,
+  completedToken: string | null,
+): boolean {
+  if (!completedToken) return false;
+  return ensureCompletedHoldMap().get(threadKey) === completedToken;
+}
+
+export function acknowledgeHeldCompletedThread(threadKey: string): void {
+  if (!threadKey) return;
+  observedRunningKeys.delete(threadKey);
+  const holdMap = ensureCompletedHoldMap();
+  if (!holdMap.delete(threadKey)) return;
+  completedHoldVersion += 1;
+  persistCompletedHoldMapSilent();
+  notifyStoreChange();
+}
+
+export function useHeldCompletedThreadsVersion(): number {
+  return useSyncExternalStore(
+    subscribeStore,
+    () => completedHoldVersion,
+    () => 0,
+  );
+}

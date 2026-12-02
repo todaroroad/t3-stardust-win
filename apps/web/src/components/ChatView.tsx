@@ -802,6 +802,7 @@ export default function ChatView(props: ChatViewProps) {
   const composerReservedHeightRef = useRef(0);
   const composerExpandedHeightRef = useRef(0);
   const [scrollToEndClearance, setScrollToEndClearance] = useState(0);
+  // effectiveTimelineBottomInset reserves +44px above composerOverlay so bottom-left quick bar never overlaps replies
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const multipleModelSelections = useAtomValue(fanoutSelectionsAtom);
@@ -2290,7 +2291,9 @@ export default function ChatView(props: ChatViewProps) {
     attachComposerOverlay: attachFollowComposerOverlay,
   } = useTimelineFollow({
     legendListRef,
-    composerTimelineInset,
+    composerTimelineInset: isDraftHeroState
+      ? composerTimelineInset
+      : Math.max(composerTimelineInset, scrollToEndClearance) + 44,
     routeThreadKey,
     activeThreadKey,
     isServerThread,
@@ -3791,7 +3794,11 @@ export default function ChatView(props: ChatViewProps) {
                   anchorMessageId={timelineAnchorMessageId}
                   onAnchorReady={onTimelineAnchorReadyStable}
                   onAnchorSizeChanged={onTimelineAnchorSizeChangedStable}
-                  contentInsetEndAdjustment={composerTimelineInset}
+                  contentInsetEndAdjustment={
+                    isDraftHeroState
+                      ? composerTimelineInset
+                      : Math.max(composerTimelineInset, scrollToEndClearance) + 44
+                  }
                   liveFollowEnabled={timelineLiveFollowEnabled}
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
@@ -3812,11 +3819,17 @@ export default function ChatView(props: ChatViewProps) {
                   hasStreamedTimelineRows ||
                   hasThreadNow) && (
                   <ScrollToEndButton
-                    bottom={scrollToEndClearance + 4}
+                    bottom={Math.max(composerTimelineInset, scrollToEndClearance) + 4}
                     summary={scrollToEndSummary}
                     isAtEnd={!showScrollToBottom}
                     collapseThreadKey={`${activeThread.environmentId}:${activeThread.id}`}
                     assistantMessages={headerAssistantMessages}
+                    exportTarget={{
+                      environmentId: activeThread.environmentId,
+                      threadId: activeThread.id,
+                      threadTitle: activeThread.title,
+                      isServerThread,
+                    }}
                     onScrollToEnd={() => scrollToEnd(true)}
                   />
                 )}

@@ -2010,11 +2010,6 @@ copyAsset(
     "ChatHeader.tsx",
   );
   assertIncludes(
-    readText("apps/web/src/components/chat/ChatHeader.tsx"),
-    "toggleInlineMediaPreviewEnabled",
-    "ChatHeader.tsx",
-  );
-  assertIncludes(
     readText("apps/web/src/components/chat/ChatCanvas.tsx"),
     "extraFutureShrink",
     "ChatCanvas.tsx",
@@ -2299,26 +2294,35 @@ function countMarkdownWords(text: string | null | undefined): number | null {
 //     - Reliable Windows bottom-right toast notification click-to-jump + foreground reveal
 // ---------------------------------------------------------------------------
 {
-  // 7h-1. apps/web/src/components/chat/TimelineOverlays.tsx -> ScrollToEndButton + floating 收起所有回答 / 展开所有回答
+  // 7h-1. apps/web/src/components/chat/TimelineOverlays.tsx -> Bottom-left pure-icon ScrollToEnd + 3-in-1 expandable tools capsule
   const ovRel = "apps/web/src/components/chat/TimelineOverlays.tsx";
   let ovSrc = readText(ovRel);
-  if (!ovSrc.includes("data-collapse-all-responses")) {
-    ovSrc = `import { T, useLocale } from "gt-react";
+  if (!ovSrc.includes("data-bottom-tools-capsule")) {
+    ovSrc = `import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { T, useLocale } from "gt-react";
 import {
   ChevronDownIcon,
+  ChevronLeftIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
+  EllipsisIcon,
+  EyeOffIcon,
+  ImageIcon,
   PaperclipIcon,
 } from "lucide-react";
+import { useState } from "react";
 
 import { cn } from "~/lib/utils";
 import {
   collapseAllAssistantResponses,
   expandAllAssistantResponses,
   isAssistantResponseCollapsed,
+  toggleInlineMediaPreviewEnabled,
+  useInlineMediaPreviewEnabled,
   useThreadResponseCollapseState,
 } from "../sidebar/stardustCategories";
-import { Button } from "../ui/button";
+import { StardustBottomExportIconButton } from "./StardustThreadExport";
 
 export function WorkspaceFileDropOverlay() {
   return (
@@ -2337,9 +2341,17 @@ export function WorkspaceFileDropOverlay() {
   );
 }
 
+export interface BottomQuickBarExportTarget {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly threadTitle: string;
+  readonly isServerThread: boolean;
+}
+
 /**
- * Sits \`bottom\` pixels up, clear of the composer and its attached banners. The summary names
- * what waits at the end of the timeline, which is out of view while it shows.
+ * Pure-icon bottom-left bar sitting cleanly above the composer stack without overlapping messages.
+ * Combines \`[↓]\` Scroll-to-End with an inline expandable 3-in-1 capsule:
+ * \`[⤡ 收起/展开回答]  [🖼️ 折叠/显示图片]  [📥 导出/下载对话]\`.
  */
 export function ScrollToEndButton(props: {
   readonly bottom: number;
@@ -2349,13 +2361,16 @@ export function ScrollToEndButton(props: {
   readonly assistantMessages?:
     | ReadonlyArray<{ readonly id: string; readonly createdAt: string }>
     | undefined;
+  readonly exportTarget?: BottomQuickBarExportTarget | null | undefined;
   readonly onScrollToEnd: () => void;
 }) {
   const locale = useLocale();
   const isZh = locale.startsWith("zh");
+  const [toolsExpanded, setToolsExpanded] = useState(false);
+  const inlineMediaPreviewEnabled = useInlineMediaPreviewEnabled();
   const collapseState = useThreadResponseCollapseState(props.collapseThreadKey);
   const hasAssistantResponses = (props.assistantMessages?.length ?? 0) > 0;
-  const showCollapseToggle =
+  const canToggleCollapse =
     Boolean(props.collapseThreadKey) &&
     (hasAssistantResponses || collapseState.collapsedBeforeMs > 0);
   const allResponsesCollapsed = hasAssistantResponses
@@ -2364,82 +2379,171 @@ export function ScrollToEndButton(props: {
       )
     : collapseState.collapsedBeforeMs > 0;
 
+  const hasActiveFilter = allResponsesCollapsed || !inlineMediaPreviewEnabled;
+  const scrollTitle = props.summary
+    ? \`\${isZh ? "回到底部" : "Scroll to end"} · \${props.summary}\`
+    : isZh
+      ? "回到底部"
+      : "Scroll to end";
+
+  const collapseTitle = allResponsesCollapsed
+    ? isZh
+      ? "展开本会话全部回答"
+      : "Expand all assistant replies"
+    : isZh
+      ? "收起本会话全部回答"
+      : "Collapse all assistant replies";
+
+  const mediaTitle = inlineMediaPreviewEnabled
+    ? isZh
+      ? "折叠对话内图片与视频预览"
+      : "Collapse inline media previews"
+    : isZh
+      ? "显示对话内图片与视频预览"
+      : "Show inline media previews";
+
   return (
     <div
-      className="chat-scroll-to-bottom pointer-events-none absolute z-30 flex flex-wrap items-center justify-center gap-1.5 py-1.5"
+      data-chat-bottom-quick-bar="true"
+      className="chat-composer-lane pointer-events-none absolute inset-x-0 z-30 py-1"
       style={{ bottom: props.bottom }}
     >
-      <Button
-        data-scroll-to-end="true"
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={props.onScrollToEnd}
-        className={cn(
-          "pointer-events-auto transition-opacity duration-150",
-          props.isAtEnd && "opacity-75 hover:opacity-100",
-        )}
-        size="xs"
-        variant="glass"
-      >
-        <ChevronDownIcon className="size-3.5" />
-        <T>Scroll to end</T>
-        {props.summary === null ? null : (
-          <span className="text-muted-foreground">
-            <span aria-hidden>· </span>
-            {props.summary}
-          </span>
-        )}
-      </Button>
-      {showCollapseToggle && props.collapseThreadKey ? (
-        <Button
-          data-collapse-all-responses="true"
-          aria-pressed={allResponsesCollapsed}
-          title={
-            allResponsesCollapsed
-              ? isZh
-                ? "一键展开本会话所有回答"
-                : "Expand all assistant replies in this thread"
-              : isZh
-                ? "一键收起本会话所有回答（新生成的回答仍默认展开）"
-                : "Collapse all assistant replies in this thread"
-          }
+      <div className="mx-auto flex w-full max-w-(--chat-content-max-width) items-center justify-start gap-1.5">
+        <button
+          type="button"
+          data-scroll-to-end="true"
+          aria-label={scrollTitle}
+          title={scrollTitle}
           onPointerDown={(event) => event.preventDefault()}
-          onClick={() => {
-            const key = props.collapseThreadKey;
-            if (!key) return;
-            if (allResponsesCollapsed) {
-              expandAllAssistantResponses(key);
-            } else {
-              collapseAllAssistantResponses(
-                key,
-                props.assistantMessages?.map((item) => item.id),
-              );
-            }
-          }}
+          onClick={props.onScrollToEnd}
           className={cn(
-            "pointer-events-auto transition-opacity duration-150",
-            allResponsesCollapsed
-              ? "border-primary/35 text-foreground opacity-95 hover:opacity-100"
-              : "opacity-90 hover:opacity-100",
+            "pointer-events-auto relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border bg-background/88 text-foreground shadow-xs backdrop-blur-md transition-[opacity,transform,background-color,border-color] duration-150 select-none hover:bg-muted/85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden active:scale-95",
+            props.isAtEnd
+              ? "border-border/65 opacity-80 hover:opacity-100"
+              : "border-primary/35 opacity-100",
           )}
-          size="xs"
-          variant="glass"
         >
-          {allResponsesCollapsed ? (
-            <ChevronsUpDownIcon className="size-3.5 text-primary" aria-hidden="true" />
-          ) : (
-            <ChevronsDownUpIcon className="size-3.5" aria-hidden="true" />
-          )}
-          <span>
-            {allResponsesCollapsed
-              ? isZh
-                ? "展开所有回答"
-                : "Expand all replies"
-              : isZh
-                ? "收起所有回答"
-                : "Collapse all replies"}
-          </span>
-        </Button>
-      ) : null}
+          <ChevronDownIcon className="size-4" aria-hidden="true" />
+          {props.summary !== null ? (
+            <span
+              aria-hidden="true"
+              className="absolute top-0.5 right-0.5 size-2 rounded-full bg-primary ring-2 ring-background"
+            />
+          ) : null}
+        </button>
+
+        {!toolsExpanded ? (
+          <button
+            type="button"
+            data-bottom-tools-capsule="collapsed"
+            aria-expanded={false}
+            aria-label={isZh ? "展开视图与导出工具" : "Expand view & export tools"}
+            title={isZh ? "展开视图与导出工具" : "Expand view & export tools"}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => setToolsExpanded(true)}
+            className={cn(
+              "pointer-events-auto relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border bg-background/88 text-foreground/85 shadow-xs backdrop-blur-md transition-[opacity,transform,background-color,border-color] duration-150 select-none hover:bg-muted/85 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden active:scale-95",
+              hasActiveFilter
+                ? "border-primary/35 text-foreground opacity-95"
+                : "border-border/65 opacity-85 hover:opacity-100",
+            )}
+          >
+            <EllipsisIcon className="size-4" aria-hidden="true" />
+            {hasActiveFilter ? (
+              <span
+                aria-hidden="true"
+                className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-primary"
+              />
+            ) : null}
+          </button>
+        ) : (
+          <div
+            role="toolbar"
+            aria-label={isZh ? "会话快捷工具" : "Conversation tools"}
+            data-bottom-tools-capsule="expanded"
+            className="pointer-events-auto inline-flex h-8 items-center gap-0.5 rounded-full border border-border/65 bg-background/92 px-1 shadow-xs backdrop-blur-md"
+          >
+            <button
+              type="button"
+              aria-label={isZh ? "收起工具" : "Collapse tools"}
+              title={isZh ? "收起工具" : "Collapse tools"}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => setToolsExpanded(false)}
+              className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors duration-150 select-none hover:bg-foreground/[0.08] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden active:scale-95"
+            >
+              <ChevronLeftIcon className="size-3.5" aria-hidden="true" />
+            </button>
+            <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border/65" />
+
+            <button
+              type="button"
+              data-collapse-all-responses="true"
+              disabled={!canToggleCollapse}
+              aria-pressed={allResponsesCollapsed}
+              aria-label={collapseTitle}
+              title={collapseTitle}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                const key = props.collapseThreadKey;
+                if (!key || !canToggleCollapse) return;
+                if (allResponsesCollapsed) {
+                  expandAllAssistantResponses(key);
+                } else {
+                  collapseAllAssistantResponses(
+                    key,
+                    props.assistantMessages?.map((item) => item.id),
+                  );
+                }
+              }}
+              className={cn(
+                "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors duration-150 select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden active:scale-95 disabled:cursor-not-allowed disabled:opacity-40",
+                allResponsesCollapsed
+                  ? "bg-primary/14 text-primary"
+                  : "text-foreground/85 hover:bg-foreground/[0.08] hover:text-foreground",
+              )}
+            >
+              {allResponsesCollapsed ? (
+                <ChevronsUpDownIcon className="size-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronsDownUpIcon className="size-3.5" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-toggle-inline-media="true"
+              aria-pressed={!inlineMediaPreviewEnabled}
+              aria-label={mediaTitle}
+              title={mediaTitle}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={toggleInlineMediaPreviewEnabled}
+              className={cn(
+                "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors duration-150 select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden active:scale-95",
+                !inlineMediaPreviewEnabled
+                  ? "bg-primary/14 text-primary"
+                  : "text-foreground/85 hover:bg-foreground/[0.08] hover:text-foreground",
+              )}
+            >
+              {inlineMediaPreviewEnabled ? (
+                <ImageIcon className="size-3.5" aria-hidden="true" />
+              ) : (
+                <EyeOffIcon className="size-3.5" aria-hidden="true" />
+              )}
+            </button>
+
+            {props.exportTarget ? (
+              <StardustBottomExportIconButton
+                threadRef={scopeThreadRef(
+                  props.exportTarget.environmentId,
+                  props.exportTarget.threadId,
+                )}
+                threadTitle={props.exportTarget.threadTitle}
+                isServerThread={props.exportTarget.isServerThread}
+              />
+            ) : null}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -2447,7 +2551,9 @@ export function ScrollToEndButton(props: {
     writeText(ovRel, ovSrc);
   }
   assertIncludes(ovSrc, "readonly isAtEnd?:", ovRel);
+  assertIncludes(ovSrc, "data-bottom-tools-capsule", ovRel);
   assertIncludes(ovSrc, "data-collapse-all-responses", ovRel);
+  assertIncludes(ovSrc, "toggleInlineMediaPreviewEnabled", ovRel);
 
   // 7h-2. apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx -> Always-visible ScrollToEndButton + collapse toggle
   const roRel = "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx";
@@ -2923,28 +3029,10 @@ function toggleAssistantCollapseFromBottom(
   assertIncludes(assistSrc, "summarizeCollapsedAssistantText", assistRel);
   assertIncludes(assistSrc, "toggleAssistantCollapseFromBottom", assistRel);
 
-  // 7h-6. apps/web/src/components/chat/ChatHeader.tsx -> Global 全部折叠 / 全部展开 button
+  // 7h-6. apps/web/src/components/chat/ChatHeader.tsx -> Keep topbar minimal (media, collapse & export moved to bottom-left capsule)
   const hdrRel = "apps/web/src/components/chat/ChatHeader.tsx";
   let hdrSrc = readText(hdrRel);
-  if (!hdrSrc.includes("collapseAllAssistantResponses")) {
-    hdrSrc = hdrSrc.replace(
-      'import { ChevronDownIcon, EyeOffIcon, ImageIcon } from "lucide-react";',
-      'import {\n  ChevronDownIcon,\n  ChevronsDownUpIcon,\n  ChevronsUpDownIcon,\n  EyeOffIcon,\n  ImageIcon,\n} from "lucide-react";',
-    );
-    hdrSrc = hdrSrc.replace(
-      `import {
-  toggleInlineMediaPreviewEnabled,
-  useInlineMediaPreviewEnabled,
-} from "../sidebar/stardustCategories";`,
-      `import {
-  collapseAllAssistantResponses,
-  expandAllAssistantResponses,
-  isAssistantResponseCollapsed,
-  toggleInlineMediaPreviewEnabled,
-  useInlineMediaPreviewEnabled,
-  useThreadResponseCollapseState,
-} from "../sidebar/stardustCategories";`,
-    );
+  if (!hdrSrc.includes("assistantMessages?:")) {
     hdrSrc = hdrSrc.replace(
       "  onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;\n}",
       `  onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
@@ -2953,70 +3041,9 @@ function toggleAssistantCollapseFromBottom(
     | undefined;
 }`,
     );
-    hdrSrc = hdrSrc.replace(
-      "  onOpenProjectSettings,\n  onFindInThread,\n}: ChatHeaderProps) {",
-      "  onOpenProjectSettings,\n  onFindInThread,\n  assistantMessages,\n}: ChatHeaderProps) {",
-    );
-    hdrSrc = hdrSrc.replace(
-      "  const inlineMediaPreviewEnabled = useInlineMediaPreviewEnabled();",
-      `  const inlineMediaPreviewEnabled = useInlineMediaPreviewEnabled();
-  const collapseThreadKey = \`\${activeThreadEnvironmentId}:\${activeThreadId}\`;
-  const collapseState = useThreadResponseCollapseState(collapseThreadKey);
-  const hasAssistantResponses = (assistantMessages?.length ?? 0) > 0;
-  const allResponsesCollapsed = hasAssistantResponses
-    ? assistantMessages!.every((item) =>
-        isAssistantResponseCollapsed(collapseState, item.id, item.createdAt, false),
-      )
-    : collapseState.collapsedBeforeMs > 0;`,
-    );
-    hdrSrc = hdrSrc.replace(
-      '        <span className="hidden sm:inline">预览图</span>\n      </SharedTooltipTrigger>',
-      `        <span className="hidden sm:inline">预览图</span>
-      </SharedTooltipTrigger>
-      {hasAssistantResponses || collapseState.collapsedBeforeMs > 0 ? (
-        <SharedTooltipTrigger
-          render={
-            <button
-              type="button"
-              aria-pressed={allResponsesCollapsed}
-              aria-label={allResponsesCollapsed ? "全部展开本会话所有回答" : "全部折叠本会话所有回答"}
-              onClick={() => {
-                if (allResponsesCollapsed) {
-                  expandAllAssistantResponses(collapseThreadKey);
-                } else {
-                  collapseAllAssistantResponses(
-                    collapseThreadKey,
-                    assistantMessages?.map((item) => item.id),
-                  );
-                }
-              }}
-              className={cn(
-                "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors duration-150 select-none [-webkit-app-region:no-drag] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]",
-                allResponsesCollapsed
-                  ? "border-primary/25 bg-primary/10 text-foreground/90 hover:bg-primary/16"
-                  : "border-border/60 bg-muted/35 text-muted-foreground hover:bg-muted/65 hover:text-foreground",
-              )}
-            />
-          }
-          label={
-            allResponsesCollapsed
-              ? "当前已折叠全部回答 · 点击一键展开本会话所有回答"
-              : "一键折叠收起本会话所有回答（新生成的回答仍默认展开）"
-          }
-        >
-          {allResponsesCollapsed ? (
-            <ChevronsUpDownIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
-          ) : (
-            <ChevronsDownUpIcon className="size-3.5 shrink-0" aria-hidden />
-          )}
-          <span className="hidden sm:inline">{allResponsesCollapsed ? "全部展开" : "全部折叠"}</span>
-        </SharedTooltipTrigger>
-      ) : null}`,
-    );
     writeText(hdrRel, hdrSrc);
   }
-  assertIncludes(hdrSrc, "collapseAllAssistantResponses", hdrRel);
-  assertIncludes(hdrSrc, '"全部展开" : "全部折叠"', hdrRel);
+  assertIncludes(hdrSrc, "assistantMessages?:", hdrRel);
 
   // 7h-7. apps/web/src/components/ThreadNotificationCoordinator.tsx & apps/desktop/src/electron/ElectronWindow.ts -> Reliable Windows Toast Click-to-Jump
   const notifRel = "apps/web/src/components/ThreadNotificationCoordinator.tsx";
@@ -3458,29 +3485,85 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
   assertIncludes(src, "download: [", rel);
 }
 
-// 9e. apps/web/src/components/chat/ChatHeader.tsx -> Topbar Export Button
+// 9e. apps/web/src/components/chat/ChatHeader.tsx -> Strip legacy topbar buttons (moved into bottom-left 3-in-1 capsule)
 {
   const rel = "apps/web/src/components/chat/ChatHeader.tsx";
   let src = readText(rel);
-  if (!src.includes("StardustTopbarExportButton")) {
+  if (
+    src.includes("StardustTopbarExportButton") ||
+    src.includes("toggleInlineMediaPreviewEnabled") ||
+    src.includes("collapseAllAssistantResponses")
+  ) {
     src = src.replace(
-      'import { SharedTooltipTrigger } from "../ui/shared-tooltip";',
-      'import { SharedTooltipTrigger } from "../ui/shared-tooltip";\nimport { StardustTopbarExportButton } from "./StardustThreadExport";',
+      `import {
+  ChevronDownIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
+  EyeOffIcon,
+  ImageIcon,
+} from "lucide-react";`,
+      'import { ChevronDownIcon } from "lucide-react";',
     );
     src = src.replace(
-      `      <div\n        aria-hidden\n        data-header-drag-spacer`,
-      `      <StardustTopbarExportButton
-        threadRef={activeThreadRef}
-        threadTitle={activeThreadTitle}
-        isServerThread={isServerThread}
-      />
-      <div
+      'import { ChevronDownIcon, EyeOffIcon, ImageIcon } from "lucide-react";',
+      'import { ChevronDownIcon } from "lucide-react";',
+    );
+    src = src.replace(
+      '\nimport { StardustTopbarExportButton } from "./StardustThreadExport";',
+      "",
+    );
+    src = src.replace(
+      `\nimport {
+  collapseAllAssistantResponses,
+  expandAllAssistantResponses,
+  isAssistantResponseCollapsed,
+  toggleInlineMediaPreviewEnabled,
+  useInlineMediaPreviewEnabled,
+  useThreadResponseCollapseState,
+} from "../sidebar/stardustCategories";`,
+      "",
+    );
+    src = src.replace(
+      `\nimport {
+  toggleInlineMediaPreviewEnabled,
+  useInlineMediaPreviewEnabled,
+} from "../sidebar/stardustCategories";`,
+      "",
+    );
+    src = src.replace(
+      "  onOpenProjectSettings,\n  onFindInThread,\n  assistantMessages,\n}: ChatHeaderProps) {",
+      "  onOpenProjectSettings,\n  onFindInThread,\n}: ChatHeaderProps) {",
+    );
+    src = src.replace(
+      `\n  const inlineMediaPreviewEnabled = useInlineMediaPreviewEnabled();
+  const collapseThreadKey = \`\${activeThreadEnvironmentId}:\${activeThreadId}\`;
+  const collapseState = useThreadResponseCollapseState(collapseThreadKey);
+  const hasAssistantResponses = (assistantMessages?.length ?? 0) > 0;
+  const allResponsesCollapsed = hasAssistantResponses
+    ? assistantMessages!.every((item) =>
+        isAssistantResponseCollapsed(collapseState, item.id, item.createdAt, false),
+      )
+    : collapseState.collapsedBeforeMs > 0;`,
+      "",
+    );
+    src = src.replace(
+      "\n  const inlineMediaPreviewEnabled = useInlineMediaPreviewEnabled();",
+      "",
+    );
+    const guestAnchor = `      <GuestShareIndicator threadRef={activeThreadRef} />
+        </span>
+      ) : null}`;
+    const spacerAnchor = `      <div
         aria-hidden
-        data-header-drag-spacer`,
-    );
+        data-header-drag-spacer`;
+    const gIdx = src.indexOf(guestAnchor);
+    const sIdx = src.indexOf(spacerAnchor);
+    if (gIdx !== -1 && sIdx !== -1 && sIdx > gIdx) {
+      src = src.slice(0, gIdx + guestAnchor.length) + "\n" + src.slice(sIdx);
+    }
     writeText(rel, src);
   }
-  assertIncludes(src, "StardustTopbarExportButton", rel);
+  assertIncludes(src, "data-header-drag-spacer", rel);
 }
 
 // 9f. apps/web/src/components/Sidebar.tsx -> Single & Multi-Select Right-Click Export + Dialog Host
@@ -4248,6 +4331,313 @@ copyAsset(
   assertIncludes(src, "useWorkspaceFileDownloader", rel);
   assertIncludes(src, "download-folder-zip", rel);
   assertIncludes(src, "touchLongPressRef", rel);
+}
+
+// 10f. All-Projects Hold-Until-Read + Collapsible Recent-10 + Zero-Overlap Bottom-Left Quick Bar
+{
+  const sbRel = "apps/web/src/components/Sidebar.tsx";
+  let sbSrc = readText(sbRel);
+  if (!sbSrc.includes("StardustAllProjectsRecentSection")) {
+    assertIncludes(
+      sbSrc,
+      `import {
+  openStardustThreadCategoryPicker,
+  usePinnedSectionCollapsed,
+  useStardustCategorySettings,
+} from "./sidebar/stardustCategories";`,
+      sbRel,
+    );
+    sbSrc = sbSrc.replace(
+      `import {
+  openStardustThreadCategoryPicker,
+  usePinnedSectionCollapsed,
+  useStardustCategorySettings,
+} from "./sidebar/stardustCategories";`,
+      `import {
+  acknowledgeHeldCompletedThread,
+  observeThreadCompletedHoldInRender,
+  openStardustThreadCategoryPicker,
+  useHeldCompletedThreadsVersion,
+  usePinnedSectionCollapsed,
+  useStardustCategorySettings,
+} from "./sidebar/stardustCategories";`,
+    );
+    assertIncludes(
+      sbSrc,
+      `import {
+  StardustAllProjectsCategories,
+  StardustAllProjectsPinnedHeader,
+  StardustAllProjectsTopWorkbench,
+} from "./sidebar/StardustAllProjectsWorkbench";`,
+      sbRel,
+    );
+    sbSrc = sbSrc.replace(
+      `import {
+  StardustAllProjectsCategories,
+  StardustAllProjectsPinnedHeader,
+  StardustAllProjectsTopWorkbench,
+} from "./sidebar/StardustAllProjectsWorkbench";`,
+      `import {
+  StardustAllProjectsCategories,
+  StardustAllProjectsPinnedHeader,
+  StardustAllProjectsRecentSection,
+  StardustAllProjectsTopWorkbench,
+} from "./sidebar/StardustAllProjectsWorkbench";`,
+    );
+    assertIncludes(sbSrc, "  applySidebarThreadDrop,\n", sbRel);
+    sbSrc = sbSrc.replace(
+      "  applySidebarThreadDrop,\n",
+      "  applySidebarThreadDrop,\n  hasUnseenCompletion,\n  resolveSidebarRowStatus,\n  resolveThreadLastVisitedAt,\n",
+    );
+    assertIncludes(sbSrc, "  readonly workingShelfEnabled: boolean;", sbRel);
+    sbSrc = sbSrc.replace(
+      "  readonly workingShelfEnabled: boolean;",
+      "  readonly workingShelfEnabled: boolean;\n  readonly holdUnreadInWorkingShelf?: boolean | undefined;\n  readonly localLastVisitedAtById?: Readonly<Record<string, string>> | undefined;",
+    );
+    assertIncludes(
+      sbSrc,
+      "  const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);",
+      sbRel,
+    );
+    sbSrc = sbSrc.replace(
+      "  const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);",
+      "  const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);\n  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);\n  const heldCompletedVersion = useHeldCompletedThreadsVersion();",
+    );
+    assertIncludes(
+      sbSrc,
+      "    workingShelfEnabled,\n    sortActiveBySend: folderGroups !== null,\n    clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,",
+      sbRel,
+    );
+    sbSrc = sbSrc.replace(
+      "    workingShelfEnabled,\n    sortActiveBySend: folderGroups !== null,\n    clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,",
+      "    workingShelfEnabled,\n    holdUnreadInWorkingShelf: scopedProjectKeys === null,\n    localLastVisitedAtById,\n    sortActiveBySend: folderGroups !== null,\n    clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}:${heldCompletedVersion}`,",
+    );
+    assertIncludes(
+      sbSrc,
+      `  const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) =>
+    workingShelfEnabled &&
+    (manuallyMoved ? isThreadWorking(thread) : inboxObservation.isWorking(thread))
+      ? working
+      : active;`,
+      sbRel,
+    );
+    sbSrc = sbSrc.replace(
+      `  const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) =>
+    workingShelfEnabled &&
+    (manuallyMoved ? isThreadWorking(thread) : inboxObservation.isWorking(thread))
+      ? working
+      : active;`,
+      `  const isHeldUnreadCompletedInWorking = (thread: EnvironmentThreadShell): boolean => {
+    if (!input.holdUnreadInWorkingShelf) return false;
+    if (
+      thread.workflowRun != null ||
+      thread.lineage?.workflowStep === true ||
+      String(thread.id).startsWith("workflow:")
+    ) {
+      return false;
+    }
+    const tKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const activelyWorking = isThreadWorking(thread);
+    const completedToken =
+      thread.latestRun?.status === "completed"
+        ? (thread.latestRun.runId ?? thread.latestRun.completedAt ?? "done")
+        : null;
+    const heldByTransition = observeThreadCompletedHoldInRender(
+      tKey,
+      activelyWorking,
+      completedToken,
+    );
+    const lastVisitedAt = resolveThreadLastVisitedAt(
+      thread.lastVisitedAt,
+      input.localLastVisitedAtById?.[tKey],
+    );
+    const enriched = { ...thread, lastVisitedAt };
+    if (resolveSidebarRowStatus(enriched) !== "ready") return false;
+    return heldByTransition || hasUnseenCompletion(enriched);
+  };
+  const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) =>
+    workingShelfEnabled &&
+    (manuallyMoved
+      ? isThreadWorking(thread)
+      : inboxObservation.isWorking(thread) || isHeldUnreadCompletedInWorking(thread))
+      ? working
+      : active;`,
+    );
+    assertIncludes(
+      sbSrc,
+      `  const navigateToThread = (threadRef: ScopedThreadRef) => {
+    if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {`,
+      sbRel,
+    );
+    sbSrc = sbSrc.replace(
+      `  const navigateToThread = (threadRef: ScopedThreadRef) => {
+    if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {`,
+      `  const navigateToThread = (threadRef: ScopedThreadRef) => {
+    const navKey = scopedThreadKey(threadRef);
+    acknowledgeHeldCompletedThread(navKey);
+    useUiStateStore.getState().markThreadVisited(navKey, new Date().toISOString());
+    if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {`,
+    );
+    assertIncludes(
+      sbSrc,
+      `                        case "pinned-header":
+                          if (isAllProjectsWorkbench && pinnedThreads.length > 0) {`,
+      sbRel,
+    );
+    sbSrc = sbSrc.replace(
+      `                        case "pinned-header":
+                          if (isAllProjectsWorkbench && pinnedThreads.length > 0) {`,
+      `                        case "pinned-header":
+                          if (isAllProjectsWorkbench) {
+                            items.push(
+                              <StardustAllProjectsRecentSection
+                                key="t3m-recent-10-section"
+                                allThreads={listedThreads}
+                                routeRowThreadKey={routeRowThreadKey}
+                                projectDisplayNameByKey={projectDisplayNameByKey}
+                                onNavigateToThread={navigateToThread}
+                                onThreadContextMenu={handleThreadContextMenu}
+                              />,
+                            );
+                          }
+                          if (isAllProjectsWorkbench && pinnedThreads.length > 0) {`,
+    );
+    writeText(sbRel, sbSrc);
+  }
+  assertIncludes(sbSrc, "StardustAllProjectsRecentSection", sbRel);
+  assertIncludes(sbSrc, "observeThreadCompletedHoldInRender", sbRel);
+}
+
+{
+  const rowRel = "apps/web/src/components/sidebar/SidebarThreadRow.tsx";
+  let rowSrc = readText(rowRel);
+  if (!rowSrc.includes("isThreadHeldCompletedUnread")) {
+    assertIncludes(
+      rowSrc,
+      'import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";',
+      rowRel,
+    );
+    rowSrc = rowSrc.replace(
+      'import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";',
+      'import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";\nimport { isThreadHeldCompletedUnread, useHeldCompletedThreadsVersion } from "./stardustCategories";',
+    );
+    assertIncludes(
+      rowSrc,
+      "  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });",
+      rowRel,
+    );
+    rowSrc = rowSrc.replace(
+      "  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });",
+      `  useHeldCompletedThreadsVersion();
+  const heldCompletedToken =
+    thread.latestRun?.status === "completed"
+      ? (thread.latestRun.runId ?? thread.latestRun.completedAt ?? "done")
+      : null;
+  const isUnread =
+    hasUnseenCompletion({ ...thread, lastVisitedAt }) ||
+    isThreadHeldCompletedUnread(threadKey, heldCompletedToken);`,
+    );
+    writeText(rowRel, rowSrc);
+  }
+  assertIncludes(rowSrc, "isThreadHeldCompletedUnread", rowRel);
+}
+
+{
+  const cvRel = "apps/web/src/components/ChatView.tsx";
+  let cvSrc = readText(cvRel);
+  if (!cvSrc.includes("effectiveTimelineBottomInset")) {
+    assertIncludes(
+      cvSrc,
+      `  } = useTimelineFollow({
+    legendListRef,
+    composerTimelineInset,`,
+      cvRel,
+    );
+    cvSrc = cvSrc.replace(
+      `  } = useTimelineFollow({
+    legendListRef,
+    composerTimelineInset,`,
+      `  } = useTimelineFollow({
+    legendListRef,
+    composerTimelineInset: isDraftHeroState
+      ? composerTimelineInset
+      : Math.max(composerTimelineInset, scrollToEndClearance) + 44,`,
+    );
+    assertIncludes(
+      cvSrc,
+      "                  contentInsetEndAdjustment={composerTimelineInset}",
+      cvRel,
+    );
+    cvSrc = cvSrc.replace(
+      "                  contentInsetEndAdjustment={composerTimelineInset}",
+      `                  contentInsetEndAdjustment={
+                    isDraftHeroState
+                      ? composerTimelineInset
+                      : Math.max(composerTimelineInset, scrollToEndClearance) + 44
+                  }`,
+    );
+    assertIncludes(
+      cvSrc,
+      `                  <ScrollToEndButton
+                    bottom={scrollToEndClearance + 4}
+                    summary={scrollToEndSummary}
+                    isAtEnd={!showScrollToBottom}
+                    collapseThreadKey={\`\${activeThread.environmentId}:\${activeThread.id}\`}
+                    assistantMessages={headerAssistantMessages}
+                    onScrollToEnd={() => scrollToEnd(true)}
+                  />`,
+      cvRel,
+    );
+    cvSrc = cvSrc.replace(
+      `                  <ScrollToEndButton
+                    bottom={scrollToEndClearance + 4}
+                    summary={scrollToEndSummary}
+                    isAtEnd={!showScrollToBottom}
+                    collapseThreadKey={\`\${activeThread.environmentId}:\${activeThread.id}\`}
+                    assistantMessages={headerAssistantMessages}
+                    onScrollToEnd={() => scrollToEnd(true)}
+                  />`,
+      `                  <ScrollToEndButton
+                    bottom={Math.max(composerTimelineInset, scrollToEndClearance) + 4}
+                    summary={scrollToEndSummary}
+                    isAtEnd={!showScrollToBottom}
+                    collapseThreadKey={\`\${activeThread.environmentId}:\${activeThread.id}\`}
+                    assistantMessages={headerAssistantMessages}
+                    exportTarget={{
+                      environmentId: activeThread.environmentId,
+                      threadId: activeThread.id,
+                      threadTitle: activeThread.title,
+                      isServerThread,
+                    }}
+                    onScrollToEnd={() => scrollToEnd(true)}
+                  />`,
+    );
+    // Mark effectiveTimelineBottomInset applied idempotently
+    cvSrc = cvSrc.replace(
+      "  const [scrollToEndClearance, setScrollToEndClearance] = useState(0);",
+      "  const [scrollToEndClearance, setScrollToEndClearance] = useState(0);\n  // effectiveTimelineBottomInset reserves +44px above composerOverlay so bottom-left quick bar never overlaps replies",
+    );
+    writeText(cvRel, cvSrc);
+  }
+  assertIncludes(cvSrc, "effectiveTimelineBottomInset", cvRel);
+  assertIncludes(cvSrc, "exportTarget={{", cvRel);
+}
+
+{
+  const roRel = "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx";
+  let roSrc = readText(roRel);
+  if (!roSrc.includes("contentInsetEndAdjustment={44}")) {
+    roSrc = roSrc.replace(
+      "    composerTimelineInset: 0,",
+      "    composerTimelineInset: 44,",
+    );
+    roSrc = roSrc.replace(
+      "            contentInsetEndAdjustment={0}",
+      "            contentInsetEndAdjustment={44}",
+    );
+    writeText(roRel, roSrc);
+  }
+  assertIncludes(roSrc, "contentInsetEndAdjustment={44}", roRel);
 }
 
 console.log(
