@@ -2294,10 +2294,10 @@ function countMarkdownWords(text: string | null | undefined): number | null {
 //     - Reliable Windows bottom-right toast notification click-to-jump + foreground reveal
 // ---------------------------------------------------------------------------
 {
-  // 7h-1. apps/web/src/components/chat/TimelineOverlays.tsx -> Bottom-left pure-icon ScrollToEnd + 3-in-1 expandable tools capsule
+  // 7h-1. apps/web/src/components/chat/TimelineOverlays.tsx -> Bottom-left pure-icon ScrollToEnd + Web Sidebar Trigger + 3-in-1 expandable tools capsule
   const ovRel = "apps/web/src/components/chat/TimelineOverlays.tsx";
   let ovSrc = readText(ovRel);
-  if (!ovSrc.includes("data-bottom-tools-capsule")) {
+  if (!ovSrc.includes("data-bottom-sidebar-trigger")) {
     ovSrc = `import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useLocale } from "gt-react";
@@ -2309,11 +2309,14 @@ import {
   EllipsisIcon,
   EyeOffIcon,
   ImageIcon,
+  PanelLeftCloseIcon,
+  PanelLeftIcon,
   PaperclipIcon,
 } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useOptionalSidebar } from "../ui/sidebar";
 import {
   collapseAllAssistantResponses,
   expandAllAssistantResponses,
@@ -2348,15 +2351,67 @@ export interface BottomQuickBarExportTarget {
   readonly isServerThread: boolean;
 }
 
+function BottomSidebarToggleIconButton({ isZh }: { readonly isZh: boolean }) {
+  const sidebar = useOptionalSidebar();
+  if (!sidebar) return null;
+  const isOpen = sidebar.isMobile ? sidebar.openMobile : sidebar.open;
+  const label = isOpen
+    ? isZh
+      ? "收起侧边栏"
+      : "Collapse sidebar"
+    : isZh
+      ? "打开侧边栏"
+      : "Open sidebar";
+
+  return (
+    <button
+      type="button"
+      data-bottom-sidebar-trigger="true"
+      aria-pressed={isOpen}
+      aria-label={label}
+      title={label}
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={() => sidebar.toggleSidebar()}
+      className="pointer-events-auto relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/65 bg-background/88 text-foreground/85 opacity-88 shadow-xs backdrop-blur-md transition-[opacity,transform,background-color,border-color,color] duration-150 select-none hover:bg-muted/85 hover:text-foreground hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden active:scale-95"
+    >
+      {isOpen ? (
+        <PanelLeftCloseIcon className="size-4" aria-hidden="true" />
+      ) : (
+        <PanelLeftIcon className="size-4" aria-hidden="true" />
+      )}
+    </button>
+  );
+}
+
+export function BottomSidebarOnlyBar(props: { readonly bottom: number }) {
+  const locale = useLocale();
+  const isZh = locale.startsWith("zh");
+  const sidebar = useOptionalSidebar();
+  if (!sidebar) return null;
+
+  return (
+    <div
+      data-chat-bottom-quick-bar="true"
+      className="chat-composer-lane pointer-events-none absolute inset-x-0 z-30 py-1"
+      style={{ bottom: props.bottom }}
+    >
+      <div className="mx-auto flex w-full max-w-(--chat-content-max-width) items-center justify-start gap-1.5">
+        <BottomSidebarToggleIconButton isZh={isZh} />
+      </div>
+    </div>
+  );
+}
+
 /**
  * Pure-icon bottom-left bar sitting cleanly above the composer stack without overlapping messages.
- * Combines \`[↓]\` Scroll-to-End with an inline expandable 3-in-1 capsule:
+ * Combines optional \`[◫]\` Web Sidebar Trigger + \`[↓]\` Scroll-to-End with an inline expandable 3-in-1 capsule:
  * \`[⤡ 收起/展开回答]  [🖼️ 折叠/显示图片]  [📥 导出/下载对话]\`.
  */
 export function ScrollToEndButton(props: {
   readonly bottom: number;
   readonly summary: string | null;
   readonly isAtEnd?: boolean | undefined;
+  readonly showSidebarTrigger?: boolean | undefined;
   readonly collapseThreadKey?: string | null | undefined;
   readonly assistantMessages?:
     | ReadonlyArray<{ readonly id: string; readonly createdAt: string }>
@@ -2409,6 +2464,7 @@ export function ScrollToEndButton(props: {
       style={{ bottom: props.bottom }}
     >
       <div className="mx-auto flex w-full max-w-(--chat-content-max-width) items-center justify-start gap-1.5">
+        {props.showSidebarTrigger ? <BottomSidebarToggleIconButton isZh={isZh} /> : null}
         <button
           type="button"
           data-scroll-to-end="true"
@@ -4638,6 +4694,526 @@ copyAsset(
     writeText(roRel, roSrc);
   }
   assertIncludes(roSrc, "contentInsetEndAdjustment={44}", roRel);
+}
+
+// ---------------------------------------------------------------------------
+// 17. Web-Only (`!isElectron`) One-Handed Bottom Controls & Mobile Project Rail
+// ---------------------------------------------------------------------------
+{
+  const uiSbRel = "apps/web/src/components/ui/sidebar.tsx";
+  let uiSbSrc = readText(uiSbRel);
+  if (!uiSbSrc.includes("useOptionalSidebar")) {
+    assertIncludes(
+      uiSbSrc,
+      `function useSidebar() {
+  const context = React.use(SidebarContext);
+  if (!context) {
+    throw new Error("useSidebar must be used within a SidebarProvider.");
+  }
+
+  return context;
+}`,
+      uiSbRel,
+    );
+    uiSbSrc = uiSbSrc.replace(
+      `function useSidebar() {
+  const context = React.use(SidebarContext);
+  if (!context) {
+    throw new Error("useSidebar must be used within a SidebarProvider.");
+  }
+
+  return context;
+}`,
+      `function useSidebar() {
+  const context = React.use(SidebarContext);
+  if (!context) {
+    throw new Error("useSidebar must be used within a SidebarProvider.");
+  }
+
+  return context;
+}
+
+function useOptionalSidebar() {
+  return React.use(SidebarContext);
+}`,
+    );
+    assertIncludes(uiSbSrc, "        <Sheet\n          onOpenChange={setOpenMobile}", uiSbRel);
+    uiSbSrc = uiSbSrc.replace(
+      `        <Sheet
+          onOpenChange={setOpenMobile}
+          onOpenChangeComplete={(open) => {
+            if (!open) setMobileSheetMounted(false);
+          }}
+          open={openMobile}
+        >`,
+      `        <Sheet
+          onOpenChange={(nextOpen, eventDetails) => {
+            const rawTarget = eventDetails?.event?.target;
+            if (
+              !nextOpen &&
+              rawTarget instanceof Element &&
+              rawTarget.closest("[data-quota-ui-managed='true']")
+            ) {
+              eventDetails.cancel();
+              return;
+            }
+            setOpenMobile(nextOpen);
+          }}
+          onOpenChangeComplete={(open) => {
+            if (!open) setMobileSheetMounted(false);
+          }}
+          open={openMobile}
+        >`,
+    );
+    assertIncludes(
+      uiSbSrc,
+      `            <div
+              className={cn(
+                "flex h-full w-full flex-col pb-safe pt-safe",
+                SIDEBAR_TITLEBAR_CONTROL_SIZE,
+                side === "left" ? "pl-safe" : "pr-safe",
+              )}
+              {...props}
+            >
+              {children}
+            </div>`,
+      uiSbRel,
+    );
+    uiSbSrc = uiSbSrc.replace(
+      `            <div
+              className={cn(
+                "flex h-full w-full flex-col pb-safe pt-safe",
+                SIDEBAR_TITLEBAR_CONTROL_SIZE,
+                side === "left" ? "pl-safe" : "pr-safe",
+              )}
+              {...props}
+            >
+              {children}
+            </div>`,
+      `            <div
+              className={cn(
+                "flex h-full w-full min-w-0 flex-row",
+                side === "left" ? "pl-safe" : "pr-safe",
+              )}
+              data-slot="sidebar-container"
+            >
+              <div
+                className={cn(
+                  "flex h-full min-w-0 flex-1 flex-col pb-safe pt-safe",
+                  SIDEBAR_TITLEBAR_CONTROL_SIZE,
+                )}
+                data-slot="sidebar-inner"
+                {...props}
+              >
+                {children}
+              </div>
+            </div>`,
+    );
+    assertIncludes(uiSbSrc, "  useMobileSidebarSheetMounted,\n  useSidebar,", uiSbRel);
+    uiSbSrc = uiSbSrc.replace(
+      "  useMobileSidebarSheetMounted,\n  useSidebar,",
+      "  useMobileSidebarSheetMounted,\n  useOptionalSidebar,\n  useSidebar,",
+    );
+    writeText(uiSbRel, uiSbSrc);
+  }
+  assertIncludes(uiSbSrc, "useOptionalSidebar", uiSbRel);
+  assertIncludes(uiSbSrc, 'data-slot="sidebar-container"', uiSbRel);
+}
+
+{
+  const aslRel = "apps/web/src/components/AppSidebarLayout.tsx";
+  let aslSrc = readText(aslRel);
+  if (!aslSrc.includes("data-web-bottom-sidebar-fallback")) {
+    aslSrc = aslSrc.replace(
+      "  const { toggleSidebar } = useSidebar();",
+      "  const { isMobile, toggleSidebar } = useSidebar();",
+    );
+    assertIncludes(
+      aslSrc,
+      `  return (
+    <div
+      ref={appShellCommandsRef}
+      className={cn(
+        "pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-controls-top)] z-50 ml-px flex h-[var(--workspace-topbar-height)] items-center",
+        mobileSidebarSheetMounted && "hidden",
+      )}
+      data-sidebar-control=""
+    >`,
+      aslRel,
+    );
+    aslSrc = aslSrc.replace(
+      `  return (
+    <div
+      ref={appShellCommandsRef}
+      className={cn(
+        "pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-controls-top)] z-50 ml-px flex h-[var(--workspace-topbar-height)] items-center",
+        mobileSidebarSheetMounted && "hidden",
+      )}
+      data-sidebar-control=""
+    >`,
+      `  if (!isElectron) {
+    const hideWebFallbackTrigger =
+      !showSidebar || mobileSidebarSheetMounted || (!isMobile && isSidebarVisible);
+    return (
+      <>
+        <div ref={appShellCommandsRef} className="hidden" data-sidebar-control="" />
+        {!hideWebFallbackTrigger ? (
+          <div
+            data-web-bottom-sidebar-fallback="true"
+            className="pointer-events-none fixed bottom-[max(1rem,calc(env(safe-area-inset-bottom)+0.625rem))] left-[max(0.875rem,calc(env(safe-area-inset-left)+0.75rem))] z-40 flex items-center in-[body:has([data-chat-bottom-quick-bar=true])]:hidden"
+          >
+            <SharedTooltipTrigger
+              render={
+                <SidebarTrigger
+                  variant="ghost"
+                  className="pointer-events-auto size-8! rounded-full border border-border/65 bg-background/88 text-foreground/85 opacity-90 shadow-xs backdrop-blur-md transition-[opacity,transform,background-color,border-color,color] duration-150 hover:bg-muted/85 hover:text-foreground hover:opacity-100 active:scale-95"
+                  aria-label={gt("Toggle main sidebar")}
+                />
+              }
+              label={
+                shortcutLabel
+                  ? gt("Toggle main sidebar ({shortcut})", { shortcut: shortcutLabel })
+                  : gt("Toggle main sidebar")
+              }
+              side="top"
+            />
+          </div>
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <div
+      ref={appShellCommandsRef}
+      className={cn(
+        "pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-controls-top)] z-50 ml-px flex h-[var(--workspace-topbar-height)] items-center",
+        mobileSidebarSheetMounted && "hidden",
+      )}
+      data-sidebar-control=""
+    >`,
+    );
+    aslSrc = aslSrc.replace(
+      '    "--panel-animation-duration": `${panelAnimationDurationMs}ms`,\n    ...windowControlsInsetStyle,',
+      '    "--panel-animation-duration": `${panelAnimationDurationMs}ms`,\n    ...(!isElectron ? { "--workspace-titlebar-content-left": "var(--workspace-gutter-start)" } : {}),\n    ...windowControlsInsetStyle,',
+    );
+    writeText(aslRel, aslSrc);
+  }
+  assertIncludes(aslSrc, "data-web-bottom-sidebar-fallback", aslRel);
+}
+
+{
+  const scRel = "apps/web/src/components/sidebar/SidebarChrome.tsx";
+  let scSrc = readText(scRel);
+  if (!scSrc.includes("isElectronEnv")) {
+    scSrc = scSrc.replace(
+      'import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";',
+      'import { isElectron as isElectronEnv } from "../../env";\nimport { useEnvironmentIdentificationMode } from "../../hooks/useSettings";',
+    );
+    assertIncludes(
+      scSrc,
+      `  return (
+    <div
+      className={cn(
+        "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
+        isElectron && "drag-region",
+      )}
+    >`,
+      scRel,
+    );
+    scSrc = scSrc.replace(
+      `  return (
+    <div
+      className={cn(
+        "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
+        isElectron && "drag-region",
+      )}
+    >`,
+      `  if (!isElectron) {
+    if (!backdropVariant && !pillLabel) {
+      return null;
+    }
+    return (
+      <div className="relative flex h-8 shrink-0 flex-row items-center px-[var(--sidebar-content-inset)] pt-1">
+        {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
+        {pillLabel ? (
+          <div className="relative z-10 flex h-7 items-center">
+            <Badge data-environment-identification="pill" size="sm" variant="secondary">
+              {pillLabel}
+            </Badge>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
+        isElectron && "drag-region",
+      )}
+    >`,
+    );
+    assertIncludes(
+      scSrc,
+      `      <SidebarThreadUndoNotice />
+      <SidebarUpdatePill />
+    </SidebarMenu>
+  );
+});
+
+export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+  return (
+    <SidebarFooter>
+      <SidebarProviderUpdatePill />
+      <SidebarUpdateArchitectureWarning />
+      <SidebarUtilityMenu />
+    </SidebarFooter>
+  );
+});`,
+      scRel,
+    );
+    scSrc = scSrc.replace(
+      `      <SidebarThreadUndoNotice />
+      <SidebarUpdatePill />
+    </SidebarMenu>
+  );
+});
+
+export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+  return (
+    <SidebarFooter>
+      <SidebarProviderUpdatePill />
+      <SidebarUpdateArchitectureWarning />
+      <SidebarUtilityMenu />
+    </SidebarFooter>
+  );
+});`,
+      `      <SidebarThreadUndoNotice />
+      <SidebarUpdatePill />
+      {!isElectronEnv ? (
+        <div className="ml-auto flex shrink-0 items-center">
+          <SharedTooltipTrigger
+            render={
+              <SidebarTrigger
+                className="size-8! rounded-md text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                aria-label={gt("Toggle main sidebar")}
+              />
+            }
+            label={gt("Toggle main sidebar")}
+            side="top"
+          />
+        </div>
+      ) : null}
+    </SidebarMenu>
+  );
+});
+
+export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+  topSlot,
+}: {
+  topSlot?: ReactNode;
+}) {
+  return (
+    <SidebarFooter>
+      {topSlot ? <div className="border-t border-sidebar-border/60 pt-1.5">{topSlot}</div> : null}
+      <SidebarProviderUpdatePill />
+      <SidebarUpdateArchitectureWarning />
+      <SidebarUtilityMenu />
+    </SidebarFooter>
+  );
+});`,
+    );
+    writeText(scRel, scSrc);
+  }
+  assertIncludes(scSrc, "isElectronEnv", scRel);
+  assertIncludes(scSrc, "topSlot?: ReactNode;", scRel);
+}
+
+{
+  const sbRel = "apps/web/src/components/Sidebar.tsx";
+  let sbSrc = readText(sbRel);
+  if (!sbSrc.includes("const sidebarThreadControls = (")) {
+    assertIncludes(
+      sbSrc,
+      `  const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  return (
+    <SidebarFolderDrop>
+      <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarContent
+        ref={sidebarContentRef}
+        className="min-h-full"
+        fixedHeader={
+          <SidebarGroup className="z-[1]">
+            <SidebarThreadHeader`,
+      sbRel,
+    );
+    sbSrc = sbSrc.replace(
+      `  const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  return (
+    <SidebarFolderDrop>
+      <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarContent
+        ref={sidebarContentRef}
+        className="min-h-full"
+        fixedHeader={
+          <SidebarGroup className="z-[1]">
+            <SidebarThreadHeader`,
+      `  const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const sidebarThreadControls = (
+            <SidebarThreadHeader`,
+    );
+    sbSrc = sbSrc.replace(
+      'data-project-scope-popup="true"\n                    align="start"',
+      'data-project-scope-popup="true"\n                    side={isElectron ? "bottom" : "top"}\n                    align={isElectron ? "start" : "end"}',
+    );
+    assertIncludes(
+      sbSrc,
+      `              activeSearchResultIndex={activeSearchResultIndex}
+              onClearSearch={clearThreadSearch}
+            />
+          </SidebarGroup>
+        }
+      >`,
+      sbRel,
+    );
+    sbSrc = sbSrc.replace(
+      `              activeSearchResultIndex={activeSearchResultIndex}
+              onClearSearch={clearThreadSearch}
+            />
+          </SidebarGroup>
+        }
+      >`,
+      `              activeSearchResultIndex={activeSearchResultIndex}
+              onClearSearch={clearThreadSearch}
+            />
+  );
+
+  return (
+    <SidebarFolderDrop>
+      <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarContent
+        ref={sidebarContentRef}
+        className="min-h-full"
+        fixedHeader={
+          isElectron ? <SidebarGroup className="z-[1]">{sidebarThreadControls}</SidebarGroup> : undefined
+        }
+      >`,
+    );
+    sbSrc = sbSrc.replace(
+      "      </SidebarContent>\n      <SidebarChromeFooter />",
+      "      </SidebarContent>\n      <SidebarChromeFooter topSlot={!isElectron ? sidebarThreadControls : undefined} />",
+    );
+    writeText(sbRel, sbSrc);
+  }
+  assertIncludes(sbSrc, "const sidebarThreadControls = (", sbRel);
+  assertIncludes(sbSrc, "topSlot={!isElectron ? sidebarThreadControls : undefined}", sbRel);
+}
+
+{
+  const cvRel = "apps/web/src/components/ChatView.tsx";
+  let cvSrc = readText(cvRel);
+  if (!cvSrc.includes("BottomSidebarOnlyBar")) {
+    cvSrc = cvSrc.replace(
+      'import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";',
+      'import {\n  BottomSidebarOnlyBar,\n  ScrollToEndButton,\n  WorkspaceFileDropOverlay,\n} from "./chat/TimelineOverlays";',
+    );
+    assertIncludes(
+      cvSrc,
+      `              {!isDraftHeroState &&
+                !threadDetailLoading &&
+                (timelineEntries.length > 0 ||
+                  headerAssistantMessages.length > 0 ||
+                  hasStreamedTimelineRows ||
+                  hasThreadNow) && (
+                  <ScrollToEndButton
+                    bottom={Math.max(composerTimelineInset, scrollToEndClearance) + 4}
+                    summary={scrollToEndSummary}
+                    isAtEnd={!showScrollToBottom}
+                    collapseThreadKey={\`\${activeThread.environmentId}:\${activeThread.id}\`}
+                    assistantMessages={headerAssistantMessages}
+                    exportTarget={{
+                      environmentId: activeThread.environmentId,
+                      threadId: activeThread.id,
+                      threadTitle: activeThread.title,
+                      isServerThread,
+                    }}
+                    onScrollToEnd={() => scrollToEnd(true)}
+                  />
+                )}`,
+      cvRel,
+    );
+    cvSrc = cvSrc.replace(
+      `              {!isDraftHeroState &&
+                !threadDetailLoading &&
+                (timelineEntries.length > 0 ||
+                  headerAssistantMessages.length > 0 ||
+                  hasStreamedTimelineRows ||
+                  hasThreadNow) && (
+                  <ScrollToEndButton
+                    bottom={Math.max(composerTimelineInset, scrollToEndClearance) + 4}
+                    summary={scrollToEndSummary}
+                    isAtEnd={!showScrollToBottom}
+                    collapseThreadKey={\`\${activeThread.environmentId}:\${activeThread.id}\`}
+                    assistantMessages={headerAssistantMessages}
+                    exportTarget={{
+                      environmentId: activeThread.environmentId,
+                      threadId: activeThread.id,
+                      threadTitle: activeThread.title,
+                      isServerThread,
+                    }}
+                    onScrollToEnd={() => scrollToEnd(true)}
+                  />
+                )}`,
+      `              {!isDraftHeroState &&
+              !threadDetailLoading &&
+              (timelineEntries.length > 0 ||
+                headerAssistantMessages.length > 0 ||
+                hasStreamedTimelineRows ||
+                hasThreadNow) ? (
+                <ScrollToEndButton
+                  bottom={Math.max(composerTimelineInset, scrollToEndClearance) + 4}
+                  summary={scrollToEndSummary}
+                  isAtEnd={!showScrollToBottom}
+                  showSidebarTrigger={!embedded && !isElectron}
+                  collapseThreadKey={\`\${activeThread.environmentId}:\${activeThread.id}\`}
+                  assistantMessages={headerAssistantMessages}
+                  exportTarget={{
+                    environmentId: activeThread.environmentId,
+                    threadId: activeThread.id,
+                    threadTitle: activeThread.title,
+                    isServerThread,
+                  }}
+                  onScrollToEnd={() => scrollToEnd(true)}
+                />
+              ) : !embedded && !isElectron && !isDraftHeroState ? (
+                <BottomSidebarOnlyBar
+                  bottom={Math.max(composerTimelineInset, scrollToEndClearance) + 4}
+                />
+              ) : null}`,
+    );
+    writeText(cvRel, cvSrc);
+  }
+  assertIncludes(cvSrc, "BottomSidebarOnlyBar", cvRel);
+  assertIncludes(cvSrc, "showSidebarTrigger={!embedded && !isElectron}", cvRel);
+}
+
+{
+  const roRel = "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx";
+  let roSrc = readText(roRel);
+  if (!roSrc.includes("showSidebarTrigger={!isElectron}")) {
+    roSrc = roSrc.replace(
+      'import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";',
+      'import { isElectron } from "~/env";\nimport { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";',
+    );
+    roSrc = roSrc.replace(
+      "            isAtEnd={!follow.showScrollToBottom}\n",
+      "            isAtEnd={!follow.showScrollToBottom}\n            showSidebarTrigger={!isElectron}\n",
+    );
+    writeText(roRel, roSrc);
+  }
+  assertIncludes(roSrc, "showSidebarTrigger={!isElectron}", roRel);
 }
 
 console.log(

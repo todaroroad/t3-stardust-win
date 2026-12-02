@@ -1837,6 +1837,10 @@
           row.querySelector('.t3-np-item-title').textContent = item.title || '未命名会话';
           row.querySelector('.t3-np-item-jump').addEventListener('click', () => {
             jumpToTask(item.environmentId, item.threadId, item.projectValue, item);
+            const mobileCloseTrigger = document.querySelector(
+              '[data-slot="sidebar"][data-mobile="true"][data-open] [data-sidebar="trigger"]'
+            );
+            mobileCloseTrigger?.click();
           });
           row.querySelector('.t3-np-item-remove').addEventListener('click', (e) => {
             e.stopPropagation();
@@ -1861,8 +1865,17 @@
         return;
       }
       renderNotifPopoverContent();
+      pop.style.left = '-9999px';
+      pop.style.top = '-9999px';
+      pop.style.bottom = 'auto';
+      pop.setAttribute('data-open', '1');
       const r = anchorBtn.getBoundingClientRect();
-      pop.style.left = `${Math.round(r.right + 10)}px`;
+      const pRect = pop.getBoundingClientRect();
+      const clampedLeft = Math.max(
+        12,
+        Math.min(window.innerWidth - pRect.width - 12, Math.round(r.right + 10))
+      );
+      pop.style.left = `${clampedLeft}px`;
       if (r.top < window.innerHeight * 0.5) {
         pop.style.top = `${Math.max(12, Math.round(r.top))}px`;
         pop.style.bottom = 'auto';
@@ -1870,7 +1883,6 @@
         pop.style.top = 'auto';
         pop.style.bottom = `${Math.max(12, Math.round(window.innerHeight - r.bottom))}px`;
       }
-      pop.setAttribute('data-open', '1');
     }
 
     // ==================== Left Rail Export Secondary Menu (#t3-export-popover) ====================
@@ -2092,7 +2104,11 @@
 
       const r = anchorBtn.getBoundingClientRect();
       const pRect = pop.getBoundingClientRect();
-      pop.style.left = `${Math.round(r.right + 10)}px`;
+      const clampedLeft = Math.max(
+        12,
+        Math.min(window.innerWidth - pRect.width - 12, Math.round(r.right + 10))
+      );
+      pop.style.left = `${clampedLeft}px`;
       if (r.top + pRect.height <= window.innerHeight - 12) {
         pop.style.top = `${Math.max(12, Math.round(r.top))}px`;
         pop.style.bottom = 'auto';
@@ -2220,9 +2236,11 @@
       if (oldStyle400) oldStyle400.remove();
       const oldStyle401 = document.getElementById('t3-stardust-enhancer-v401-style');
       if (oldStyle401) oldStyle401.remove();
-      if (document.getElementById('t3-stardust-enhancer-v402-style')) return;
+      const oldStyle402 = document.getElementById('t3-stardust-enhancer-v402-style');
+      if (oldStyle402) oldStyle402.remove();
+      if (document.getElementById('t3-stardust-enhancer-v403-style')) return;
       const style = document.createElement('style');
-      style.id = 't3-stardust-enhancer-v402-style';
+      style.id = 't3-stardust-enhancer-v403-style';
       style.textContent = `
         :root {
           --t3-rail-width: ${RAIL_WIDTH}px;
@@ -2277,6 +2295,19 @@
           }
         }
 
+        @media (max-width: 767px) {
+          [data-slot="sidebar"][data-mobile="true"][data-rail-mounted="1"] {
+            --t3-rail-width: 58px;
+          }
+          [data-slot="sidebar"][data-mobile="true"][data-rail-mounted="1"] #t3-project-rail {
+            padding-top: env(safe-area-inset-top, 0px);
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+          }
+          [data-slot="sidebar"][data-mobile="true"][data-rail-mounted="1"] .t3-rail-btn {
+            width: 52px;
+          }
+        }
+
         /* Telegram-style Vertical Project Folder Rail */
         #t3-project-rail {
           position: relative;
@@ -2306,7 +2337,7 @@
         }
 
         .t3-rail-top {
-          padding: calc(var(--workspace-topbar-height, 48px) + 2px) 4px 2px;
+          padding: ${IS_ELECTRON ? 'calc(var(--workspace-topbar-height, 48px) + 2px)' : '8px'} 4px 2px;
           flex-shrink: 0;
           display: flex;
           flex-direction: column;
@@ -2620,6 +2651,7 @@
           position: fixed;
           z-index: 2147483643;
           width: 320px;
+          max-width: calc(100vw - 24px);
           max-height: min(440px, calc(100vh - 32px));
           display: none;
           flex-direction: column;
@@ -2939,6 +2971,7 @@
           position: fixed;
           z-index: 2147483644;
           width: 304px;
+          max-width: calc(100vw - 24px);
           display: none;
           flex-direction: column;
           gap: 7px;
@@ -3593,7 +3626,16 @@
       }
 
       btn.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        if (
+          e.pointerType === 'touch' ||
+          e.button !== 0 ||
+          e.ctrlKey ||
+          e.metaKey ||
+          e.shiftKey ||
+          e.altKey
+        ) {
+          return;
+        }
         const rect = btn.getBoundingClientRect();
         const drag = {
           ...dragMeta,
@@ -3868,7 +3910,7 @@
       btn.appendChild(labelEl);
 
       btn.addEventListener('pointerenter', (e) => {
-        if (e.buttons === 0) showRailTooltip(btn);
+        if (e.pointerType === 'mouse' && e.buttons === 0) showRailTooltip(btn);
       });
       btn.addEventListener('pointerleave', hideRailTooltip);
       btn.addEventListener('pointerdown', hideRailTooltip);
@@ -3923,6 +3965,16 @@
       latestSidebarCtx = ctx;
 
       const { sidebar, triggerBtn, cbProps, projects, threads } = ctx;
+      const isMobileSidebar = sidebar.getAttribute('data-mobile') === 'true';
+      if (IS_ELECTRON && isMobileSidebar) {
+        unmountRailCleanly();
+        return;
+      }
+      if (isMobileSidebar && !sidebar.hasAttribute('data-open')) {
+        closeRailContextMenu();
+        closeNotifPopover();
+        closeExportPopover();
+      }
       const container = sidebar.querySelector('[data-slot="sidebar-container"]');
       if (!container) return;
 

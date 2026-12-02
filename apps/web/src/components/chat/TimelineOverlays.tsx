@@ -9,11 +9,14 @@ import {
   EllipsisIcon,
   EyeOffIcon,
   ImageIcon,
+  PanelLeftCloseIcon,
+  PanelLeftIcon,
   PaperclipIcon,
 } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useOptionalSidebar } from "../ui/sidebar";
 import {
   collapseAllAssistantResponses,
   expandAllAssistantResponses,
@@ -48,15 +51,67 @@ export interface BottomQuickBarExportTarget {
   readonly isServerThread: boolean;
 }
 
+function BottomSidebarToggleIconButton({ isZh }: { readonly isZh: boolean }) {
+  const sidebar = useOptionalSidebar();
+  if (!sidebar) return null;
+  const isOpen = sidebar.isMobile ? sidebar.openMobile : sidebar.open;
+  const label = isOpen
+    ? isZh
+      ? "收起侧边栏"
+      : "Collapse sidebar"
+    : isZh
+      ? "打开侧边栏"
+      : "Open sidebar";
+
+  return (
+    <button
+      type="button"
+      data-bottom-sidebar-trigger="true"
+      aria-pressed={isOpen}
+      aria-label={label}
+      title={label}
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={() => sidebar.toggleSidebar()}
+      className="pointer-events-auto relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/65 bg-background/88 text-foreground/85 opacity-88 shadow-xs backdrop-blur-md transition-[opacity,transform,background-color,border-color,color] duration-150 select-none hover:bg-muted/85 hover:text-foreground hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden active:scale-95"
+    >
+      {isOpen ? (
+        <PanelLeftCloseIcon className="size-4" aria-hidden="true" />
+      ) : (
+        <PanelLeftIcon className="size-4" aria-hidden="true" />
+      )}
+    </button>
+  );
+}
+
+export function BottomSidebarOnlyBar(props: { readonly bottom: number }) {
+  const locale = useLocale();
+  const isZh = locale.startsWith("zh");
+  const sidebar = useOptionalSidebar();
+  if (!sidebar) return null;
+
+  return (
+    <div
+      data-chat-bottom-quick-bar="true"
+      className="chat-composer-lane pointer-events-none absolute inset-x-0 z-30 py-1"
+      style={{ bottom: props.bottom }}
+    >
+      <div className="mx-auto flex w-full max-w-(--chat-content-max-width) items-center justify-start gap-1.5">
+        <BottomSidebarToggleIconButton isZh={isZh} />
+      </div>
+    </div>
+  );
+}
+
 /**
  * Pure-icon bottom-left bar sitting cleanly above the composer stack without overlapping messages.
- * Combines `[↓]` Scroll-to-End with an inline expandable 3-in-1 capsule:
+ * Combines optional `[◫]` Web Sidebar Trigger + `[↓]` Scroll-to-End with an inline expandable 3-in-1 capsule:
  * `[⤡ 收起/展开回答]  [🖼️ 折叠/显示图片]  [📥 导出/下载对话]`.
  */
 export function ScrollToEndButton(props: {
   readonly bottom: number;
   readonly summary: string | null;
   readonly isAtEnd?: boolean | undefined;
+  readonly showSidebarTrigger?: boolean | undefined;
   readonly collapseThreadKey?: string | null | undefined;
   readonly assistantMessages?:
     | ReadonlyArray<{ readonly id: string; readonly createdAt: string }>
@@ -109,6 +164,7 @@ export function ScrollToEndButton(props: {
       style={{ bottom: props.bottom }}
     >
       <div className="mx-auto flex w-full max-w-(--chat-content-max-width) items-center justify-start gap-1.5">
+        {props.showSidebarTrigger ? <BottomSidebarToggleIconButton isZh={isZh} /> : null}
         <button
           type="button"
           data-scroll-to-end="true"

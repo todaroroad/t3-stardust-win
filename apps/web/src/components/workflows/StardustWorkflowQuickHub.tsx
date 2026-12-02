@@ -57,6 +57,7 @@ import { createPortal } from "react-dom";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import { cn } from "../../lib/utils";
+import { useOptionalSidebar } from "../ui/sidebar";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
@@ -1321,8 +1322,10 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
     });
   };
 
+  const sidebar = useOptionalSidebar();
   const openThreadFromHub = (environmentId: EnvironmentId, threadId: ThreadId) => {
     closeWorkflowQuickHub();
+    if (sidebar?.isMobile) sidebar.setOpenMobile(false);
     void navigate({
       to: "/$environmentId/$threadId",
       params: { environmentId, threadId },
@@ -1331,6 +1334,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
 
   const openProjectWorkflowFullPage = (entry: EnrichedScheduledTaskItem) => {
     closeWorkflowQuickHub();
+    if (sidebar?.isMobile) sidebar.setOpenMobile(false);
     void navigate({
       to: "/workflows",
       search: {
@@ -1354,7 +1358,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
         left: `${posState.left}px`,
         bottom: `${posState.bottom}px`,
       }}
-      className="fixed z-[90] flex h-[min(560px,calc(100vh-24px))] w-[min(560px,calc(100vw-92px))] flex-col overflow-hidden rounded-xl border border-border/85 bg-popover text-popover-foreground shadow-2xl [-webkit-app-region:no-drag]"
+      className="fixed z-[90] flex h-[min(560px,calc(100vh-24px))] w-[min(560px,calc(100vw-92px))] flex-col overflow-hidden rounded-xl border border-border/85 bg-popover text-popover-foreground shadow-2xl [-webkit-app-region:no-drag] max-md:left-3! max-md:w-[calc(100vw-24px)]"
     >
       {/* Top Header */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/65 px-3.5 py-2.5">

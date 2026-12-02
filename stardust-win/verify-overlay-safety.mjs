@@ -79,6 +79,9 @@ const TARGET_FILES = [
   "apps/web/src/components/files/AttachmentFilePreview.tsx",
   "apps/web/src/components/usage/UsageLimitsPooled.tsx",
   "apps/web/src/components/ui/combobox.tsx",
+  "apps/web/src/components/ui/sidebar.tsx",
+  "apps/web/src/components/AppSidebarLayout.tsx",
+  "apps/web/src/components/sidebar/SidebarChrome.tsx",
 ];
 
 const KNOWN_GLOBALS = new Set([

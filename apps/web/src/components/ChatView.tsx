@@ -12,7 +12,11 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import {
+  BottomSidebarOnlyBar,
+  ScrollToEndButton,
+  WorkspaceFileDropOverlay,
+} from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -3813,26 +3817,31 @@ export default function ChatView(props: ChatViewProps) {
               </WorkspaceMutationIdContext>
 
               {!isDraftHeroState &&
-                !threadDetailLoading &&
-                (timelineEntries.length > 0 ||
-                  headerAssistantMessages.length > 0 ||
-                  hasStreamedTimelineRows ||
-                  hasThreadNow) && (
-                  <ScrollToEndButton
-                    bottom={Math.max(composerTimelineInset, scrollToEndClearance) + 4}
-                    summary={scrollToEndSummary}
-                    isAtEnd={!showScrollToBottom}
-                    collapseThreadKey={`${activeThread.environmentId}:${activeThread.id}`}
-                    assistantMessages={headerAssistantMessages}
-                    exportTarget={{
-                      environmentId: activeThread.environmentId,
-                      threadId: activeThread.id,
-                      threadTitle: activeThread.title,
-                      isServerThread,
-                    }}
-                    onScrollToEnd={() => scrollToEnd(true)}
-                  />
-                )}
+              !threadDetailLoading &&
+              (timelineEntries.length > 0 ||
+                headerAssistantMessages.length > 0 ||
+                hasStreamedTimelineRows ||
+                hasThreadNow) ? (
+                <ScrollToEndButton
+                  bottom={Math.max(composerTimelineInset, scrollToEndClearance) + 4}
+                  summary={scrollToEndSummary}
+                  isAtEnd={!showScrollToBottom}
+                  showSidebarTrigger={!embedded && !isElectron}
+                  collapseThreadKey={`${activeThread.environmentId}:${activeThread.id}`}
+                  assistantMessages={headerAssistantMessages}
+                  exportTarget={{
+                    environmentId: activeThread.environmentId,
+                    threadId: activeThread.id,
+                    threadTitle: activeThread.title,
+                    isServerThread,
+                  }}
+                  onScrollToEnd={() => scrollToEnd(true)}
+                />
+              ) : !embedded && !isElectron && !isDraftHeroState ? (
+                <BottomSidebarOnlyBar
+                  bottom={Math.max(composerTimelineInset, scrollToEndClearance) + 4}
+                />
+              ) : null}
             </div>
 
             <div

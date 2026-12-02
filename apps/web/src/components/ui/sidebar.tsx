@@ -99,6 +99,10 @@ function useSidebar() {
   return context;
 }
 
+function useOptionalSidebar() {
+  return React.use(SidebarContext);
+}
+
 function useSidebarVisibility() {
   const { isMobile, open, openMobile } = useSidebar();
   return isMobile ? openMobile : open;
@@ -332,7 +336,18 @@ function Sidebar({
     return (
       <SidebarInstanceContext value={instanceContextValue}>
         <Sheet
-          onOpenChange={setOpenMobile}
+          onOpenChange={(nextOpen, eventDetails) => {
+            const rawTarget = eventDetails?.event?.target;
+            if (
+              !nextOpen &&
+              rawTarget instanceof Element &&
+              rawTarget.closest("[data-quota-ui-managed='true']")
+            ) {
+              eventDetails.cancel();
+              return;
+            }
+            setOpenMobile(nextOpen);
+          }}
           onOpenChangeComplete={(open) => {
             if (!open) setMobileSheetMounted(false);
           }}
@@ -365,13 +380,21 @@ function Sidebar({
             </SheetHeader>
             <div
               className={cn(
-                "flex h-full w-full flex-col pb-safe pt-safe",
-                SIDEBAR_TITLEBAR_CONTROL_SIZE,
+                "flex h-full w-full min-w-0 flex-row",
                 side === "left" ? "pl-safe" : "pr-safe",
               )}
-              {...props}
+              data-slot="sidebar-container"
             >
-              {children}
+              <div
+                className={cn(
+                  "flex h-full min-w-0 flex-1 flex-col pb-safe pt-safe",
+                  SIDEBAR_TITLEBAR_CONTROL_SIZE,
+                )}
+                data-slot="sidebar-inner"
+                {...props}
+              >
+                {children}
+              </div>
             </div>
           </SheetPopup>
         </Sheet>
@@ -1024,6 +1047,7 @@ export {
   SidebarRail,
   SidebarTrigger,
   useMobileSidebarSheetMounted,
+  useOptionalSidebar,
   useSidebar,
   useSidebarVisibility,
 };

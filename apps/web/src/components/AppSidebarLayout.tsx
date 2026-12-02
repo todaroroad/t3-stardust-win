@@ -319,7 +319,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { toggleSidebar } = useSidebar();
+  const { isMobile, toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -382,6 +382,38 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
     () => (node: HTMLDivElement | null) =>
       node === null ? undefined : registerAppShellCommands(router, node),
   );
+
+  if (!isElectron) {
+    const hideWebFallbackTrigger =
+      !showSidebar || mobileSidebarSheetMounted || (!isMobile && isSidebarVisible);
+    return (
+      <>
+        <div ref={appShellCommandsRef} className="hidden" data-sidebar-control="" />
+        {!hideWebFallbackTrigger ? (
+          <div
+            data-web-bottom-sidebar-fallback="true"
+            className="pointer-events-none fixed bottom-[max(1rem,calc(env(safe-area-inset-bottom)+0.625rem))] left-[max(0.875rem,calc(env(safe-area-inset-left)+0.75rem))] z-40 flex items-center in-[body:has([data-chat-bottom-quick-bar=true])]:hidden"
+          >
+            <SharedTooltipTrigger
+              render={
+                <SidebarTrigger
+                  variant="ghost"
+                  className="pointer-events-auto size-8! rounded-full border border-border/65 bg-background/88 text-foreground/85 opacity-90 shadow-xs backdrop-blur-md transition-[opacity,transform,background-color,border-color,color] duration-150 hover:bg-muted/85 hover:text-foreground hover:opacity-100 active:scale-95"
+                  aria-label={gt("Toggle main sidebar")}
+                />
+              }
+              label={
+                shortcutLabel
+                  ? gt("Toggle main sidebar ({shortcut})", { shortcut: shortcutLabel })
+                  : gt("Toggle main sidebar")
+              }
+              side="top"
+            />
+          </div>
+        ) : null}
+      </>
+    );
+  }
 
   return (
     <div
@@ -461,6 +493,7 @@ export function AppSidebarLayout({
   const sidebarProviderStyle = {
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
+    ...(!isElectron ? { "--workspace-titlebar-content-left": "var(--workspace-gutter-start)" } : {}),
     ...windowControlsInsetStyle,
   } as CSSProperties;
 

@@ -3341,103 +3341,94 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
-  return (
-    <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} />
-      <SidebarContent
-        ref={sidebarContentRef}
-        className="min-h-full"
-        fixedHeader={
-          <SidebarGroup className="z-[1]">
-            <SidebarThreadHeader
-              hasProjects={projectGroups.length > 0}
-              projectScope={
-                <Combobox
-                  items={projectScopeItems}
-                  filteredItems={filteredProjectScopeItems}
-                  autoHighlight
-                  itemToStringLabel={(item) => item.label}
-                  isItemEqualToValue={(a, b) => a.value === b.value}
-                  open={projectScopeMenuState.open}
-                  onOpenChange={(open, eventDetails) => {
-                    if (eventDetails.isCanceled) return;
-                    if (open) suppressNextScopeChangeRef.current = false;
-                    dispatchProjectScopeMenu({ type: "open-changed", open });
-                  }}
-                  onItemHighlighted={(item) => {
-                    highlightedProjectScopeKeyRef.current = item?.value ?? null;
-                  }}
-                  value={selectedProjectScopeItem}
-                  onValueChange={(item, eventDetails) => {
-                    if (suppressNextScopeChangeRef.current) {
-                      suppressNextScopeChangeRef.current = false;
-                      return;
-                    }
-                    if (!item) return;
-                    if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
-                      dispatchProjectScopeMenu({ type: "open-changed", open: false });
-                      openAddProjectCommandPalette();
-                    } else if (item.value === "all") {
-                      setProjectScopeKeys([]);
-                    } else if (
-                      eventDetails.event instanceof MouseEvent &&
-                      eventDetails.event.shiftKey
-                    ) {
-                      // Canceling skips Base UI's commit, which would freeze the search query, and its close.
-                      eventDetails.cancel();
-                      toggleProjectScopeKey(item.value);
-                    } else {
-                      setProjectScopeKeys([item.value]);
-                    }
-                  }}
-                >
-                  <ComboboxTrigger
-                    render={
-                      <SidebarHeaderIconButton
-                        label={
-                          scopedProjectGroups.length > 0
-                            ? gt("Projects: {projects}", {
-                                projects: scopedProjectGroups
-                                  .map((project) => project.displayName)
-                                  .join(", "),
-                              })
-                            : gt("Projects")
-                        }
-                      />
+  const sidebarThreadControls = (
+    <SidebarThreadHeader
+      hasProjects={projectGroups.length > 0}
+      projectScope={
+        <Combobox
+          items={projectScopeItems}
+          filteredItems={filteredProjectScopeItems}
+          autoHighlight
+          itemToStringLabel={(item) => item.label}
+          isItemEqualToValue={(a, b) => a.value === b.value}
+          open={projectScopeMenuState.open}
+          onOpenChange={(open, eventDetails) => {
+            if (eventDetails.isCanceled) return;
+            if (open) suppressNextScopeChangeRef.current = false;
+            dispatchProjectScopeMenu({ type: "open-changed", open });
+          }}
+          onItemHighlighted={(item) => {
+            highlightedProjectScopeKeyRef.current = item?.value ?? null;
+          }}
+          value={selectedProjectScopeItem}
+          onValueChange={(item, eventDetails) => {
+            if (suppressNextScopeChangeRef.current) {
+              suppressNextScopeChangeRef.current = false;
+              return;
+            }
+            if (!item) return;
+            if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+              dispatchProjectScopeMenu({ type: "open-changed", open: false });
+              openAddProjectCommandPalette();
+            } else if (item.value === "all") {
+              setProjectScopeKeys([]);
+            } else if (eventDetails.event instanceof MouseEvent && eventDetails.event.shiftKey) {
+              // Canceling skips Base UI's commit, which would freeze the search query, and its close.
+              eventDetails.cancel();
+              toggleProjectScopeKey(item.value);
+            } else {
+              setProjectScopeKeys([item.value]);
+            }
+          }}
+        >
+          <ComboboxTrigger
+            render={
+              <SidebarHeaderIconButton
+                label={
+                  scopedProjectGroups.length > 0
+                    ? gt("Projects: {projects}", {
+                        projects: scopedProjectGroups
+                          .map((project) => project.displayName)
+                          .join(", "),
+                      })
+                    : gt("Projects")
+                }
+              />
+            }
+          >
+            {scopedProjectGroups.length > 1 ? (
+              <span className="flex shrink-0">
+                {scopedProjectGroups.slice(0, 2).map((project, index) => (
+                  <span
+                    key={project.projectKey}
+                    className={
+                      index === 0
+                        ? "flex"
+                        : "-ml-1 flex rounded-[25%] bg-sidebar ring-2 ring-sidebar"
                     }
                   >
-                    {scopedProjectGroups.length > 1 ? (
-                      <span className="flex shrink-0">
-                        {scopedProjectGroups.slice(0, 2).map((project, index) => (
-                          <span
-                            key={project.projectKey}
-                            className={
-                              index === 0
-                                ? "flex"
-                                : "-ml-1 flex rounded-[25%] bg-sidebar ring-2 ring-sidebar"
-                            }
-                          >
-                            <ProjectFavicon project={project} className="size-3.5" />
-                          </span>
-                        ))}
-                      </span>
-                    ) : scopedProjectGroups[0] ? (
-                      <span className="flex shrink-0">
-                        <ProjectFavicon project={scopedProjectGroups[0]} className="size-4" />
-                      </span>
-                    ) : (
-                      <FolderIcon className="size-4" />
-                    )}
-                  </ComboboxTrigger>
-                  {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
-                  <ComboboxPopup
-                    data-project-scope-popup="true"
-                    align="start"
-                    collisionAvoidance={{ side: "flip", align: "shift" }}
-                    className="w-full max-w-xl overflow-hidden"
-                    finalFocus={(closeType) => closeType === "keyboard"}
-                    render={<TooltipScrollDismissArea holdPositionOnExit />}
-                  >
+                    <ProjectFavicon project={project} className="size-3.5" />
+                  </span>
+                ))}
+              </span>
+            ) : scopedProjectGroups[0] ? (
+              <span className="flex shrink-0">
+                <ProjectFavicon project={scopedProjectGroups[0]} className="size-4" />
+              </span>
+            ) : (
+              <FolderIcon className="size-4" />
+            )}
+          </ComboboxTrigger>
+          {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
+          <ComboboxPopup
+            data-project-scope-popup="true"
+            side={isElectron ? "bottom" : "top"}
+            align={isElectron ? "start" : "end"}
+            collisionAvoidance={{ side: "flip", align: "shift" }}
+            className="w-full max-w-xl overflow-hidden"
+            finalFocus={(closeType) => closeType === "keyboard"}
+            render={<TooltipScrollDismissArea holdPositionOnExit />}
+          >
                     <div className="flex shrink-0 items-center gap-2 border-b border-foreground/[0.07] pr-3 [&>label]:flex-1 [&>label]:pt-2.5 [&>label]:pb-2 [&>label>div]:border-b-0 [&>label>div]:pb-0">
                       <ComboboxSearchInput
                         aria-label={gt("Search projects")}
@@ -3666,7 +3657,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
-          </SidebarGroup>
+  );
+
+  return (
+    <SidebarFolderDrop>
+      <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarContent
+        ref={sidebarContentRef}
+        className="min-h-full"
+        fixedHeader={
+          isElectron ? <SidebarGroup className="z-[1]">{sidebarThreadControls}</SidebarGroup> : undefined
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
@@ -4207,7 +4207,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarChromeFooter />
+      <SidebarChromeFooter topSlot={!isElectron ? sidebarThreadControls : undefined} />
       <StardustSidebarCategoryModals
         activeThreads={filterSidebarV2VisibleThreads(listedThreads, null, delegatedUnderParent).flatMap((t) => {
           if (

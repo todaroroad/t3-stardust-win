@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 
+import { isElectron } from "~/env";
 import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";
 import { SideThreadsOpenContext } from "~/hooks/useSideThreadTrigger";
 import { useTheme } from "~/hooks/useTheme";
@@ -149,6 +150,7 @@ export function ReadOnlyThreadTimeline(props: {
             summary={null}
             bottom={4}
             isAtEnd={!follow.showScrollToBottom}
+            showSidebarTrigger={!isElectron}
             collapseThreadKey={`${NO_ENVIRONMENT_ID}:readonly`}
             assistantMessages={readonlyAssistantMessages}
             onScrollToEnd={() => follow.scrollToEnd(true)}
