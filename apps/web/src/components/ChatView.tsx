@@ -807,6 +807,9 @@ export default function ChatView(props: ChatViewProps) {
   const composerExpandedHeightRef = useRef(0);
   const [scrollToEndClearance, setScrollToEndClearance] = useState(0);
   // effectiveTimelineBottomInset reserves +44px above composerOverlay so bottom-left quick bar never overlaps replies
+  const [webComposerCollapsedForKey, setWebComposerCollapsedForKey] = useState<string | null>(null);
+  const webComposerExpandGraceUntilRef = useRef(0);
+  const timelineTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const multipleModelSelections = useAtomValue(fanoutSelectionsAtom);
@@ -3585,6 +3588,47 @@ export default function ChatView(props: ChatViewProps) {
     addFolders: addDroppedFoldersToComposer,
   });
 
+  const effectiveWebComposerCollapsed =
+    !isElectron &&
+    !embedded &&
+    !isDraftHeroState &&
+    activePendingApproval === null &&
+    activePendingUserInput === null &&
+    webComposerCollapsedForKey === activeThreadKey;
+  const collapsedQuickBarBottom = (serverProjection?.runs.length ?? 0) > 0 ? 32 : 10;
+  const activeQuickBarBottom = effectiveWebComposerCollapsed
+    ? collapsedQuickBarBottom
+    : Math.max(composerTimelineInset, scrollToEndClearance) + 4;
+  const composerHasDraftForOrb = Boolean(promptRef.current?.trim()) || composerHasNonPromptContent;
+  const isComposerTurnRunning = phase === "running" || phase === "connecting";
+
+  const tryCollapseWebComposer = () => {
+    if (isElectron || embedded || isDraftHeroState) return;
+    if (webComposerCollapsedForKey === activeThreadKey) return;
+    if (Date.now() < webComposerExpandGraceUntilRef.current) return;
+    if (activePendingApproval !== null || activePendingUserInput !== null) return;
+    if (timelineEntries.length === 0 && !hasStreamedTimelineRows) return;
+    if (composerRef.current?.isModelPickerOpen()) return;
+    const activeEl = document.activeElement;
+    if (activeEl instanceof Node && composerOverlayElement?.contains(activeEl)) return;
+    if (
+      document.querySelector(
+        '[data-slot="popover-popup"][data-open], [data-slot="menu-popup"][data-open], [data-slot="combobox-popup"][data-open]',
+      )
+    ) {
+      return;
+    }
+    setWebComposerCollapsedForKey(activeThreadKey);
+  };
+
+  const expandWebComposer = (pointerType?: string) => {
+    webComposerExpandGraceUntilRef.current = Date.now() + 650;
+    setWebComposerCollapsedForKey(null);
+    if (pointerType === "mouse") {
+      scheduleComposerFocusStable();
+    }
+  };
+
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
@@ -3700,6 +3744,42 @@ export default function ChatView(props: ChatViewProps) {
             <div
               {...conversationArea}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
+              onTouchStartCapture={
+                !isElectron && !embedded
+                  ? (event) => {
+                      const touch = event.touches[0];
+                      if (!touch) return;
+                      timelineTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+                    }
+                  : undefined
+              }
+              onTouchMoveCapture={
+                !isElectron && !embedded
+                  ? (event) => {
+                      const start = timelineTouchStartRef.current;
+                      const touch = event.touches[0];
+                      if (!start || !touch) return;
+                      const dx = touch.clientX - start.x;
+                      const dy = start.y - touch.clientY;
+                      if (Math.abs(dy) >= 22 && Math.abs(dy) > Math.abs(dx) * 1.25) {
+                        timelineTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+                        tryCollapseWebComposer();
+                      }
+                    }
+                  : undefined
+              }
+              onWheelCapture={
+                !isElectron && !embedded
+                  ? (event) => {
+                      if (
+                        Math.abs(event.deltaY) >= 18 &&
+                        Math.abs(event.deltaY) > Math.abs(event.deltaX)
+                      ) {
+                        tryCollapseWebComposer();
+                      }
+                    }
+                  : undefined
+              }
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
@@ -3823,10 +3903,14 @@ export default function ChatView(props: ChatViewProps) {
                 hasStreamedTimelineRows ||
                 hasThreadNow) ? (
                 <ScrollToEndButton
-                  bottom={Math.max(composerTimelineInset, scrollToEndClearance) + 4}
+                  bottom={activeQuickBarBottom}
                   summary={scrollToEndSummary}
                   isAtEnd={!showScrollToBottom}
                   showSidebarTrigger={!embedded && !isElectron}
+                  composerCollapsed={effectiveWebComposerCollapsed}
+                  composerHasDraft={composerHasDraftForOrb}
+                  isRunning={isComposerTurnRunning}
+                  onExpandComposer={expandWebComposer}
                   collapseThreadKey={`${activeThread.environmentId}:${activeThread.id}`}
                   assistantMessages={headerAssistantMessages}
                   exportTarget={{
@@ -3839,7 +3923,11 @@ export default function ChatView(props: ChatViewProps) {
                 />
               ) : !embedded && !isElectron && !isDraftHeroState ? (
                 <BottomSidebarOnlyBar
-                  bottom={Math.max(composerTimelineInset, scrollToEndClearance) + 4}
+                  bottom={activeQuickBarBottom}
+                  composerCollapsed={effectiveWebComposerCollapsed}
+                  composerHasDraft={composerHasDraftForOrb}
+                  isRunning={isComposerTurnRunning}
+                  onExpandComposer={expandWebComposer}
                 />
               ) : null}
             </div>
@@ -3865,7 +3953,15 @@ export default function ChatView(props: ChatViewProps) {
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
                 <div
                   data-chat-composer-stack="true"
-                  className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
+                  onFocusCapture={() => {
+                    if (webComposerCollapsedForKey !== null) {
+                      setWebComposerCollapsedForKey(null);
+                    }
+                  }}
+                  className={cn(
+                    "group/composer-stack relative z-10 mx-auto w-full max-w-(--chat-content-max-width)",
+                    effectiveWebComposerCollapsed ? "pointer-events-none" : "pointer-events-auto",
+                  )}
                 >
                   {isDraftHeroState ? (
                     <div className="absolute inset-x-0 bottom-full">
@@ -3894,14 +3990,31 @@ export default function ChatView(props: ChatViewProps) {
                         : undefined
                     }
                   >
-                    <StardustLiveExecutionCapsule
-                      projection={serverProjection}
-                      shell={activeThreadShell}
-                      isDraftHeroState={isDraftHeroState}
-                    />
-                    <ChildThreadApprovals threadRef={activeThreadRef} />
+                    <div
+                      className={cn(
+                        "origin-bottom-left transition-[transform,opacity,visibility] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+                        effectiveWebComposerCollapsed &&
+                          "pointer-events-none invisible translate-y-3 scale-[0.88] opacity-0",
+                      )}
+                    >
+                      <StardustLiveExecutionCapsule
+                        projection={serverProjection}
+                        shell={activeThreadShell}
+                        isDraftHeroState={isDraftHeroState}
+                      />
+                    </div>
+                    <div className={effectiveWebComposerCollapsed ? "pointer-events-auto" : undefined}>
+                      <ChildThreadApprovals threadRef={activeThreadRef} />
+                    </div>
                     <div className="relative">
-                      <ComposerSurface.Shell contextRow={showComposerContextStrip}>
+                      <div
+                        className={cn(
+                          "origin-bottom-left transition-[transform,opacity,visibility] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+                          effectiveWebComposerCollapsed &&
+                            "pointer-events-none invisible translate-y-3 scale-[0.88] opacity-0",
+                        )}
+                      >
+                        <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
                           inert={queuedRunEdit.isSaving}
                           aria-busy={queuedRunEdit.isSaving}
@@ -4169,7 +4282,8 @@ export default function ChatView(props: ChatViewProps) {
                             )}
                           </div>
                         </div>
-                      </ComposerSurface.Shell>
+                        </ComposerSurface.Shell>
+                      </div>
                       {!isDraftHeroState ? (
                         <StardustSessionStatsBar
                           projection={serverProjection}

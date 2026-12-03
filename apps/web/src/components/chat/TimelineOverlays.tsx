@@ -83,19 +83,98 @@ function BottomSidebarToggleIconButton({ isZh }: { readonly isZh: boolean }) {
   );
 }
 
-export function BottomSidebarOnlyBar(props: { readonly bottom: number }) {
+function AppleComposeOrbButton({
+  isZh,
+  hasDraft,
+  isRunning,
+  onExpand,
+}: {
+  readonly isZh: boolean;
+  readonly hasDraft: boolean;
+  readonly isRunning: boolean;
+  readonly onExpand: (pointerType?: string) => void;
+}) {
+  const label = isZh ? "展开对话输入框" : "Expand message composer";
+  return (
+    <button
+      type="button"
+      data-web-compose-orb="true"
+      aria-label={label}
+      title={label}
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={(event) => {
+        const pointerType =
+          event.nativeEvent instanceof PointerEvent ? event.nativeEvent.pointerType : undefined;
+        onExpand(pointerType);
+      }}
+      className={cn(
+        "pointer-events-auto relative mr-0.5 inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border bg-card/88 text-foreground shadow-[0_8px_24px_-4px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-xl transition-[transform,opacity,background-color,border-color,box-shadow] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] select-none hover:bg-card/96 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden active:scale-[0.94] motion-reduce:transition-none",
+        isRunning ? "border-primary/45" : "border-foreground/15 hover:border-foreground/25",
+      )}
+    >
+      {/* Apple Markup-inspired tactile nib/compose vector icon */}
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        className="size-[19px]"
+        aria-hidden="true"
+      >
+        <path
+          d="M15.6 4.4a2.12 2.12 0 0 1 3 3L8.5 17.5l-4.2 1.2 1.2-4.2L15.6 4.4Z"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M13.8 6.2l3 3"
+          stroke="var(--primary)"
+          strokeWidth="1.85"
+          strokeLinecap="round"
+        />
+      </svg>
+      {hasDraft ? (
+        <span
+          aria-hidden="true"
+          className="absolute top-0.5 right-0.5 size-2 rounded-full bg-primary ring-2 ring-background"
+        />
+      ) : isRunning ? (
+        <span
+          aria-hidden="true"
+          className="absolute top-0.5 right-0.5 size-2 animate-pulse rounded-full bg-sky-400 ring-2 ring-background"
+        />
+      ) : null}
+    </button>
+  );
+}
+
+export function BottomSidebarOnlyBar(props: {
+  readonly bottom: number;
+  readonly composerCollapsed?: boolean | undefined;
+  readonly composerHasDraft?: boolean | undefined;
+  readonly isRunning?: boolean | undefined;
+  readonly onExpandComposer?: ((pointerType?: string) => void) | undefined;
+}) {
   const locale = useLocale();
   const isZh = locale.startsWith("zh");
   const sidebar = useOptionalSidebar();
-  if (!sidebar) return null;
+  if (!sidebar && !(props.composerCollapsed && props.onExpandComposer)) return null;
 
   return (
     <div
       data-chat-bottom-quick-bar="true"
-      className="chat-composer-lane pointer-events-none absolute inset-x-0 z-30 py-1"
+      className="chat-composer-lane pointer-events-none absolute inset-x-0 z-30 py-1 transition-[bottom] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
       style={{ bottom: props.bottom }}
     >
       <div className="mx-auto flex w-full max-w-(--chat-content-max-width) items-center justify-start gap-1.5">
+        {props.composerCollapsed && props.onExpandComposer ? (
+          <AppleComposeOrbButton
+            isZh={isZh}
+            hasDraft={Boolean(props.composerHasDraft)}
+            isRunning={Boolean(props.isRunning)}
+            onExpand={props.onExpandComposer}
+          />
+        ) : null}
         <BottomSidebarToggleIconButton isZh={isZh} />
       </div>
     </div>
@@ -104,7 +183,7 @@ export function BottomSidebarOnlyBar(props: { readonly bottom: number }) {
 
 /**
  * Pure-icon bottom-left bar sitting cleanly above the composer stack without overlapping messages.
- * Combines optional `[◫]` Web Sidebar Trigger + `[↓]` Scroll-to-End with an inline expandable 3-in-1 capsule:
+ * Combines optional `[✒️]` Apple Compose Orb + `[◫]` Web Sidebar Trigger + `[↓]` Scroll-to-End with an inline expandable 3-in-1 capsule:
  * `[⤡ 收起/展开回答]  [🖼️ 折叠/显示图片]  [📥 导出/下载对话]`.
  */
 export function ScrollToEndButton(props: {
@@ -112,6 +191,10 @@ export function ScrollToEndButton(props: {
   readonly summary: string | null;
   readonly isAtEnd?: boolean | undefined;
   readonly showSidebarTrigger?: boolean | undefined;
+  readonly composerCollapsed?: boolean | undefined;
+  readonly composerHasDraft?: boolean | undefined;
+  readonly isRunning?: boolean | undefined;
+  readonly onExpandComposer?: ((pointerType?: string) => void) | undefined;
   readonly collapseThreadKey?: string | null | undefined;
   readonly assistantMessages?:
     | ReadonlyArray<{ readonly id: string; readonly createdAt: string }>
@@ -160,10 +243,18 @@ export function ScrollToEndButton(props: {
   return (
     <div
       data-chat-bottom-quick-bar="true"
-      className="chat-composer-lane pointer-events-none absolute inset-x-0 z-30 py-1"
+      className="chat-composer-lane pointer-events-none absolute inset-x-0 z-30 py-1 transition-[bottom] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
       style={{ bottom: props.bottom }}
     >
       <div className="mx-auto flex w-full max-w-(--chat-content-max-width) items-center justify-start gap-1.5">
+        {props.composerCollapsed && props.onExpandComposer ? (
+          <AppleComposeOrbButton
+            isZh={isZh}
+            hasDraft={Boolean(props.composerHasDraft)}
+            isRunning={Boolean(props.isRunning)}
+            onExpand={props.onExpandComposer}
+          />
+        ) : null}
         {props.showSidebarTrigger ? <BottomSidebarToggleIconButton isZh={isZh} /> : null}
         <button
           type="button"

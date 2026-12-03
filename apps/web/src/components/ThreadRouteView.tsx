@@ -133,6 +133,8 @@ export function ThreadRouteView({
   const offShellBlocked =
     hidingAnywhere &&
     unlistedThreadRef !== null &&
+    !String(unlistedThreadRef.threadId).startsWith("workflow:") &&
+    unlistedThread?.workflowRun == null &&
     !(
       unlistedParentKey !== null &&
       unlistedParentShell !== null &&

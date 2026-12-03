@@ -361,12 +361,41 @@
       } catch {}
     }
 
-    function refreshCompletedUi() {
+    const DISMISSED_COMPLETED_KEY = 't3m:dismissed-completed:v1';
+    let isPressingNotifPopover = false;
+    let lastNotifRenderSig = '';
+
+    function readDismissedCompletedMap() {
+      try {
+        const raw = localStorage.getItem(DISMISSED_COMPLETED_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function markDismissedCompleted(entriesObj) {
+      if (!entriesObj || typeof entriesObj !== 'object') return;
+      const keys = Object.keys(entriesObj);
+      if (!keys.length) return;
+      try {
+        const cur = readDismissedCompletedMap();
+        for (const k of keys) {
+          cur[k] = String(entriesObj[k] || 'dismissed');
+        }
+        const trimmed = Object.fromEntries(Object.entries(cur).slice(-300));
+        localStorage.setItem(DISMISSED_COMPLETED_KEY, JSON.stringify(trimmed));
+      } catch {}
+    }
+
+    function refreshCompletedUi(forcePopover = false) {
       saveCompletedList();
       lastRailSignature = '';
       renderProjectRail();
       if (document.getElementById('t3-notif-popover')?.getAttribute('data-open') === '1') {
-        renderNotifPopoverContent();
+        renderNotifPopoverContent(forcePopover);
       }
     }
 
@@ -540,12 +569,13 @@
       const before = completedHistory.length;
       completedHistory = completedHistory.filter((item) => item.uid !== uid);
       if (target && target.environmentId && target.threadId) {
-        acknowledgeThreadsInStorage({
-          [`${target.environmentId}:${target.threadId}`]: target.ackToken || 'ack',
-        });
+        const key = `${target.environmentId}:${target.threadId}`;
+        const tok = target.ackToken || 'ack';
+        markDismissedCompleted({ [key]: tok });
+        acknowledgeThreadsInStorage({ [key]: tok });
       }
       if (completedHistory.length !== before) {
-        refreshCompletedUi();
+        refreshCompletedUi(true);
       }
     }
 
@@ -558,8 +588,9 @@
         }
       }
       completedHistory = [];
+      markDismissedCompleted(patch);
       acknowledgeThreadsInStorage(patch);
-      refreshCompletedUi();
+      refreshCompletedUi(true);
     }
 
     // ==================== Router & Direct Thread Jump ====================
@@ -593,11 +624,20 @@
 
       const scopedKey = `${environmentId}:${threadId}`;
       acknowledgeThreadsInStorage({ [scopedKey]: item?.ackToken || 'ack' });
-      const beforeLen = completedHistory.length;
-      completedHistory = completedHistory.filter(
-        (it) => !(it.threadId === threadId && (it.environmentId || '') === (environmentId || ''))
-      );
-      if (completedHistory.length !== beforeLen) {
+
+      let markedRead = false;
+      for (const entry of completedHistory) {
+        if (
+          entry.threadId === threadId &&
+          (entry.environmentId || '') === (environmentId || '') &&
+          entry.unread !== false
+        ) {
+          entry.unread = false;
+          markedRead = true;
+        }
+      }
+      closeNotifPopover();
+      if (markedRead) {
         refreshCompletedUi();
       }
 
@@ -621,9 +661,13 @@
             row?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
           }, 120);
         }
-        closeNotifPopover();
         return;
       }
+
+      const mobileCloseTrigger = document.querySelector(
+        '[data-slot="sidebar"][data-mobile="true"][data-open] [data-sidebar="trigger"]'
+      );
+      mobileCloseTrigger?.click();
 
       const encodedPath = `/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`;
       const router = findTanStackRouter();
@@ -644,8 +688,6 @@
       } else {
         window.location.assign(encodedPath);
       }
-
-      closeNotifPopover();
     }
 
     // ==================== React Fiber Readers ====================
@@ -887,24 +929,23 @@
       const cbItems = Array.isArray(ctx?.cbProps?.items) ? ctx.cbProps.items : [];
       const activeScopedKey = readActiveRouteScopedKey();
       const ackMap = readAckAttentionMapFromStorage();
+      const dismissedMap = readDismissedCompletedMap();
       const nowMs = Date.now();
 
       let listMutated = false;
 
-      // 1. Auto-prune any item the user is actively viewing right now
+      // 1. Mark any item the user is actively viewing right now as read (keep in list until dismissed!)
       if (activeScopedKey) {
-        const beforeLen = completedHistory.length;
-        completedHistory = completedHistory.filter(
-          (it) => `${it.environmentId || ''}:${it.threadId}` !== activeScopedKey
-        );
-        if (completedHistory.length !== beforeLen) {
-          listMutated = true;
+        for (const it of completedHistory) {
+          if (`${it.environmentId || ''}:${it.threadId}` === activeScopedKey && it.unread !== false) {
+            it.unread = false;
+            listMutated = true;
+          }
         }
       }
 
-      // 2. Sync unread completed workflow runs (catches startup / background runs too!)
-      const activeWorkflowRunGroupSet = new Set();
-      const latestWorkflowByGroup = new Map();
+      // 2. Sync recent completed workflow runs (persist both unread & read until manually dismissed via × / 清空全部)
+      const completedWorkflowCandidates = [];
 
       for (const t of threads) {
         if (!t || !t.id || !isWorkflowThreadRecord(t)) continue;
@@ -915,14 +956,7 @@
           t.runtime?.activeRunId != null ||
           Boolean(t.hasPendingApprovals) ||
           Boolean(t.hasPendingUserInput);
-        const snapKey = `${t.environmentId || ''}:${t.id}`;
-        const wfGroupKey = t.workflowRun
-          ? `${t.workflowRun.environmentId}:${t.workflowRun.runId}`
-          : snapKey;
-        if (isRunning) {
-          activeWorkflowRunGroupSet.add(wfGroupKey);
-          continue;
-        }
+        if (isRunning) continue;
         if (
           t.deletedAt ||
           t.archivedAt ||
@@ -935,31 +969,24 @@
         }
         const completedMs = Date.parse(t.latestRun.completedAt);
         if (!Number.isFinite(completedMs)) continue;
-        const prevBest = latestWorkflowByGroup.get(wfGroupKey);
-        if (!prevBest || completedMs >= prevBest.completedMs) {
-          latestWorkflowByGroup.set(wfGroupKey, { thread: t, completedMs, snapKey });
-        }
+        if (nowMs - completedMs > UNVISITED_WORKFLOW_WINDOW_MS) continue;
+        const snapKey = `${t.environmentId || ''}:${t.id}`;
+        completedWorkflowCandidates.push({ thread: t, completedMs, snapKey });
       }
 
-      const validUnreadWorkflowKeys = new Map();
-      const sortedWorkflowHits = [...latestWorkflowByGroup.values()].sort(
-        (a, b) => a.completedMs - b.completedMs
-      );
-      for (const { thread: t, completedMs, snapKey } of sortedWorkflowHits) {
-        const wfGroupKey = t.workflowRun
-          ? `${t.workflowRun.environmentId}:${t.workflowRun.runId}`
-          : snapKey;
-        if (activeWorkflowRunGroupSet.has(wfGroupKey)) continue;
-        if (activeScopedKey === snapKey) continue;
+      completedWorkflowCandidates.sort((a, b) => b.completedMs - a.completedMs);
+      for (const { thread: t, completedMs, snapKey } of completedWorkflowCandidates.slice(0, 20)) {
         const ackToken = t.latestRun?.runId || t.latestRun?.completedAt || 'completed';
-        if (ackMap[snapKey] === ackToken) continue;
-        const visitedMs = resolveVisitedMsForThread(t, localVisitedMap);
-        const isUnread = Number.isFinite(visitedMs)
-          ? completedMs > visitedMs
-          : nowMs - completedMs <= UNVISITED_WORKFLOW_WINDOW_MS;
-        if (!isUnread) continue;
+        if (dismissedMap[snapKey] === ackToken) continue;
 
-        validUnreadWorkflowKeys.set(snapKey, ackToken);
+        const visitedMs = resolveVisitedMsForThread(t, localVisitedMap);
+        const isUnread =
+          activeScopedKey !== snapKey &&
+          ackMap[snapKey] !== ackToken &&
+          (Number.isFinite(visitedMs)
+            ? completedMs > visitedMs
+            : nowMs - completedMs <= UNVISITED_WORKFLOW_WINDOW_MS);
+
         const existing = completedHistory.find(
           (it) => `${it.environmentId || ''}:${it.threadId}` === snapKey
         );
@@ -969,7 +996,7 @@
           completedHistory = completedHistory.filter(
             (it) => `${it.environmentId || ''}:${it.threadId}` !== snapKey
           );
-          completedHistory.unshift({
+          completedHistory.push({
             environmentId: t.environmentId,
             threadId: t.id,
             title: t.title || t.workflowRun?.workflow || '工作流结果',
@@ -981,21 +1008,32 @@
             colorHex: '#f59e0b',
             durationStr,
             isWorkflow: true,
+            unread: isUnread,
             ackToken,
             uid: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             createdAt: completedMs,
           });
-          if (completedHistory.length > 30) completedHistory.length = 30;
+          listMutated = true;
+        } else if (Boolean(existing.unread !== false) !== isUnread) {
+          existing.unread = isUnread;
           listMutated = true;
         }
       }
 
-      // Prune workflow items from completedHistory once acknowledged or visited elsewhere
+      // Prune only deleted/archived workflow threads or explicitly dismissed records
+      const deletedWorkflowKeySet = new Set();
+      for (const t of threads) {
+        if (!t || !t.id || !isWorkflowThreadRecord(t)) continue;
+        if (t.deletedAt || t.archivedAt) {
+          deletedWorkflowKeySet.add(`${t.environmentId || ''}:${t.id}`);
+        }
+      }
       const beforePrune = completedHistory.length;
       completedHistory = completedHistory.filter((it) => {
-        if (!it.isWorkflow) return true;
         const k = `${it.environmentId || ''}:${it.threadId}`;
-        return validUnreadWorkflowKeys.get(k) === it.ackToken;
+        if (dismissedMap[k] && dismissedMap[k] === (it.ackToken || 'ack')) return false;
+        if (it.isWorkflow && deletedWorkflowKeySet.has(k)) return false;
+        return true;
       });
       if (completedHistory.length !== beforePrune) {
         listMutated = true;
@@ -1032,6 +1070,8 @@
             nowMs - Date.parse(t.latestRun.completedAt) < 15000);
 
         if (completedJustNow) {
+          const tok = runId || t.latestRun?.completedAt || 'completed';
+          if (dismissedMap[snapKey] === tok) continue;
           const projVis = resolveProjectVisual(t.projectId, projects, cbItems);
           const durationStr = fmtDuration(t.latestRun?.startedAt, t.latestRun?.completedAt);
           completedHistory = completedHistory.filter(
@@ -1049,13 +1089,18 @@
             projectValue: projVis.projectValue,
             colorHex: projVis.colorHex,
             durationStr,
-            ackToken: runId || t.latestRun?.completedAt || 'completed',
+            unread: true,
+            ackToken: tok,
             uid: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             createdAt: Date.now(),
           });
-          if (completedHistory.length > 30) completedHistory.length = 30;
           listMutated = true;
         }
+      }
+
+      if (listMutated) {
+        completedHistory.sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+        if (completedHistory.length > 30) completedHistory.length = 30;
       }
 
       hasBootstrappedThreads = true;
@@ -1772,27 +1817,44 @@
         pop.setAttribute('data-quota-ui-managed', 'true');
         pop.setAttribute('aria-label', '已完成对话列表');
         pop.setAttribute('data-open', '0');
+        pop.addEventListener('pointerdown', () => {
+          isPressingNotifPopover = true;
+        });
+        const releasePress = () => {
+          isPressingNotifPopover = false;
+        };
+        window.addEventListener('pointerup', releasePress, true);
+        window.addEventListener('pointercancel', releasePress, true);
         document.body.appendChild(pop);
       }
       return pop;
     }
 
     function closeNotifPopover() {
+      isPressingNotifPopover = false;
       const pop = document.getElementById('t3-notif-popover');
       if (pop) pop.setAttribute('data-open', '0');
     }
 
-    function renderNotifPopoverContent() {
+    function renderNotifPopoverContent(force = false) {
       const pop = ensureNotifPopover();
+      const sig = completedHistory
+        .map((it) => `${it.uid}:${it.unread !== false ? 1 : 0}:${it.title || ''}`)
+        .join('|');
+      if (!force && (isPressingNotifPopover || (sig === lastNotifRenderSig && pop.children.length > 0))) {
+        return;
+      }
+      lastNotifRenderSig = sig;
       const prevNpScroll = pop.querySelector('.t3-np-list')?.scrollTop || 0;
       pop.innerHTML = '';
 
+      const unreadLen = completedHistory.filter((it) => it.unread !== false).length;
       const header = document.createElement('div');
       header.className = 't3-np-header';
       header.innerHTML = `
         <div class="t3-np-title-wrap">
           <span class="t3-np-title">已完成列表</span>
-          <span class="t3-np-pwa-tag">${completedHistory.length}</span>
+          <span class="t3-np-pwa-tag">${unreadLen > 0 ? `${unreadLen} 未读 / 共 ${completedHistory.length}` : completedHistory.length}</span>
         </div>
         <div class="t3-np-actions">
           ${completedHistory.length > 0 ? '<button type="button" class="t3-np-link-btn" data-act="clear">清空全部</button>' : ''}
@@ -1815,32 +1877,34 @@
         list.appendChild(empty);
       } else {
         for (const item of completedHistory) {
+          const isItemUnread = item.unread !== false;
           const row = document.createElement('div');
           row.className = 't3-np-item';
+          if (!isItemUnread) {
+            row.style.opacity = '0.78';
+          }
           const iconHtml = item.isWorkflow
-            ? `<span class="t3-np-item-wf-icon" style="display:inline-flex;align-items:center;color:#f59e0b;flex-shrink:0;margin-top:2px;">${svgIcon('workflow', 13)}</span>`
-            : `<span class="t3-np-item-dot" style="--dot-color:${item.colorHex || '#10b981'}"></span>`;
+            ? `<span class="t3-np-item-wf-icon" style="display:inline-flex;align-items:center;color:${isItemUnread ? '#f59e0b' : 'var(--muted-foreground)'};flex-shrink:0;margin-top:2px;">${svgIcon('workflow', 13)}</span>`
+            : `<span class="t3-np-item-dot" style="--dot-color:${isItemUnread ? item.colorHex || '#10b981' : 'var(--muted-foreground)'}"></span>`;
           row.innerHTML = `
             <button type="button" class="t3-np-item-jump">
               ${iconHtml}
               <span class="t3-np-item-main">
                 <span class="t3-np-item-top">
-                  <span class="t3-np-item-proj" style="${item.isWorkflow ? 'color:#f59e0b;font-weight:600;' : ''}"></span>
+                  <span class="t3-np-item-proj" style="${item.isWorkflow && isItemUnread ? 'color:#f59e0b;font-weight:600;' : ''}"></span>
                   <span class="t3-np-item-time">${item.durationStr ? `${item.durationStr} · ` : ''}${fmtClockTime(item.createdAt)}</span>
                 </span>
                 <span class="t3-np-item-title"></span>
               </span>
             </button>
-            <button type="button" class="t3-np-item-remove" aria-label="标为已阅并移除" title="标为已阅并移除">${svgIcon('x', 13)}</button>
+            <button type="button" class="t3-np-item-remove" aria-label="移除此记录" title="移除此记录">${svgIcon('x', 13)}</button>
           `;
           row.querySelector('.t3-np-item-proj').textContent = item.projectTitle || '未归类';
           row.querySelector('.t3-np-item-title').textContent = item.title || '未命名会话';
-          row.querySelector('.t3-np-item-jump').addEventListener('click', () => {
+          row.querySelector('.t3-np-item-jump').addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
             jumpToTask(item.environmentId, item.threadId, item.projectValue, item);
-            const mobileCloseTrigger = document.querySelector(
-              '[data-slot="sidebar"][data-mobile="true"][data-open] [data-sidebar="trigger"]'
-            );
-            mobileCloseTrigger?.click();
           });
           row.querySelector('.t3-np-item-remove').addEventListener('click', (e) => {
             e.stopPropagation();
@@ -1864,7 +1928,7 @@
         closeNotifPopover();
         return;
       }
-      renderNotifPopoverContent();
+      renderNotifPopoverContent(true);
       pop.style.left = '-9999px';
       pop.style.top = '-9999px';
       pop.style.bottom = 'auto';
@@ -3998,6 +4062,7 @@
 
       const stats = computeProjectStats(projects, threads);
       const completedCount = completedHistory.length;
+      const unreadCompletedCount = completedHistory.filter((x) => x.unread !== false).length;
       const bridge = window.__t3mProjectRailBridge;
 
       const rawEnriched = projectItems.map((it) => {
@@ -4053,6 +4118,7 @@
         totalA: stats.totalActive,
         totalR: stats.totalRunning,
         doneN: completedCount,
+        unreadDoneN: unreadCompletedCount,
         wfA: wfSummary.activeCount,
         wfAtt: wfSummary.attentionCount,
         uOrd: utilityOrder,
@@ -4153,14 +4219,14 @@
           tipTitle: '已完成对话列表',
           tipSub:
             (completedCount > 0
-              ? `${completedCount} 条记录 · 点击查看或移除`
-              : '仅汇总已完成会话，可随时移除') + ' · 支持拖动 · 右键置顶/移动',
+              ? `${unreadCompletedCount > 0 ? `${unreadCompletedCount} 未读 / ` : ''}共 ${completedCount} 条记录 · 点击跳转（保留记录直至手动移除）`
+              : '汇总工作流与对话完成记录，可点击直达或手动移除') + ' · 支持拖动 · 右键置顶/移动',
           compact: true,
           utility: true,
-          notifActive: completedCount > 0,
+          notifActive: unreadCompletedCount > 0,
           iconSvg: svgIcon('bell', 16),
-          badgeCount: completedCount,
-          badgeVariant: 'done',
+          badgeCount: unreadCompletedCount > 0 ? unreadCompletedCount : completedCount,
+          badgeVariant: unreadCompletedCount > 0 ? 'done' : undefined,
           onClick: (_e, btnEl) => toggleNotifPopover(btnEl),
         },
         __export__: {

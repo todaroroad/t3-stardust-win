@@ -2059,7 +2059,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         useUiStateStore.getState().markThreadVisited(scopedKey, visitedAt ?? new Date().toISOString());
       },
       navigateToThread: (environmentId, threadId) => {
-        void navigateToThread(scopeThreadRef(environmentId as EnvironmentId, threadId as ThreadId));
+        const resolvedEnvId = (
+          connectedEnvironmentIds.includes(environmentId as EnvironmentId)
+            ? environmentId
+            : connectedEnvironmentIds.length === 1
+              ? connectedEnvironmentIds[0]!
+              : environmentId
+        ) as EnvironmentId;
+        if (isSearchingThreads) {
+          clearThreadSearch();
+        }
+        void navigateToThread(scopeThreadRef(resolvedEnvId, threadId as ThreadId));
       },
     };
   });

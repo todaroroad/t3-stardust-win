@@ -53,6 +53,7 @@ const TARGET_FILES = [
   "apps/web/src/contextMenuFallback.ts",
   "apps/web/src/hooks/useThreadActionMenu.ts",
   "apps/web/src/components/ProjectFavicon.tsx",
+  "apps/web/src/components/ThreadRouteView.tsx",
   "apps/web/src/components/ThreadNotificationCoordinator.tsx",
   "apps/web/src/components/ChatView.tsx",
   "apps/web/src/components/ChatMarkdown.tsx",
