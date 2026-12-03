@@ -687,6 +687,10 @@ export default function ChatView(props: ChatViewProps) {
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
   });
+  const composerHasAnyDraftContent = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return draft ? composerDraftHasUserContent(draft) : false;
+  });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
@@ -3599,7 +3603,6 @@ export default function ChatView(props: ChatViewProps) {
   const activeQuickBarBottom = effectiveWebComposerCollapsed
     ? collapsedQuickBarBottom
     : Math.max(composerTimelineInset, scrollToEndClearance) + 4;
-  const composerHasDraftForOrb = Boolean(promptRef.current?.trim()) || composerHasNonPromptContent;
   const isComposerTurnRunning = phase === "running" || phase === "connecting";
 
   const tryCollapseWebComposer = () => {
@@ -3908,7 +3911,7 @@ export default function ChatView(props: ChatViewProps) {
                   isAtEnd={!showScrollToBottom}
                   showSidebarTrigger={!embedded && !isElectron}
                   composerCollapsed={effectiveWebComposerCollapsed}
-                  composerHasDraft={composerHasDraftForOrb}
+                  composerHasDraft={composerHasAnyDraftContent}
                   isRunning={isComposerTurnRunning}
                   onExpandComposer={expandWebComposer}
                   collapseThreadKey={`${activeThread.environmentId}:${activeThread.id}`}
@@ -3925,7 +3928,7 @@ export default function ChatView(props: ChatViewProps) {
                 <BottomSidebarOnlyBar
                   bottom={activeQuickBarBottom}
                   composerCollapsed={effectiveWebComposerCollapsed}
-                  composerHasDraft={composerHasDraftForOrb}
+                  composerHasDraft={composerHasAnyDraftContent}
                   isRunning={isComposerTurnRunning}
                   onExpandComposer={expandWebComposer}
                 />

@@ -351,6 +351,67 @@ export async function runSafetyAudit() {
     checkUndeclaredIdentifiers(rel, jsCode, errors);
   }
 
+  // 3) Verify React Compiler (`vite:react-compiler`) memoization does NOT bail out on ChatView / ThreadRouteView / TimelineOverlays
+  //    (A ref read or conditional hook in ChatView causes React Compiler to skip `_c(...)`, breaking `useIncrementalTimelineEntries` reference equality and triggering React Error #301!)
+  try {
+    const { createRequire } = await import("node:module");
+    const webRequire = createRequire(path.join(repoRoot, "apps/web/package.json"));
+    const viteReactMod = webRequire("@vitejs/plugin-react");
+    const viteReact = viteReactMod.default ?? viteReactMod;
+    const plugins = viteReact({ compiler: { reportDiagnostics: true } });
+    const rcPlugin = plugins.flat().find((p) => p && p.name === "vite:react-compiler");
+    if (rcPlugin) {
+      if (rcPlugin.configResolved) {
+        rcPlugin.configResolved({
+          isProduction: true,
+          command: "build",
+          root: path.join(repoRoot, "apps/web"),
+        });
+      }
+      const handler =
+        typeof rcPlugin.transform === "function" ? rcPlugin.transform : rcPlugin.transform.handler;
+      for (const criticalRel of [
+        "apps/web/src/components/ChatView.tsx",
+        "apps/web/src/components/ThreadRouteView.tsx",
+        "apps/web/src/components/chat/TimelineOverlays.tsx",
+      ]) {
+        const full = path.join(repoRoot, criticalRel);
+        const src = fs.readFileSync(full, "utf8");
+        const rcDiags = [];
+        const res = await handler.call(
+          {
+            environment: {
+              name: "client",
+              config: { consumer: "client", command: "build", build: { sourcemap: false } },
+            },
+            warn: (m) => rcDiags.push(String(m).split("\n")[0]),
+            error: (m) => rcDiags.push(String(m).split("\n")[0]),
+          },
+          src,
+          full,
+        );
+        if (rcDiags.length > 0) {
+          errors.push(
+            `[REACT COMPILER BAILOUT] ${criticalRel}: ${rcDiags.join("; ")}`,
+          );
+        }
+        if (
+          criticalRel.endsWith("ChatView.tsx") &&
+          !/function ChatView\([^{]*\{\s*const \$ = _c\(/.test(res?.code ?? "")
+        ) {
+          errors.push(
+            `[REACT COMPILER MISSING MEMO CACHE] ${criticalRel}: ChatView lost _c(...) memoization!`,
+          );
+        }
+      }
+    }
+  } catch (rcErr) {
+    // Skip only if node_modules are not installed yet in the environment
+    if (!String(rcErr?.code || rcErr?.message || "").includes("MODULE_NOT_FOUND")) {
+      errors.push(`[REACT COMPILER CHECK ERROR] ${rcErr?.message || rcErr}`);
+    }
+  }
+
   if (errors.length > 0) {
     console.error(`\n❌ [verify-overlay-safety] Found ${errors.length} error(s):`);
     for (const e of errors) console.error(`  - ${e}`);

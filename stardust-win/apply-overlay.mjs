@@ -5380,6 +5380,29 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   if (!cv18Src.includes("effectiveWebComposerCollapsed")) {
     assertIncludes(
       cv18Src,
+      `  const composerHasNonPromptContent = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
+  });`,
+      cv18Rel,
+    );
+    cv18Src = cv18Src.replace(
+      `  const composerHasNonPromptContent = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
+  });`,
+      `  const composerHasNonPromptContent = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
+  });
+  const composerHasAnyDraftContent = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return draft ? composerDraftHasUserContent(draft) : false;
+  });`,
+    );
+
+    assertIncludes(
+      cv18Src,
       "  // effectiveTimelineBottomInset reserves +44px above composerOverlay so bottom-left quick bar never overlaps replies\n  const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);",
       cv18Rel,
     );
@@ -5428,7 +5451,6 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   const activeQuickBarBottom = effectiveWebComposerCollapsed
     ? collapsedQuickBarBottom
     : Math.max(composerTimelineInset, scrollToEndClearance) + 4;
-  const composerHasDraftForOrb = Boolean(promptRef.current?.trim()) || composerHasNonPromptContent;
   const isComposerTurnRunning = phase === "running" || phase === "connecting";
 
   const tryCollapseWebComposer = () => {
@@ -5567,7 +5589,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
                   isAtEnd={!showScrollToBottom}
                   showSidebarTrigger={!embedded && !isElectron}
                   composerCollapsed={effectiveWebComposerCollapsed}
-                  composerHasDraft={composerHasDraftForOrb}
+                  composerHasDraft={composerHasAnyDraftContent}
                   isRunning={isComposerTurnRunning}
                   onExpandComposer={expandWebComposer}
                   collapseThreadKey={\`\${activeThread.environmentId}:\${activeThread.id}\`}
@@ -5584,7 +5606,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
                 <BottomSidebarOnlyBar
                   bottom={activeQuickBarBottom}
                   composerCollapsed={effectiveWebComposerCollapsed}
-                  composerHasDraft={composerHasDraftForOrb}
+                  composerHasDraft={composerHasAnyDraftContent}
                   isRunning={isComposerTurnRunning}
                   onExpandComposer={expandWebComposer}
                 />
@@ -5685,7 +5707,33 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
 
     writeText(cv18Rel, cv18Src);
   }
+  if (!cv18Src.includes("composerHasAnyDraftContent")) {
+    cv18Src = cv18Src.replace(
+      `  const composerHasNonPromptContent = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
+  });`,
+      `  const composerHasNonPromptContent = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
+  });
+  const composerHasAnyDraftContent = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return draft ? composerDraftHasUserContent(draft) : false;
+  });`,
+    );
+    cv18Src = cv18Src.replace(
+      "  const composerHasDraftForOrb = Boolean(promptRef.current?.trim()) || composerHasNonPromptContent;\n",
+      "",
+    );
+    cv18Src = cv18Src.replaceAll(
+      "composerHasDraft={composerHasDraftForOrb}",
+      "composerHasDraft={composerHasAnyDraftContent}",
+    );
+    writeText(cv18Rel, cv18Src);
+  }
   assertIncludes(cv18Src, "effectiveWebComposerCollapsed", cv18Rel);
+  assertIncludes(cv18Src, "composerHasAnyDraftContent", cv18Rel);
   assertIncludes(cv18Src, "onExpandComposer={expandWebComposer}", cv18Rel);
 }
 
