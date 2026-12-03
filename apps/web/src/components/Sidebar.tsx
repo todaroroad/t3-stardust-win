@@ -264,6 +264,7 @@ import { ProjectFavicon } from "./ProjectFavicon";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
+  completeSidebarRouteReveal,
   resolveSidebarRouteReveal,
   type SidebarRouteReveal,
   useActiveRowReveal,
@@ -1186,6 +1187,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // A selection made under one scope can hold threads the next scope hides.
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
   const setProjectScopeKeys = (keys: readonly string[]) => {
+    completeSidebarRouteReveal(routeReveal);
+    suppressNextScopeChangeRef.current = false;
+    if (threadSearchQuery.trim().length > 0) {
+      setThreadSearchQuery("");
+      setSearchHighlightKey(null);
+    }
     clearSelection();
     setPersistedProjectScopeKeys(keys);
     scrollSidebarToTop(sidebarContentRef.current);
@@ -2032,6 +2039,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           setProjectPinned: (projectKey: string, pinned: boolean) => Promise<boolean>;
           getThreadsSnapshot: () => readonly EnvironmentThreadShell[];
           getProjectsSnapshot: () => typeof projects;
+          getRailSnapshot: () => {
+            readonly scopeItems: typeof projectScopeItems;
+            readonly selectedScopeKeys: readonly string[];
+            readonly projects: typeof projects;
+            readonly threads: readonly EnvironmentThreadShell[];
+          };
+          selectProjectScope: (targetValue: string, shiftKey?: boolean) => boolean;
+          openProjectManager: () => void;
           getLocalVisitedMap: () => Readonly<Record<string, string>>;
           markThreadVisited: (scopedKey: string, visitedAt?: string) => void;
           navigateToThread: (environmentId: string, threadId: string) => void;
@@ -2054,6 +2069,61 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       },
       getThreadsSnapshot: () => listedThreads,
       getProjectsSnapshot: () => projects,
+      getRailSnapshot: () => ({
+        scopeItems: projectScopeItems,
+        selectedScopeKeys: projectScopeKeys,
+        projects,
+        threads: listedThreads,
+      }),
+      selectProjectScope: (targetValue, shiftKey = false) => {
+        suppressNextScopeChangeRef.current = false;
+        if (targetValue === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+          dispatchProjectScopeMenu({ type: "open-changed", open: false });
+          if (isMobile) setOpenMobile(false);
+          openAddProjectCommandPalette();
+          return true;
+        }
+        const leaveNonChatRouteIfNeeded = () => {
+          const curPath = router.state.location.pathname;
+          if (
+            curPath === "/workflows" ||
+            curPath === "/pull-requests" ||
+            curPath === "/issues" ||
+            curPath === "/usage" ||
+            curPath.startsWith("/settings") ||
+            curPath.startsWith("/projects/")
+          ) {
+            void router.navigate({ to: "/" });
+          }
+        };
+        if (targetValue === "all") {
+          setProjectScopeKeys([]);
+          leaveNonChatRouteIfNeeded();
+          return true;
+        }
+        if (!projectScopeItems.some((item) => item.value === targetValue)) {
+          return false;
+        }
+        if (shiftKey) {
+          toggleProjectScopeKey(targetValue);
+          leaveNonChatRouteIfNeeded();
+          return true;
+        }
+        const alreadySingleSelected =
+          projectScopeKeys.length === 1 && projectScopeKeys[0] === targetValue;
+        if (!alreadySingleSelected || threadSearchQuery.trim().length > 0) {
+          setProjectScopeKeys([targetValue]);
+        } else {
+          completeSidebarRouteReveal(routeReveal);
+          scrollSidebarToTop(sidebarContentRef.current);
+        }
+        leaveNonChatRouteIfNeeded();
+        return true;
+      },
+      openProjectManager: () => {
+        suppressNextScopeChangeRef.current = false;
+        dispatchProjectScopeMenu({ type: "open-changed", open: !projectScopeMenuState.open });
+      },
       getLocalVisitedMap: () => useUiStateStore.getState().threadLastVisitedAtById,
       markThreadVisited: (scopedKey, visitedAt) => {
         useUiStateStore.getState().markThreadVisited(scopedKey, visitedAt ?? new Date().toISOString());
@@ -2072,6 +2142,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         void navigateToThread(scopeThreadRef(resolvedEnvId, threadId as ThreadId));
       },
     };
+    window.dispatchEvent(new CustomEvent("t3m:sidebar-bridge-sync"));
   });
   const startActionSweep = useStableCallback(
     (threadRef: ScopedThreadRef, action: SidebarSweepAction, event: PointerEvent) => {

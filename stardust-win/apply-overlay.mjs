@@ -5802,6 +5802,175 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   assertIncludes(cv18Src, "onExpandComposer={expandWebComposer}", cv18Rel);
 }
 
+// ---------------------------------------------------------------------------
+// 19. Project Rail Stability & First-Click Scope Switch Reliability (Desktop + Web)
+// ---------------------------------------------------------------------------
+{
+  const sb19Rel = "apps/web/src/components/Sidebar.tsx";
+  let sb19Src = readText(sb19Rel);
+  if (!sb19Src.includes("completeSidebarRouteReveal,")) {
+    assertIncludes(
+      sb19Src,
+      `import {
+  resolveSidebarRouteReveal,
+  type SidebarRouteReveal,
+  useActiveRowReveal,
+} from "./sidebar/routeReveal";`,
+      sb19Rel,
+    );
+    sb19Src = sb19Src.replace(
+      `import {
+  resolveSidebarRouteReveal,
+  type SidebarRouteReveal,
+  useActiveRowReveal,
+} from "./sidebar/routeReveal";`,
+      `import {
+  completeSidebarRouteReveal,
+  resolveSidebarRouteReveal,
+  type SidebarRouteReveal,
+  useActiveRowReveal,
+} from "./sidebar/routeReveal";`,
+    );
+    assertIncludes(
+      sb19Src,
+      `  const setProjectScopeKeys = (keys: readonly string[]) => {
+    clearSelection();
+    setPersistedProjectScopeKeys(keys);
+    scrollSidebarToTop(sidebarContentRef.current);
+  };`,
+      sb19Rel,
+    );
+    sb19Src = sb19Src.replace(
+      `  const setProjectScopeKeys = (keys: readonly string[]) => {
+    clearSelection();
+    setPersistedProjectScopeKeys(keys);
+    scrollSidebarToTop(sidebarContentRef.current);
+  };`,
+      `  const setProjectScopeKeys = (keys: readonly string[]) => {
+    completeSidebarRouteReveal(routeReveal);
+    suppressNextScopeChangeRef.current = false;
+    if (threadSearchQuery.trim().length > 0) {
+      setThreadSearchQuery("");
+      setSearchHighlightKey(null);
+    }
+    clearSelection();
+    setPersistedProjectScopeKeys(keys);
+    scrollSidebarToTop(sidebarContentRef.current);
+  };`,
+    );
+    writeText(sb19Rel, sb19Src);
+  }
+  if (!sb19Src.includes("getRailSnapshot:")) {
+    assertIncludes(
+      sb19Src,
+      `          getThreadsSnapshot: () => readonly EnvironmentThreadShell[];
+          getProjectsSnapshot: () => typeof projects;
+          getLocalVisitedMap: () => Readonly<Record<string, string>>;`,
+      sb19Rel,
+    );
+    sb19Src = sb19Src.replace(
+      `          getThreadsSnapshot: () => readonly EnvironmentThreadShell[];
+          getProjectsSnapshot: () => typeof projects;
+          getLocalVisitedMap: () => Readonly<Record<string, string>>;`,
+      `          getThreadsSnapshot: () => readonly EnvironmentThreadShell[];
+          getProjectsSnapshot: () => typeof projects;
+          getRailSnapshot: () => {
+            readonly scopeItems: typeof projectScopeItems;
+            readonly selectedScopeKeys: readonly string[];
+            readonly projects: typeof projects;
+            readonly threads: readonly EnvironmentThreadShell[];
+          };
+          selectProjectScope: (targetValue: string, shiftKey?: boolean) => boolean;
+          openProjectManager: () => void;
+          getLocalVisitedMap: () => Readonly<Record<string, string>>;`,
+    );
+    assertIncludes(
+      sb19Src,
+      `      getThreadsSnapshot: () => listedThreads,
+      getProjectsSnapshot: () => projects,
+      getLocalVisitedMap: () => useUiStateStore.getState().threadLastVisitedAtById,`,
+      sb19Rel,
+    );
+    sb19Src = sb19Src.replace(
+      `      getThreadsSnapshot: () => listedThreads,
+      getProjectsSnapshot: () => projects,
+      getLocalVisitedMap: () => useUiStateStore.getState().threadLastVisitedAtById,`,
+      `      getThreadsSnapshot: () => listedThreads,
+      getProjectsSnapshot: () => projects,
+      getRailSnapshot: () => ({
+        scopeItems: projectScopeItems,
+        selectedScopeKeys: projectScopeKeys,
+        projects,
+        threads: listedThreads,
+      }),
+      selectProjectScope: (targetValue, shiftKey = false) => {
+        suppressNextScopeChangeRef.current = false;
+        if (targetValue === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+          dispatchProjectScopeMenu({ type: "open-changed", open: false });
+          if (isMobile) setOpenMobile(false);
+          openAddProjectCommandPalette();
+          return true;
+        }
+        const leaveNonChatRouteIfNeeded = () => {
+          const curPath = router.state.location.pathname;
+          if (
+            curPath === "/workflows" ||
+            curPath === "/pull-requests" ||
+            curPath === "/issues" ||
+            curPath === "/usage" ||
+            curPath.startsWith("/settings") ||
+            curPath.startsWith("/projects/")
+          ) {
+            void router.navigate({ to: "/" });
+          }
+        };
+        if (targetValue === "all") {
+          setProjectScopeKeys([]);
+          leaveNonChatRouteIfNeeded();
+          return true;
+        }
+        if (!projectScopeItems.some((item) => item.value === targetValue)) {
+          return false;
+        }
+        if (shiftKey) {
+          toggleProjectScopeKey(targetValue);
+          leaveNonChatRouteIfNeeded();
+          return true;
+        }
+        const alreadySingleSelected =
+          projectScopeKeys.length === 1 && projectScopeKeys[0] === targetValue;
+        if (!alreadySingleSelected || threadSearchQuery.trim().length > 0) {
+          setProjectScopeKeys([targetValue]);
+        } else {
+          completeSidebarRouteReveal(routeReveal);
+          scrollSidebarToTop(sidebarContentRef.current);
+        }
+        leaveNonChatRouteIfNeeded();
+        return true;
+      },
+      openProjectManager: () => {
+        suppressNextScopeChangeRef.current = false;
+        dispatchProjectScopeMenu({ type: "open-changed", open: !projectScopeMenuState.open });
+      },
+      getLocalVisitedMap: () => useUiStateStore.getState().threadLastVisitedAtById,`,
+    );
+    sb19Src = sb19Src.replace(
+      `        void navigateToThread(scopeThreadRef(resolvedEnvId, threadId as ThreadId));
+      },
+    };`,
+      `        void navigateToThread(scopeThreadRef(resolvedEnvId, threadId as ThreadId));
+      },
+    };
+    window.dispatchEvent(new CustomEvent("t3m:sidebar-bridge-sync"));`,
+    );
+    writeText(sb19Rel, sb19Src);
+  }
+  assertIncludes(sb19Src, "completeSidebarRouteReveal(routeReveal);", sb19Rel);
+  assertIncludes(sb19Src, "getRailSnapshot:", sb19Rel);
+  assertIncludes(sb19Src, "selectProjectScope:", sb19Rel);
+  assertIncludes(sb19Src, 't3m:sidebar-bridge-sync', sb19Rel);
+}
+
 console.log(
   `[apply-overlay] Successfully applied & verified ${DISPLAY_BRAND_NAME} overlay on pure official base (${TARGET_REPO}).`,
 );
