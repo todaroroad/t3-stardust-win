@@ -149,7 +149,7 @@ function AppleComposeOrbButton({
 }
 
 export function BottomSidebarOnlyBar(props: {
-  readonly bottom: number;
+  readonly bottom: number | string;
   readonly composerCollapsed?: boolean | undefined;
   readonly composerHasDraft?: boolean | undefined;
   readonly isRunning?: boolean | undefined;
@@ -187,7 +187,7 @@ export function BottomSidebarOnlyBar(props: {
  * `[⤡ 收起/展开回答]  [🖼️ 折叠/显示图片]  [📥 导出/下载对话]`.
  */
 export function ScrollToEndButton(props: {
-  readonly bottom: number;
+  readonly bottom: number | string;
   readonly summary: string | null;
   readonly isAtEnd?: boolean | undefined;
   readonly showSidebarTrigger?: boolean | undefined;

@@ -2297,7 +2297,7 @@ function countMarkdownWords(text: string | null | undefined): number | null {
   // 7h-1. apps/web/src/components/chat/TimelineOverlays.tsx -> Bottom-left pure-icon ScrollToEnd + Apple Compose Orb + Web Sidebar Trigger + 3-in-1 expandable tools capsule
   const ovRel = "apps/web/src/components/chat/TimelineOverlays.tsx";
   let ovSrc = readText(ovRel);
-  if (!ovSrc.includes("data-web-compose-orb")) {
+  if (!ovSrc.includes("readonly bottom: number | string;")) {
     ovSrc = `import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useLocale } from "gt-react";
@@ -2449,7 +2449,7 @@ function AppleComposeOrbButton({
 }
 
 export function BottomSidebarOnlyBar(props: {
-  readonly bottom: number;
+  readonly bottom: number | string;
   readonly composerCollapsed?: boolean | undefined;
   readonly composerHasDraft?: boolean | undefined;
   readonly isRunning?: boolean | undefined;
@@ -2487,7 +2487,7 @@ export function BottomSidebarOnlyBar(props: {
  * \`[⤡ 收起/展开回答]  [🖼️ 折叠/显示图片]  [📥 导出/下载对话]\`.
  */
 export function ScrollToEndButton(props: {
-  readonly bottom: number;
+  readonly bottom: number | string;
   readonly summary: string | null;
   readonly isAtEnd?: boolean | undefined;
   readonly showSidebarTrigger?: boolean | undefined;
@@ -2698,6 +2698,7 @@ export function ScrollToEndButton(props: {
     writeText(ovRel, ovSrc);
   }
   assertIncludes(ovSrc, "readonly isAtEnd?:", ovRel);
+  assertIncludes(ovSrc, "readonly bottom: number | string;", ovRel);
   assertIncludes(ovSrc, "data-web-compose-orb", ovRel);
   assertIncludes(ovSrc, "data-bottom-tools-capsule", ovRel);
   assertIncludes(ovSrc, "data-collapse-all-responses", ovRel);
@@ -5447,9 +5448,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     activePendingApproval === null &&
     activePendingUserInput === null &&
     webComposerCollapsedForKey === activeThreadKey;
-  const collapsedQuickBarBottom = (serverProjection?.runs.length ?? 0) > 0 ? 32 : 10;
-  const activeQuickBarBottom = effectiveWebComposerCollapsed
-    ? collapsedQuickBarBottom
+  const activeQuickBarBottom: number | string = effectiveWebComposerCollapsed
+    ? "calc(env(safe-area-inset-bottom, 0px) + 10px)"
     : Math.max(composerTimelineInset, scrollToEndClearance) + 4;
   const isComposerTurnRunning = phase === "running" || phase === "connecting";
 
@@ -5679,10 +5679,11 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
                     </div>
                     <div className="relative">
                       <div
+                        inert={effectiveWebComposerCollapsed || undefined}
                         className={cn(
                           "origin-bottom-left transition-[transform,opacity,visibility] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
                           effectiveWebComposerCollapsed &&
-                            "pointer-events-none invisible translate-y-3 scale-[0.88] opacity-0",
+                            "pointer-events-none invisible translate-y-3 scale-[0.88] opacity-0 [&_*]:pointer-events-none",
                         )}
                       >
                         <ComposerSurface.Shell contextRow={showComposerContextStrip}>`,
@@ -5692,17 +5693,29 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
       cv18Src,
       `                      </ComposerSurface.Shell>
                       {!isDraftHeroState ? (
-                        <StardustSessionStatsBar`,
+                        <StardustSessionStatsBar
+                          projection={serverProjection}
+                          disconnected={Boolean(activeEnvironmentUnavailableState)}
+                        />
+                      ) : null}`,
       cv18Rel,
     );
     cv18Src = cv18Src.replace(
       `                      </ComposerSurface.Shell>
                       {!isDraftHeroState ? (
-                        <StardustSessionStatsBar`,
+                        <StardustSessionStatsBar
+                          projection={serverProjection}
+                          disconnected={Boolean(activeEnvironmentUnavailableState)}
+                        />
+                      ) : null}`,
       `                        </ComposerSurface.Shell>
-                      </div>
-                      {!isDraftHeroState ? (
-                        <StardustSessionStatsBar`,
+                        {!isDraftHeroState ? (
+                          <StardustSessionStatsBar
+                            projection={serverProjection}
+                            disconnected={Boolean(activeEnvironmentUnavailableState)}
+                          />
+                        ) : null}
+                      </div>`,
     );
 
     writeText(cv18Rel, cv18Src);
@@ -5732,7 +5745,59 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     );
     writeText(cv18Rel, cv18Src);
   }
+  if (!cv18Src.includes("calc(env(safe-area-inset-bottom, 0px) + 10px)")) {
+    cv18Src = cv18Src.replace(
+      `  const collapsedQuickBarBottom = (serverProjection?.runs.length ?? 0) > 0 ? 32 : 10;
+  const activeQuickBarBottom = effectiveWebComposerCollapsed
+    ? collapsedQuickBarBottom
+    : Math.max(composerTimelineInset, scrollToEndClearance) + 4;`,
+      `  const activeQuickBarBottom: number | string = effectiveWebComposerCollapsed
+    ? "calc(env(safe-area-inset-bottom, 0px) + 10px)"
+    : Math.max(composerTimelineInset, scrollToEndClearance) + 4;`,
+    );
+    cv18Src = cv18Src.replace(
+      `                    <div className="relative">
+                      <div
+                        className={cn(
+                          "origin-bottom-left transition-[transform,opacity,visibility] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+                          effectiveWebComposerCollapsed &&
+                            "pointer-events-none invisible translate-y-3 scale-[0.88] opacity-0",
+                        )}
+                      >
+                        <ComposerSurface.Shell contextRow={showComposerContextStrip}>`,
+      `                    <div className="relative">
+                      <div
+                        inert={effectiveWebComposerCollapsed || undefined}
+                        className={cn(
+                          "origin-bottom-left transition-[transform,opacity,visibility] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+                          effectiveWebComposerCollapsed &&
+                            "pointer-events-none invisible translate-y-3 scale-[0.88] opacity-0 [&_*]:pointer-events-none",
+                        )}
+                      >
+                        <ComposerSurface.Shell contextRow={showComposerContextStrip}>`,
+    );
+    cv18Src = cv18Src.replace(
+      `                        </ComposerSurface.Shell>
+                      </div>
+                      {!isDraftHeroState ? (
+                        <StardustSessionStatsBar
+                          projection={serverProjection}
+                          disconnected={Boolean(activeEnvironmentUnavailableState)}
+                        />
+                      ) : null}`,
+      `                        </ComposerSurface.Shell>
+                        {!isDraftHeroState ? (
+                          <StardustSessionStatsBar
+                            projection={serverProjection}
+                            disconnected={Boolean(activeEnvironmentUnavailableState)}
+                          />
+                        ) : null}
+                      </div>`,
+    );
+    writeText(cv18Rel, cv18Src);
+  }
   assertIncludes(cv18Src, "effectiveWebComposerCollapsed", cv18Rel);
+  assertIncludes(cv18Src, "calc(env(safe-area-inset-bottom, 0px) + 10px)", cv18Rel);
   assertIncludes(cv18Src, "composerHasAnyDraftContent", cv18Rel);
   assertIncludes(cv18Src, "onExpandComposer={expandWebComposer}", cv18Rel);
 }

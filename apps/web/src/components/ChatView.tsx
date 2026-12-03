@@ -3599,9 +3599,8 @@ export default function ChatView(props: ChatViewProps) {
     activePendingApproval === null &&
     activePendingUserInput === null &&
     webComposerCollapsedForKey === activeThreadKey;
-  const collapsedQuickBarBottom = (serverProjection?.runs.length ?? 0) > 0 ? 32 : 10;
-  const activeQuickBarBottom = effectiveWebComposerCollapsed
-    ? collapsedQuickBarBottom
+  const activeQuickBarBottom: number | string = effectiveWebComposerCollapsed
+    ? "calc(env(safe-area-inset-bottom, 0px) + 10px)"
     : Math.max(composerTimelineInset, scrollToEndClearance) + 4;
   const isComposerTurnRunning = phase === "running" || phase === "connecting";
 
@@ -4011,10 +4010,11 @@ export default function ChatView(props: ChatViewProps) {
                     </div>
                     <div className="relative">
                       <div
+                        inert={effectiveWebComposerCollapsed || undefined}
                         className={cn(
                           "origin-bottom-left transition-[transform,opacity,visibility] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
                           effectiveWebComposerCollapsed &&
-                            "pointer-events-none invisible translate-y-3 scale-[0.88] opacity-0",
+                            "pointer-events-none invisible translate-y-3 scale-[0.88] opacity-0 [&_*]:pointer-events-none",
                         )}
                       >
                         <ComposerSurface.Shell contextRow={showComposerContextStrip}>
@@ -4286,13 +4286,13 @@ export default function ChatView(props: ChatViewProps) {
                           </div>
                         </div>
                         </ComposerSurface.Shell>
+                        {!isDraftHeroState ? (
+                          <StardustSessionStatsBar
+                            projection={serverProjection}
+                            disconnected={Boolean(activeEnvironmentUnavailableState)}
+                          />
+                        ) : null}
                       </div>
-                      {!isDraftHeroState ? (
-                        <StardustSessionStatsBar
-                          projection={serverProjection}
-                          disconnected={Boolean(activeEnvironmentUnavailableState)}
-                        />
-                      ) : null}
                       {isDraftHeroState && composerBannerItems.length > 0 ? (
                         // Out of flow, like the headline, so a notice never moves the centered composer.
                         // Short windows pin the composer to the bottom, where an out-of-flow notice
