@@ -32,7 +32,7 @@ function makeApi(input: {
     getWindowText: vi.fn(() => ""),
     getWindowRect: vi.fn(() => undefined),
     getProcessImagePath: vi.fn(() => ""),
-    isKeyDown: vi.fn(() => false),
+    isKeyDown: vi.fn((_virtualKey: number) => false),
     attachThreadInput: vi.fn((_source, _target, attach) =>
       attach ? (input.attached ?? true) : true,
     ),
@@ -56,7 +56,7 @@ describe("Windows foreground activation", () => {
 
   it("skips AttachThreadInput when a physical modifier key is held to avoid latching VK_CONTROL", () => {
     const api = makeApi({});
-    api.isKeyDown.mockImplementation((vk) => vk === 0x11);
+    api.isKeyDown.mockImplementation((vk: number) => vk === 0x11);
 
     assert.isTrue(activateWindowsForegroundWithApi(nativeHandle(41n, 8), api));
 

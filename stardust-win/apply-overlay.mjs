@@ -6010,12 +6010,20 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   const wftRel = "apps/desktop/src/electron/WindowsForeground.test.ts";
   if (fs.existsSync(path.join(repoRoot, wftRel))) {
     let wftSrc = readText(wftRel);
+    wftSrc = wftSrc.replace(
+      "    isKeyDown: vi.fn(() => false),",
+      "    isKeyDown: vi.fn((_virtualKey: number) => false),",
+    );
+    wftSrc = wftSrc.replace(
+      "    api.isKeyDown.mockImplementation((vk) => vk === 0x11);",
+      "    api.isKeyDown.mockImplementation((vk: number) => vk === 0x11);",
+    );
     if (!wftSrc.includes("skips AttachThreadInput when a physical modifier key is held")) {
       wftSrc = wftSrc.replace(
         '  it("rejects malformed native handles", () => {',
         `  it("skips AttachThreadInput when a physical modifier key is held to avoid latching VK_CONTROL", () => {
     const api = makeApi({});
-    api.isKeyDown.mockImplementation((vk) => vk === 0x11);
+    api.isKeyDown.mockImplementation((vk: number) => vk === 0x11);
 
     assert.isTrue(activateWindowsForegroundWithApi(nativeHandle(41n, 8), api));
 
@@ -6025,8 +6033,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
 
   it("rejects malformed native handles", () => {`,
       );
-      writeText(wftRel, wftSrc);
     }
+    writeText(wftRel, wftSrc);
     assertIncludes(
       wftSrc,
       "skips AttachThreadInput when a physical modifier key is held",
