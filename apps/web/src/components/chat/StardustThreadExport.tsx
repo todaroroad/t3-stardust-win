@@ -1662,6 +1662,7 @@ export async function exportSingleThread(
 export async function exportThreadsBundle(input: {
   readonly targets: ReadonlyArray<ScopedThreadRef>;
   readonly prefs?: Partial<ThreadExportPreferences>;
+  readonly persistPrefs?: boolean | undefined;
   readonly folderTitle?: string | undefined;
   readonly onProgress?: ((done: number, total: number, currentTitle: string) => void) | undefined;
 }): Promise<void> {
@@ -1679,7 +1680,9 @@ export async function exportThreadsBundle(input: {
     ...readThreadExportPreferences(),
     ...input.prefs,
   };
-  saveThreadExportPreferences(prefs);
+  if (input.persistPrefs === true) {
+    saveThreadExportPreferences(prefs);
+  }
 
   try {
     if (targets.length === 1 && !folderTitle) {
@@ -2055,9 +2058,12 @@ function ExportOptionsForm({
         targets,
         folderTitle,
         prefs,
+        persistPrefs: true,
         onProgress: (done, total, cur) => {
           setProgressText(
-            total > 1 ? `正在导出 (${done + 1}/${total})：${cur}` : `正在导出：${cur}`,
+            total > 1
+              ? "正在导出 (" + Math.min(done + 1, total) + "/" + total + ")：" + cur
+              : "正在导出：" + cur,
           );
         },
       });

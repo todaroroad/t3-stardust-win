@@ -753,6 +753,13 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
 
     let opened = yield* openStaticFile(filePath);
     if (!opened) {
+      // Never serve SPA index.html as 200 text/html for missing hashed /assets/* chunks.
+      if (url.value.pathname.startsWith("/assets/")) {
+        return HttpServerResponse.text("Not Found", {
+          status: 404,
+          headers: { "Cache-Control": "no-store" },
+        });
+      }
       filePath = path.resolve(staticRoot, "index.html");
       opened = yield* openStaticFile(filePath);
       if (!opened) {

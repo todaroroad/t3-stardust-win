@@ -160,7 +160,10 @@ function ComboboxPopup({
     return (
       <ComboboxPrimitive.Portal>
         <ComboboxPrimitive.Backdrop
-          className={cn(DIALOG_BACKDROP_CLASS, "z-[139] data-ending-style:pointer-events-none")}
+          className={cn(
+            DIALOG_BACKDROP_CLASS,
+            "z-[139] [-webkit-app-region:no-drag] data-ending-style:pointer-events-none",
+          )}
           data-slot="combobox-backdrop"
         />
         <ComboboxPrimitive.Positioner
@@ -168,7 +171,7 @@ function ComboboxPopup({
           alignOffset={alignOffset}
           anchor={anchor}
           collisionAvoidance={collisionAvoidance}
-          className="pointer-events-none fixed! inset-0! z-[140] flex! h-dvh! w-screen! transform-none! flex-col items-center px-4 pt-[max(1rem,4vh,calc(var(--workspace-topbar-height,48px)+0.5rem))] pb-[4vh] select-none sm:pt-[max(10vh,calc(var(--workspace-topbar-height,48px)+0.5rem))] sm:pb-[10vh]"
+          className="pointer-events-none fixed! inset-0! z-[140] flex! h-dvh! w-screen! transform-none! flex-col items-center px-4 pt-[max(1rem,4vh,calc(var(--workspace-topbar-height,48px)+0.5rem))] pb-[4vh] select-none [-webkit-app-region:no-drag] sm:pt-[max(10vh,calc(var(--workspace-topbar-height,48px)+0.5rem))] sm:pb-[10vh]"
           data-slot="combobox-positioner"
           side={side}
           sideOffset={sideOffset}

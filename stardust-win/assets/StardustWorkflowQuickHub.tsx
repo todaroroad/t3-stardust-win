@@ -56,6 +56,7 @@ import { createPortal } from "react-dom";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
+import { useTheme } from "~/hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { useOptionalSidebar } from "../ui/sidebar";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -743,33 +744,33 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
     );
 
   const statusBadge = isTaskCurrentlyRunning ? (
-    <span className="inline-flex items-center rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
+    <span className="inline-flex items-center rounded-full bg-primary/12 px-2 py-0.5 text-[10px] font-semibold text-primary">
       运行中
     </span>
   ) : !task.enabled ? (
-      <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
-        已暂停
-      </span>
-    ) : task.lastRunStatus === "failed" ? (
-      <span className="inline-flex items-center rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-semibold text-destructive">
-        上次失败
-      </span>
-    ) : task.lastRunStatus === "succeeded" ? (
-      <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-        上次成功
-      </span>
-    ) : (
-      <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
-        待运行
-      </span>
-    );
+    <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+      已暂停
+    </span>
+  ) : task.lastRunStatus === "failed" ? (
+    <span className="inline-flex items-center rounded-full bg-error-surface px-2 py-0.5 text-[10px] font-semibold text-error-foreground">
+      上次失败
+    </span>
+  ) : task.lastRunStatus === "succeeded" ? (
+    <span className="inline-flex items-center rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-semibold text-success-foreground">
+      上次成功
+    </span>
+  ) : (
+    <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+      待运行
+    </span>
+  );
 
   return (
     <div
       data-scheduled-task-card={task.id}
       className={cn(
-        "overflow-hidden rounded-lg border bg-card/85 transition-colors duration-150",
-        expanded ? "border-primary/45 shadow-xs" : "border-border/75 hover:border-border",
+        "overflow-hidden rounded-lg border bg-card/75 transition-colors duration-150",
+        expanded ? "border-primary/45 shadow-xs" : "border-border hover:border-border",
       )}
     >
       <div
@@ -778,12 +779,13 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
         aria-expanded={expanded}
         onClick={onToggleExpand}
         onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             onToggleExpand();
           }
         }}
-        className="flex w-full cursor-pointer items-center justify-between gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-foreground/[0.035] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex w-full cursor-pointer items-center justify-between gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-accent/55 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <ChevronRightIcon
@@ -796,11 +798,11 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <span className="truncate text-xs font-semibold text-foreground">{task.title}</span>
-              <span className="shrink-0 rounded-full bg-foreground/[0.07] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted-foreground">
+              <span className="shrink-0 rounded-full bg-secondary/55 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-secondary-label">
                 已执行 {totalResultCount} 次
               </span>
             </div>
-            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+            <p className="mt-0.5 truncate text-[11px] text-secondary-label">
               {subParts.join(" · ")}
             </p>
           </div>
@@ -819,7 +821,7 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
                 disabled={!canOperate || busyAction !== null}
                 onClick={(e) => void handleRunNow(e)}
                 aria-label={`立即运行「${task.title}」`}
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-border/80 bg-background/60 text-muted-foreground transition-all duration-150 hover:border-primary/50 hover:bg-primary/10 hover:text-foreground active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-border bg-secondary/55 text-muted-foreground transition-all duration-150 hover:border-primary/50 hover:bg-accent/55 hover:text-foreground active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
               />
             }
             label="立即运行一次"
@@ -841,7 +843,7 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
                     onOpenProjectWorkflowPage();
                   }}
                   aria-label={`跳转到「${projectName}」工作流全屏页`}
-                  className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-border/80 bg-background/60 text-muted-foreground transition-all duration-150 hover:border-primary/50 hover:bg-primary/10 hover:text-foreground active:scale-95"
+                  className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-border bg-secondary/55 text-muted-foreground transition-all duration-150 hover:border-primary/50 hover:bg-accent/55 hover:text-foreground active:scale-95"
                 />
               }
               label={`跳转到「${projectName}」工作流全屏页`}
@@ -859,7 +861,7 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
                     disabled={!canOperate || busyAction !== null}
                     onClick={(e) => void handleToggleEnabled(e)}
                     aria-label={task.enabled ? "暂停定时任务" : "启用定时任务"}
-                    className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-border/80 bg-background/60 text-muted-foreground transition-all duration-150 hover:border-primary/50 hover:bg-primary/10 hover:text-foreground active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-border bg-secondary/55 text-muted-foreground transition-all duration-150 hover:border-primary/50 hover:bg-accent/55 hover:text-foreground active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
                   />
                 }
                 label={task.enabled ? "暂停定时触发" : "恢复定时触发"}
@@ -876,7 +878,7 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
                       onEditTaskInSettings();
                     }}
                     aria-label="编辑定时任务配置"
-                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background/60 px-2 text-[11px] font-medium text-muted-foreground transition-all duration-150 hover:border-primary/50 hover:bg-primary/10 hover:text-foreground active:scale-95"
+                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border bg-secondary/55 px-2 text-[11px] font-medium text-muted-foreground transition-all duration-150 hover:border-primary/50 hover:bg-accent/55 hover:text-foreground active:scale-95"
                   />
                 }
                 label="打开定时任务配置编辑器"
@@ -890,8 +892,8 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
       </div>
 
       {expanded ? (
-        <div className="flex flex-col gap-1.5 border-t border-border/65 bg-background/45 py-2 pr-2.5 pl-6">
-          <div className="flex items-center justify-between px-1 text-[10.5px] font-medium text-muted-foreground">
+        <div className="flex flex-col gap-1.5 border-t border-border bg-muted/55 py-2 pr-2.5 pl-6">
+          <div className="flex items-center justify-between px-1 text-[10.5px] font-medium text-secondary-label">
             <span>
               {maxResults <= QUICK_DROPDOWN_MAX_RESULTS
                 ? `最近 ${Math.min(QUICK_DROPDOWN_MAX_RESULTS, visibleRecords.length || QUICK_DROPDOWN_MAX_RESULTS)} 次执行记录（点击直接打开对应结果对话）`
@@ -914,7 +916,7 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
           </div>
 
           {visibleRecords.length === 0 ? (
-            <div className="rounded-md border border-dashed border-border/70 px-3 py-3 text-center text-[11.5px] text-muted-foreground">
+            <div className="rounded-md border border-dashed border-border px-3 py-3 text-center text-[11.5px] text-muted-foreground">
               暂无历史运行记录 · 点击右上角播放按钮可立即执行一次
             </div>
           ) : (
@@ -924,10 +926,10 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
                 rec.status === "running"
                   ? "bg-primary animate-pulse"
                   : rec.status === "failed"
-                    ? "bg-destructive"
+                    ? "bg-error"
                     : rec.status === "cancelled"
-                      ? "bg-amber-500"
-                      : "bg-emerald-500";
+                      ? "bg-warning"
+                      : "bg-success";
               const clickable = rec.threadId !== null;
               return (
                 <button
@@ -940,9 +942,9 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
                     }
                   }}
                   className={cn(
-                    "group flex w-full items-start justify-between gap-2.5 rounded-md border border-border/60 bg-card/90 px-2.5 py-2 text-left transition-all duration-150",
+                    "group flex w-full items-start justify-between gap-2.5 rounded-md border border-border bg-card/75 px-2.5 py-2 text-left transition-all duration-150",
                     clickable
-                      ? "cursor-pointer hover:border-primary/45 hover:bg-primary/[0.06]"
+                      ? "cursor-pointer hover:border-primary/45 hover:bg-accent/55"
                       : "cursor-default opacity-85",
                   )}
                 >
@@ -952,12 +954,12 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
                       className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", dotClass)}
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-secondary-label">
                         <strong className="font-semibold text-foreground">
                           #{rec.ordinal} · {formatShortTimestamp(rec.startedMs)}
                         </strong>
                         {rec.status === "failed" ? (
-                          <span className="font-medium text-destructive">执行失败</span>
+                          <span className="font-medium text-error-foreground">执行失败</span>
                         ) : rec.status === "running" ? (
                           <span className="font-medium text-primary">运行中</span>
                         ) : dur ? (
@@ -1153,9 +1155,13 @@ function useStardustWorkflowHubData() {
 type QuickHubTab = "all" | "runs" | "defs" | "tasks";
 
 export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickHubHost() {
+  const { theme, resolvedTheme } = useTheme();
+  void theme;
+  void resolvedTheme;
   const posState = useWorkflowHubState();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (loc) => loc.pathname });
+  const sidebar = useOptionalSidebar();
   const projectScopeKeys = useUiStateStore((s) => s.sidebarProjectScopeKeys);
   const activeSingleProjectKey = projectScopeKeys.length === 1 ? projectScopeKeys[0] : undefined;
 
@@ -1228,7 +1234,15 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
     }
   }, [posState.open, scheduledTaskItems]);
 
-  // Outside click & Escape dismissal
+  // Close quick hub if desktop sidebar collapses
+  useEffect(() => {
+    if (!posState.open) return;
+    if (sidebar && !sidebar.isMobile && sidebar.state === "collapsed") {
+      closeWorkflowQuickHub();
+    }
+  }, [posState.open, sidebar]);
+
+  // Outside click, Escape dismissal, and viewport resize sync
   useEffect(() => {
     if (!posState.open) return;
     const onPointerDown = (ev: PointerEvent) => {
@@ -1241,15 +1255,32 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
       closeWorkflowQuickHub();
     };
     const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.isComposing || ev.keyCode === 229 || ev.defaultPrevented) return;
       if (ev.key === "Escape") {
         closeWorkflowQuickHub();
       }
     };
+    const onResize = () => {
+      const anchor = document.querySelector(
+        '#t3-project-rail button[data-rail-value="__workflow_fixed__"]',
+      ) as HTMLElement | null;
+      if (!anchor || anchor.getBoundingClientRect().width === 0) {
+        closeWorkflowQuickHub();
+        return;
+      }
+      const nextPos = computeHubAnchorPosition(anchor);
+      if (nextPos.left !== hubState.left || nextPos.bottom !== hubState.bottom) {
+        hubState = { ...hubState, left: nextPos.left, bottom: nextPos.bottom };
+        notifyHubListeners();
+      }
+    };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
     };
   }, [posState.open]);
 
@@ -1322,10 +1353,15 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
     });
   };
 
-  const sidebar = useOptionalSidebar();
-  const openThreadFromHub = (environmentId: EnvironmentId, threadId: ThreadId) => {
+  const closeHubAndMobileSidebar = () => {
     closeWorkflowQuickHub();
-    if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+    if (sidebar?.isMobile) {
+      sidebar.setOpenMobile(false);
+    }
+  };
+
+  const openThreadFromHub = (environmentId: EnvironmentId, threadId: ThreadId) => {
+    closeHubAndMobileSidebar();
     void navigate({
       to: "/$environmentId/$threadId",
       params: { environmentId, threadId },
@@ -1333,8 +1369,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
   };
 
   const openProjectWorkflowFullPage = (entry: EnrichedScheduledTaskItem) => {
-    closeWorkflowQuickHub();
-    if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+    closeHubAndMobileSidebar();
     void navigate({
       to: "/workflows",
       search: {
@@ -1358,10 +1393,10 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
         left: `${posState.left}px`,
         bottom: `${posState.bottom}px`,
       }}
-      className="fixed z-[90] flex h-[min(560px,calc(100vh-24px))] w-[min(560px,calc(100vw-92px))] flex-col overflow-hidden rounded-xl border border-border/85 bg-popover text-popover-foreground shadow-2xl [-webkit-app-region:no-drag] max-md:left-3! max-md:w-[calc(100vw-24px)]"
+      className="dialog-glass fixed z-[85] flex h-[min(560px,calc(100dvh-24px))] w-[min(560px,calc(100vw-92px))] flex-col overflow-hidden rounded-2xl border text-popover-foreground [-webkit-app-region:no-drag] max-md:left-3! max-md:w-[calc(100vw-24px)]"
     >
       {/* Top Header */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/65 px-3.5 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
         <div className="flex items-center gap-2 text-[13px] font-semibold text-foreground">
           <WorkflowIcon className="size-4 text-primary" aria-hidden />
           <span>工作流快捷总览</span>
@@ -1370,20 +1405,20 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
           <button
             type="button"
             onClick={() => {
-              closeWorkflowQuickHub();
+              closeHubAndMobileSidebar();
               void navigate({
                 to: "/settings/scheduled-tasks",
                 search: activeSingleProjectKey ? { project: activeSingleProjectKey } : {},
               });
             }}
-            className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background/50 px-2.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/45 hover:bg-primary/10 active:scale-95"
+            className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md border border-border bg-secondary/55 px-2.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/45 hover:bg-accent/55 active:scale-95"
           >
             <span>管理定时任务</span>
           </button>
           <button
             type="button"
             onClick={() => {
-              closeWorkflowQuickHub();
+              closeHubAndMobileSidebar();
               void navigate({
                 to: "/workflows",
                 search: activeSingleProjectKey
@@ -1398,7 +1433,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
                     : {},
               });
             }}
-            className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background/50 px-2.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/45 hover:bg-primary/10 active:scale-95"
+            className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md border border-border bg-secondary/55 px-2.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/45 hover:bg-accent/55 active:scale-95"
           >
             <span>工作流全屏页</span>
             <ArrowUpRightIcon className="size-3" />
@@ -1407,7 +1442,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
             type="button"
             onClick={() => closeWorkflowQuickHub()}
             aria-label="关闭工作流快捷总览"
-            className="inline-flex size-6.5 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground"
+            className="inline-flex size-6.5 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground"
           >
             <XIcon className="size-3.5" />
           </button>
@@ -1415,11 +1450,11 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
       </div>
 
       {/* Tabs + Search Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/50 bg-background/30 px-3.5 py-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-muted/55 px-3.5 py-2">
         <div
           role="tablist"
           aria-label="工作流分类筛选"
-          className="inline-flex rounded-lg border border-border/70 bg-background/70 p-0.5"
+          className="inline-flex rounded-lg border border-border bg-secondary/55 p-0.5"
         >
           {(
             [
@@ -1447,14 +1482,14 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
           ))}
         </div>
 
-        <label className="flex h-7 min-w-[140px] flex-1 items-center gap-1.5 rounded-md border border-border/75 bg-background/65 px-2.5 text-[11px] text-muted-foreground focus-within:border-primary/50 focus-within:text-foreground">
+        <label className="flex h-7 min-w-[140px] flex-1 items-center gap-1.5 rounded-md border border-border bg-secondary/55 px-2.5 text-[11px] text-muted-foreground focus-within:border-primary/50 focus-within:text-foreground">
           <SearchIcon className="size-3 shrink-0" aria-hidden />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="筛选任务、项目或关键字…"
-            className="w-full min-w-0 bg-transparent text-[11.5px] text-foreground placeholder:text-muted-foreground focus:outline-hidden"
+            className="w-full min-w-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-hidden sm:text-xs"
           />
         </label>
       </div>
@@ -1464,7 +1499,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
         {showTasks && filteredTasks.length > 0 ? (
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2 px-1">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-secondary-label">
                 <ClockIcon className="size-3" aria-hidden />
                 <span>定时任务与最近 {QUICK_DROPDOWN_MAX_RESULTS} 次执行结果</span>
               </div>
@@ -1473,7 +1508,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
                   type="button"
                   disabled={allFilteredExpanded}
                   onClick={expandAllFilteredTasks}
-                  className="inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-35"
+                  className="inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-35"
                 >
                   <ChevronsUpDownIcon className="size-3" aria-hidden />
                   <span>全部展开</span>
@@ -1482,7 +1517,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
                   type="button"
                   disabled={noneFilteredExpanded}
                   onClick={collapseAllFilteredTasks}
-                  className="inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-35"
+                  className="inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-35"
                 >
                   <ChevronsDownUpIcon className="size-3" aria-hidden />
                   <span>全部收起</span>
@@ -1511,7 +1546,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
         {showRuns && filteredRuns.length > 0 ? (
           <div className="flex flex-col gap-1.5">
             {activeTab === "all" ? (
-              <div className="flex items-center gap-1.5 px-1 pt-0.5 text-[11px] font-semibold text-muted-foreground">
+              <div className="flex items-center gap-1.5 px-1 pt-0.5 text-[11px] font-semibold text-secondary-label">
                 <WorkflowIcon className="size-3" />
                 <span>工作流运行实例</span>
               </div>
@@ -1525,15 +1560,15 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
                 endMs !== null && Number.isFinite(endMs) ? endMs : null,
               );
               const pill = item.needsAction ? (
-                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                <span className="rounded-full bg-warning-surface px-2 py-0.5 text-[10px] font-semibold text-warning-foreground">
                   待确认
                 </span>
               ) : run.endedAt === null ? (
-                <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                <span className="rounded-full bg-primary/12 px-2 py-0.5 text-[10px] font-semibold text-primary">
                   运行中
                 </span>
               ) : run.status === "stopped" ? (
-                <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-semibold text-destructive">
+                <span className="rounded-full bg-error-surface px-2 py-0.5 text-[10px] font-semibold text-error-foreground">
                   执行异常
                 </span>
               ) : run.status === "cancelled" ? (
@@ -1541,7 +1576,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
                   已取消
                 </span>
               ) : (
-                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                <span className="rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-semibold text-success-foreground">
                   已完成
                 </span>
               );
@@ -1550,7 +1585,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
                 <div
                   key={`${item.environmentId}:${run.runId}`}
                   onClick={() => {
-                    closeWorkflowQuickHub();
+                    closeHubAndMobileSidebar();
                     void navigate({
                       to: "/workflows",
                       search: { env: item.environmentId, run: run.runId },
@@ -1559,16 +1594,17 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      closeWorkflowQuickHub();
+                      closeHubAndMobileSidebar();
                       void navigate({
                         to: "/workflows",
                         search: { env: item.environmentId, run: run.runId },
                       });
                     }
                   }}
-                  className="flex cursor-pointer items-center justify-between gap-2.5 rounded-lg border border-border/75 bg-card/85 px-3 py-2.5 transition-colors hover:border-primary/45 hover:bg-foreground/[0.035]"
+                  className="flex cursor-pointer items-center justify-between gap-2.5 rounded-lg border border-border bg-card/75 px-3 py-2.5 transition-colors hover:border-primary/45 hover:bg-accent/55"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
@@ -1576,7 +1612,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
                         {run.workflow}
                       </span>
                     </div>
-                    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    <p className="mt-0.5 truncate text-[11px] text-secondary-label">
                       {[
                         formatShortTimestamp(Number.isFinite(startMs) ? startMs : null),
                         ...(dur ? [dur] : []),
@@ -1586,7 +1622,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {pill}
-                    <span className="inline-flex size-6 items-center justify-center rounded-md border border-border/80 bg-background/60 text-muted-foreground">
+                    <span className="inline-flex size-6 items-center justify-center rounded-md border border-border bg-secondary/55 text-muted-foreground">
                       <ArrowUpRightIcon className="size-3.5" />
                     </span>
                   </div>
@@ -1599,7 +1635,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
         {showDefs && filteredDefs.length > 0 ? (
           <div className="flex flex-col gap-1.5">
             {activeTab === "all" ? (
-              <div className="flex items-center gap-1.5 px-1 pt-0.5 text-[11px] font-semibold text-muted-foreground">
+              <div className="flex items-center gap-1.5 px-1 pt-0.5 text-[11px] font-semibold text-secondary-label">
                 <FileCode2Icon className="size-3" />
                 <span>工作流模板定义文件</span>
               </div>
@@ -1608,7 +1644,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
               <div
                 key={`${def.environmentId}:${def.fileName}`}
                 onClick={() => {
-                  closeWorkflowQuickHub();
+                  closeHubAndMobileSidebar();
                   void navigate({
                     to: "/workflows",
                     search: {
@@ -1621,9 +1657,10 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    closeWorkflowQuickHub();
+                    closeHubAndMobileSidebar();
                     void navigate({
                       to: "/workflows",
                       search: {
@@ -1634,7 +1671,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
                     });
                   }
                 }}
-                className="flex cursor-pointer items-center justify-between gap-2.5 rounded-lg border border-border/75 bg-card/85 px-3 py-2 transition-colors hover:border-primary/45 hover:bg-foreground/[0.035]"
+                className="flex cursor-pointer items-center justify-between gap-2.5 rounded-lg border border-border bg-card/75 px-3 py-2 transition-colors hover:border-primary/45 hover:bg-accent/55"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   <FileCode2Icon className="size-3.5 shrink-0 text-primary" />
@@ -1643,7 +1680,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
                       {def.fileName}
                     </span>
                     {showMultiEnv ? (
-                      <span className="block truncate text-[10.5px] text-muted-foreground">
+                      <span className="block truncate text-[10.5px] text-secondary-label">
                         {def.environmentLabel}
                       </span>
                     ) : null}
@@ -1651,11 +1688,11 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {def.hasProblems ? (
-                    <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-semibold text-destructive">
+                    <span className="rounded-full bg-error-surface px-2 py-0.5 text-[10px] font-semibold text-error-foreground">
                       存在语法错误
                     </span>
                   ) : null}
-                  <span className="inline-flex size-6 items-center justify-center rounded-md border border-border/80 bg-background/60 text-muted-foreground">
+                  <span className="inline-flex size-6 items-center justify-center rounded-md border border-border bg-secondary/55 text-muted-foreground">
                     <ArrowUpRightIcon className="size-3.5" />
                   </span>
                 </div>
@@ -1667,7 +1704,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
         {(!showTasks || filteredTasks.length === 0) &&
         (!showRuns || filteredRuns.length === 0) &&
         (!showDefs || filteredDefs.length === 0) ? (
-          <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border/70 px-4 py-8 text-center">
+          <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border px-4 py-8 text-center">
             <WorkflowIcon className="size-6 text-muted-foreground/70" />
             <p className="text-xs font-medium text-foreground">
               {trimmedQuery ? "没有匹配当前搜索条件的工作流或定时任务" : "当前暂无工作流或定时任务"}
@@ -1704,6 +1741,9 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
   readonly focusedTaskId?: string | undefined;
   readonly onChangeProjectFilter: (nextProject: string | undefined) => void;
 }) {
+  const { theme, resolvedTheme } = useTheme();
+  void theme;
+  void resolvedTheme;
   const navigate = useNavigate();
   const { projectGroups, allThreads, scheduledTaskItems, showMultiEnv } =
     useStardustWorkflowHubData();
@@ -1821,9 +1861,9 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
     <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4 sm:p-6">
         {/* Project Scope & Search Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/75 bg-card/65 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-card/75 p-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 px-1.5 text-xs font-medium text-muted-foreground">
+            <span className="inline-flex items-center gap-1 px-1.5 text-xs font-medium text-secondary-label">
               <FolderIcon className="size-3.5" />
               <span>项目范围：</span>
             </span>
@@ -1834,7 +1874,7 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
                 "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
                 !projectFilter
                   ? "bg-primary text-primary-foreground shadow-2xs"
-                  : "bg-background/70 text-muted-foreground hover:text-foreground",
+                  : "bg-secondary/55 text-muted-foreground hover:text-foreground",
               )}
             >
               全部项目 ({scheduledTaskItems.length})
@@ -1848,7 +1888,7 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
                   "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
                   projectFilter === opt.value
                     ? "bg-primary text-primary-foreground shadow-2xs"
-                    : "bg-background/70 text-muted-foreground hover:text-foreground",
+                    : "bg-secondary/55 text-muted-foreground hover:text-foreground",
                 )}
               >
                 {opt.label} ({opt.count})
@@ -1858,12 +1898,12 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
 
           <div className="flex flex-wrap items-center gap-2">
             {visibleTasks.length > 0 ? (
-              <div className="inline-flex items-center gap-1 rounded-md border border-border/75 bg-background/65 p-0.5">
+              <div className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/55 p-0.5">
                 <button
                   type="button"
                   disabled={allVisibleExpanded}
                   onClick={expandAllVisible}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-xs px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-35"
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-xs px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-35"
                 >
                   <ChevronsUpDownIcon className="size-3.5" aria-hidden />
                   <span>全部展开</span>
@@ -1872,21 +1912,21 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
                   type="button"
                   disabled={noneVisibleExpanded}
                   onClick={collapseAllVisible}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-xs px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-35"
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-xs px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-35"
                 >
                   <ChevronsDownUpIcon className="size-3.5" aria-hidden />
                   <span>全部收起</span>
                 </button>
               </div>
             ) : null}
-            <label className="flex h-8 min-w-[180px] items-center gap-1.5 rounded-md border border-border/80 bg-background/75 px-2.5 text-xs text-muted-foreground focus-within:border-primary/50 focus-within:text-foreground">
+            <label className="flex h-8 min-w-[180px] items-center gap-1.5 rounded-md border border-border bg-secondary/55 px-2.5 text-xs text-muted-foreground focus-within:border-primary/50 focus-within:text-foreground">
               <SearchIcon className="size-3.5 shrink-0" />
               <input
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="搜索任务或提示词…"
-                className="w-full min-w-0 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden"
+                className="w-full min-w-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-hidden sm:text-xs"
               />
             </label>
             <button
@@ -1897,7 +1937,7 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
                   search: projectFilter ? { project: projectFilter } : {},
                 })
               }
-              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/80 bg-background/80 px-3 text-xs font-medium text-foreground transition-colors hover:border-primary/45 hover:bg-primary/10"
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-secondary/55 px-3 text-xs font-medium text-foreground transition-colors hover:border-primary/45 hover:bg-accent/55"
             >
               <SlidersHorizontalIcon className="size-3.5" />
               <span>新建 / 管理定时任务</span>
@@ -1907,7 +1947,7 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
 
         {/* Full History Task Cards */}
         {visibleTasks.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/75 py-14 text-center">
+          <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border py-14 text-center">
             <ClockIcon className="size-7 text-muted-foreground/70" />
             <p className="text-sm font-medium text-foreground">
               {activeProjectLabel
@@ -1919,7 +1959,7 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
                 <button
                   type="button"
                   onClick={() => onChangeProjectFilter(undefined)}
-                  className="cursor-pointer rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-foreground/5"
+                  className="cursor-pointer rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent/55"
                 >
                   查看全部项目任务
                 </button>

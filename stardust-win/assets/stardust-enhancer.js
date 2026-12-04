@@ -364,15 +364,25 @@
     const DISMISSED_COMPLETED_KEY = 't3m:dismissed-completed:v1';
     let isPressingNotifPopover = false;
     let lastNotifRenderSig = '';
+    let cachedDismissedCompletedMap = null;
+    let cachedAckAttentionMap = null;
+    let cachedExportEnabled = null;
 
     function readDismissedCompletedMap() {
+      if (cachedDismissedCompletedMap !== null) return cachedDismissedCompletedMap;
       try {
         const raw = localStorage.getItem(DISMISSED_COMPLETED_KEY);
-        if (!raw) return {};
+        if (!raw) {
+          cachedDismissedCompletedMap = {};
+          return cachedDismissedCompletedMap;
+        }
         const parsed = JSON.parse(raw);
-        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        cachedDismissedCompletedMap =
+          parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        return cachedDismissedCompletedMap;
       } catch {
-        return {};
+        cachedDismissedCompletedMap = {};
+        return cachedDismissedCompletedMap;
       }
     }
 
@@ -381,11 +391,12 @@
       const keys = Object.keys(entriesObj);
       if (!keys.length) return;
       try {
-        const cur = readDismissedCompletedMap();
+        const cur = { ...readDismissedCompletedMap() };
         for (const k of keys) {
           cur[k] = String(entriesObj[k] || 'dismissed');
         }
         const trimmed = Object.fromEntries(Object.entries(cur).slice(-300));
+        cachedDismissedCompletedMap = trimmed;
         localStorage.setItem(DISMISSED_COMPLETED_KEY, JSON.stringify(trimmed));
       } catch {}
     }
@@ -411,15 +422,18 @@
           return Boolean(bridge.isEnabled());
         } catch {}
       }
+      if (cachedExportEnabled !== null) return cachedExportEnabled;
       try {
         const raw = localStorage.getItem(THREAD_EXPORT_ENABLED_KEY);
-        if (raw === null) return true;
-        return raw !== '0' && raw !== 'false';
+        cachedExportEnabled = raw === null ? true : raw !== '0' && raw !== 'false';
+        return cachedExportEnabled;
       } catch {
+        cachedExportEnabled = true;
         return true;
       }
     }
     function setThreadExportUiEnabledFromRail(next) {
+      cachedExportEnabled = Boolean(next);
       try {
         const bridge = getExportBridge();
         if (bridge && typeof bridge.setEnabled === 'function') {
@@ -480,13 +494,20 @@
     }
 
     function readAckAttentionMapFromStorage() {
+      if (cachedAckAttentionMap !== null) return cachedAckAttentionMap;
       try {
         const raw = localStorage.getItem('t3m:ack-attention:v1');
-        if (!raw) return {};
+        if (!raw) {
+          cachedAckAttentionMap = {};
+          return cachedAckAttentionMap;
+        }
         const parsed = JSON.parse(raw);
-        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        cachedAckAttentionMap =
+          parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        return cachedAckAttentionMap;
       } catch {
-        return {};
+        cachedAckAttentionMap = {};
+        return cachedAckAttentionMap;
       }
     }
 
@@ -495,7 +516,7 @@
       const keys = Object.keys(entriesObj);
       if (!keys.length) return;
       try {
-        const cur = readAckAttentionMapFromStorage();
+        const cur = { ...readAckAttentionMapFromStorage() };
         let changed = false;
         for (const k of keys) {
           const tok = String(entriesObj[k] || 'ack');
@@ -506,6 +527,7 @@
         }
         if (changed) {
           const trimmed = Object.fromEntries(Object.entries(cur).slice(-200));
+          cachedAckAttentionMap = trimmed;
           localStorage.setItem('t3m:ack-attention:v1', JSON.stringify(trimmed));
         }
       } catch {}
@@ -691,25 +713,43 @@
     }
 
     // ==================== React Fiber Readers ====================
-    function findProjectionFromDom() {
-      const anchor =
-        document.querySelector('[data-timeline-row-kind="turn-fold"]') ||
-        document.querySelector('[data-timeline-row-kind="working"]') ||
-        document.querySelector('[data-timeline-root="true"]');
-      if (!anchor) return null;
-
-      const fk = Object.keys(anchor).find((k) => k.startsWith('__reactFiber$'));
+    let cachedFiberPropKey = null;
+    function getReactFiberFromElement(el) {
+      if (!el) return null;
+      if (cachedFiberPropKey && cachedFiberPropKey in el) {
+        return el[cachedFiberPropKey];
+      }
+      const fk = Object.keys(el).find((k) => k.startsWith('__reactFiber$'));
       if (!fk) return null;
+      cachedFiberPropKey = fk;
+      return el[fk];
+    }
 
-      let cur = anchor[fk];
+    function findProjectionFromAnchor(anchor) {
+      if (!anchor) return null;
+      let cur = getReactFiberFromElement(anchor);
+      if (!cur) return null;
+
       let projection = null;
       let latestRunId = null;
       let depth = 0;
 
       while (cur && depth < 75) {
         const mp = cur.memoizedProps;
-        if (mp?.value && typeof mp.value === 'object' && 'latestRunId' in mp.value && !latestRunId) {
-          latestRunId = mp.value.latestRunId;
+        if (mp) {
+          if (!latestRunId) {
+            if (mp.value && typeof mp.value === 'object' && 'latestRunId' in mp.value) {
+              latestRunId = mp.value.latestRunId;
+            } else if (typeof mp.runningRunId === 'string' && mp.runningRunId) {
+              latestRunId = mp.runningRunId;
+            } else if (mp.latestRun && typeof mp.latestRun === 'object' && mp.latestRun.id) {
+              latestRunId = mp.latestRun.id;
+            }
+          }
+          if (mp.projection?.runs && mp.projection?.providerTurns) {
+            projection = mp.projection;
+            break;
+          }
         }
         let st = cur.memoizedState;
         let h = 0;
@@ -1167,6 +1207,7 @@
       closeNotifPopover();
     };
     const onDocKeyDown = (e) => {
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (e.key === 'Escape') {
         closeRailContextMenu();
         closeExportPopover();
@@ -1221,25 +1262,39 @@
       return out;
     }
 
+    let cachedRailOrder = null;
+    let cachedUtilityOrder = null;
+    let cachedUtilityTopSet = null;
+
     function loadRailOrder() {
+      if (cachedRailOrder !== null) return cachedRailOrder;
       try {
         const raw = localStorage.getItem(RAIL_ORDER_KEY);
-        if (!raw) return [];
+        if (!raw) {
+          cachedRailOrder = [];
+          return cachedRailOrder;
+        }
         const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) return [];
+        if (!Array.isArray(parsed)) {
+          cachedRailOrder = [];
+          return cachedRailOrder;
+        }
         const clean = uniqueStringList(parsed);
+        cachedRailOrder = clean;
         if (clean.length !== parsed.length) {
           saveRailOrder(clean);
         }
-        return clean;
+        return cachedRailOrder;
       } catch {
-        return [];
+        cachedRailOrder = [];
+        return cachedRailOrder;
       }
     }
 
     function saveRailOrder(order) {
+      const clean = uniqueStringList(order);
+      cachedRailOrder = clean;
       try {
-        const clean = uniqueStringList(order);
         localStorage.setItem(RAIL_ORDER_KEY, JSON.stringify(clean));
       } catch {}
     }
@@ -1247,9 +1302,13 @@
     const ALLOWED_UTILITY_SET = new Set(DEFAULT_UTILITY_ORDER);
 
     function loadUtilityOrder() {
+      if (cachedUtilityOrder !== null) return [...cachedUtilityOrder];
       try {
         const raw = localStorage.getItem(RAIL_UTILITY_ORDER_KEY);
-        if (!raw) return [...DEFAULT_UTILITY_ORDER];
+        if (!raw) {
+          cachedUtilityOrder = [...DEFAULT_UTILITY_ORDER];
+          return [...cachedUtilityOrder];
+        }
         const parsed = JSON.parse(raw);
         const valid = uniqueStringList(parsed, ALLOWED_UTILITY_SET);
         let changed = Array.isArray(parsed) && valid.length !== parsed.length;
@@ -1265,42 +1324,50 @@
             changed = true;
           }
         }
+        cachedUtilityOrder = valid;
         if (changed) {
           saveUtilityOrder(valid);
         }
-        return valid;
+        return [...cachedUtilityOrder];
       } catch {
-        return [...DEFAULT_UTILITY_ORDER];
+        cachedUtilityOrder = [...DEFAULT_UTILITY_ORDER];
+        return [...cachedUtilityOrder];
       }
     }
 
     function saveUtilityOrder(order) {
+      const clean = uniqueStringList(order, ALLOWED_UTILITY_SET);
+      for (const id of DEFAULT_UTILITY_ORDER) {
+        if (!clean.includes(id)) clean.push(id);
+      }
+      cachedUtilityOrder = clean;
       try {
-        const clean = uniqueStringList(order, ALLOWED_UTILITY_SET);
-        for (const id of DEFAULT_UTILITY_ORDER) {
-          if (!clean.includes(id)) clean.push(id);
-        }
         localStorage.setItem(RAIL_UTILITY_ORDER_KEY, JSON.stringify(clean));
       } catch {}
     }
 
     function loadUtilityTopSet() {
+      if (cachedUtilityTopSet !== null) return new Set(cachedUtilityTopSet);
       try {
         const raw = localStorage.getItem(RAIL_UTILITY_TOP_SET_KEY);
-        if (!raw) return new Set();
+        if (!raw) {
+          cachedUtilityTopSet = new Set();
+          return new Set();
+        }
         const parsed = JSON.parse(raw);
-        return new Set(uniqueStringList(parsed, ALLOWED_UTILITY_SET));
+        cachedUtilityTopSet = new Set(uniqueStringList(parsed, ALLOWED_UTILITY_SET));
+        return new Set(cachedUtilityTopSet);
       } catch {
+        cachedUtilityTopSet = new Set();
         return new Set();
       }
     }
 
     function saveUtilityTopSet(setObj) {
+      const clean = uniqueStringList([...setObj], ALLOWED_UTILITY_SET);
+      cachedUtilityTopSet = new Set(clean);
       try {
-        localStorage.setItem(
-          RAIL_UTILITY_TOP_SET_KEY,
-          JSON.stringify(uniqueStringList([...setObj], ALLOWED_UTILITY_SET))
-        );
+        localStorage.setItem(RAIL_UTILITY_TOP_SET_KEY, JSON.stringify(clean));
       } catch {}
     }
 
@@ -1503,14 +1570,18 @@
     }
 
     function sortRailItemsWithOrder(items) {
-      const order = loadRailOrder();
-      const known = new Set(order);
+      const baseOrder = loadRailOrder();
+      let order = baseOrder;
+      const known = new Set(baseOrder);
       let orderChanged = false;
       for (const it of items) {
         if (it && typeof it.value === 'string' && it.value && !known.has(it.value)) {
+          if (!orderChanged) {
+            order = [...baseOrder];
+            orderChanged = true;
+          }
           order.push(it.value);
           known.add(it.value);
-          orderChanged = true;
         }
       }
       if (orderChanged) {
@@ -1608,7 +1679,9 @@
 
     function closeRailSubmenu() {
       const sub = document.getElementById('t3-rail-ctx-submenu');
-      if (sub) sub.setAttribute('data-open', '0');
+      if (sub && sub.getAttribute('data-open') === '1') {
+        sub.setAttribute('data-open', '0');
+      }
       document
         .querySelectorAll('#t3-rail-ctx-menu .t3-rcm-item[data-sub-open="1"]')
         .forEach((el) => el.removeAttribute('data-sub-open'));
@@ -1617,7 +1690,9 @@
     function closeRailContextMenu() {
       closeRailSubmenu();
       const menu = document.getElementById('t3-rail-ctx-menu');
-      if (menu) menu.setAttribute('data-open', '0');
+      if (menu && menu.getAttribute('data-open') === '1') {
+        menu.setAttribute('data-open', '0');
+      }
     }
 
     function resolveRailItemProjectRefs(item) {
@@ -1650,7 +1725,7 @@
       const subItems = [
         {
           icon: 'globe-2',
-          iconColor: 'var(--primary, #38bdf8)',
+          iconColor: 'var(--primary)',
           label: '导出全部为 HTML 文件夹 (.zip)',
           hint: countHint,
           disabled: counts.activeOrSettled === 0,
@@ -1666,7 +1741,7 @@
         },
         {
           icon: 'file-text',
-          iconColor: '#10b981',
+          iconColor: 'var(--success-foreground, var(--success, #10b981))',
           label: '导出全部为 Markdown 文件夹 (.zip)',
           hint: countHint,
           disabled: counts.activeOrSettled === 0,
@@ -1862,7 +1937,9 @@
     function closeNotifPopover() {
       isPressingNotifPopover = false;
       const pop = document.getElementById('t3-notif-popover');
-      if (pop) pop.setAttribute('data-open', '0');
+      if (pop && pop.getAttribute('data-open') === '1') {
+        pop.setAttribute('data-open', '0');
+      }
     }
 
     function renderNotifPopoverContent(force = false) {
@@ -1913,21 +1990,38 @@
             row.style.opacity = '0.78';
           }
           const iconHtml = item.isWorkflow
-            ? `<span class="t3-np-item-wf-icon" style="display:inline-flex;align-items:center;color:${isItemUnread ? '#f59e0b' : 'var(--muted-foreground)'};flex-shrink:0;margin-top:2px;">${svgIcon('workflow', 13)}</span>`
-            : `<span class="t3-np-item-dot" style="--dot-color:${isItemUnread ? item.colorHex || '#10b981' : 'var(--muted-foreground)'}"></span>`;
-          row.innerHTML = `
-            <button type="button" class="t3-np-item-jump">
-              ${iconHtml}
-              <span class="t3-np-item-main">
-                <span class="t3-np-item-top">
-                  <span class="t3-np-item-proj" style="${item.isWorkflow && isItemUnread ? 'color:#f59e0b;font-weight:600;' : ''}"></span>
-                  <span class="t3-np-item-time">${item.durationStr ? `${item.durationStr} · ` : ''}${fmtClockTime(item.createdAt)}</span>
-                </span>
-                <span class="t3-np-item-title"></span>
-              </span>
-            </button>
-            <button type="button" class="t3-np-item-remove" aria-label="移除此记录" title="移除此记录">${svgIcon('x', 13)}</button>
-          `;
+            ? '<span class="t3-np-item-wf-icon" style="display:inline-flex;align-items:center;color:' +
+              (isItemUnread ? 'var(--warning-foreground, var(--warning, #f59e0b))' : 'var(--muted-foreground)') +
+              ';flex-shrink:0;margin-top:2px;">' +
+              svgIcon('workflow', 13) +
+              '</span>'
+            : '<span class="t3-np-item-dot" style="--dot-color:' +
+              (isItemUnread ? item.colorHex || 'var(--success, #10b981)' : 'var(--muted-foreground)') +
+              '"></span>';
+          const projStyle =
+            item.isWorkflow && isItemUnread
+              ? 'color:var(--warning-foreground, var(--warning, #f59e0b));font-weight:600;'
+              : '';
+          const durPrefix = item.durationStr ? item.durationStr + ' · ' : '';
+          row.innerHTML =
+            '<button type="button" class="t3-np-item-jump">' +
+            iconHtml +
+            '<span class="t3-np-item-main">' +
+            '<span class="t3-np-item-top">' +
+            '<span class="t3-np-item-proj"' +
+            (projStyle ? ' style="' + projStyle + '"' : '') +
+            '></span>' +
+            '<span class="t3-np-item-time">' +
+            durPrefix +
+            fmtClockTime(item.createdAt) +
+            '</span>' +
+            '</span>' +
+            '<span class="t3-np-item-title"></span>' +
+            '</span>' +
+            '</button>' +
+            '<button type="button" class="t3-np-item-remove" aria-label="移除此记录" title="移除此记录">' +
+            svgIcon('x', 13) +
+            '</button>';
           row.querySelector('.t3-np-item-proj').textContent = item.projectTitle || '未归类';
           row.querySelector('.t3-np-item-title').textContent = item.title || '未命名会话';
           row.querySelector('.t3-np-item-jump').addEventListener('click', (ev) => {
@@ -2004,8 +2098,10 @@
 
     function closeExportPopover() {
       const pop = document.getElementById('t3-export-popover');
-      if (pop) pop.setAttribute('data-open', '0');
-      syncExportButtonOpenAttr(false);
+      if (pop && pop.getAttribute('data-open') === '1') {
+        pop.setAttribute('data-open', '0');
+        syncExportButtonOpenAttr(false);
+      }
     }
 
     function renderExportPopoverContent() {
@@ -2067,8 +2163,10 @@
         return card;
       };
 
-      grid.appendChild(makeQuickCard('html', '独立网页', '单文件 .html', 'globe-2', 'var(--primary, #38bdf8)'));
-      grid.appendChild(makeQuickCard('md', 'Markdown', '笔记归档 .md', 'file-text', '#10b981'));
+      grid.appendChild(makeQuickCard('html', '独立网页', '单文件 .html', 'globe-2', 'var(--primary)'));
+      grid.appendChild(
+        makeQuickCard('md', 'Markdown', '笔记归档 .md', 'file-text', 'var(--success-foreground, var(--success, #10b981))')
+      );
       pop.appendChild(grid);
 
       const actionList = document.createElement('div');
@@ -2325,37 +2423,40 @@
 
     // ==================== Styles ====================
     function ensureStyles() {
-      const oldStyle400 = document.getElementById('t3-stardust-enhancer-v400-style');
-      if (oldStyle400) oldStyle400.remove();
-      const oldStyle401 = document.getElementById('t3-stardust-enhancer-v401-style');
-      if (oldStyle401) oldStyle401.remove();
-      const oldStyle402 = document.getElementById('t3-stardust-enhancer-v402-style');
-      if (oldStyle402) oldStyle402.remove();
-      const oldStyle403 = document.getElementById('t3-stardust-enhancer-v403-style');
-      if (oldStyle403) oldStyle403.remove();
-      if (document.getElementById('t3-stardust-enhancer-v404-style')) return;
+      for (const ver of ['v400', 'v401', 'v402', 'v403', 'v404']) {
+        const oldStyle = document.getElementById('t3-stardust-enhancer-' + ver + '-style');
+        if (oldStyle) oldStyle.remove();
+      }
+      if (document.getElementById('t3-stardust-enhancer-v405-style')) return;
       const style = document.createElement('style');
-      style.id = 't3-stardust-enhancer-v404-style';
+      style.id = 't3-stardust-enhancer-v405-style';
       style.textContent = `
         :root {
           --t3-rail-width: ${RAIL_WIDTH}px;
-          --t3-rail-bg: color-mix(in srgb, var(--sidebar) 90%, var(--foreground) 4%);
-          --t3-rail-border: color-mix(in srgb, var(--sidebar-border, var(--border)) 78%, transparent);
-          --t3-rail-hover: color-mix(in srgb, var(--sidebar-foreground, var(--foreground)) 6.5%, transparent);
-          --t3-rail-active-bg: color-mix(in srgb, var(--primary) 14%, transparent);
-          --t3-rail-badge-muted-bg: color-mix(in srgb, var(--sidebar-foreground, var(--foreground)) 16%, var(--sidebar));
-          --t3-rail-badge-muted-fg: var(--sidebar-foreground, var(--foreground));
-          --t3-float-bg: #ffffff;
-          --t3-float-border: rgba(15, 23, 42, 0.14);
+          --t3-rail-bg: color-mix(in srgb, var(--sidebar) 94%, var(--contrast-sidebar-foreground, var(--sidebar-foreground, var(--foreground))) 3%);
+          --t3-rail-border: color-mix(in srgb, var(--contrast-sidebar-border, var(--sidebar-border, var(--border))) 80%, transparent);
+          --t3-rail-hover: var(--sidebar-row-hover, color-mix(in srgb, var(--sidebar-foreground, var(--foreground)) 7%, transparent));
+          --t3-rail-active-bg: var(--sidebar-row-active, color-mix(in srgb, var(--primary) 14%, transparent));
+          --t3-rail-badge-muted-bg: color-mix(in srgb, var(--contrast-sidebar-foreground, var(--sidebar-foreground, var(--foreground))) 14%, var(--sidebar));
+          --t3-rail-badge-muted-fg: var(--contrast-sidebar-foreground, var(--sidebar-foreground, var(--foreground)));
+          --t3-float-bg: color-mix(in srgb, var(--popover) 18%, color-mix(in srgb, var(--popover) var(--glass-opacity, 84%), var(--background)));
+          --t3-float-border: color-mix(in srgb, var(--contrast-popover-foreground, var(--popover-foreground, var(--foreground))) 10%, var(--contrast-border, var(--border)));
+          --t3-float-fg: var(--contrast-popover-foreground, var(--popover-foreground, var(--foreground)));
+          --t3-float-shadow: 0 20px 48px -16px rgba(15, 23, 42, 0.24);
         }
         .dark {
-          --t3-rail-bg: color-mix(in srgb, var(--sidebar) 82%, #000000 18%);
-          --t3-rail-border: color-mix(in srgb, var(--sidebar-border, var(--border)) 72%, transparent);
-          --t3-rail-hover: color-mix(in srgb, #ffffff 6%, transparent);
-          --t3-rail-active-bg: color-mix(in srgb, var(--primary) 15%, rgba(255, 255, 255, 0.03));
-          --t3-rail-badge-muted-bg: color-mix(in srgb, var(--sidebar-foreground, #e2e8f0) 20%, #0f172a);
-          --t3-float-bg: #131d31;
-          --t3-float-border: rgba(255, 255, 255, 0.15);
+          --t3-rail-bg: color-mix(in srgb, var(--sidebar) 92%, var(--background) 8%);
+          --t3-rail-border: color-mix(in srgb, var(--contrast-sidebar-border, var(--sidebar-border, var(--border))) 80%, transparent);
+          --t3-float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 24px 56px -16px rgba(0, 0, 0, 0.72);
+        }
+        @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+          #t3-notif-popover,
+          #t3-export-popover,
+          #t3-rail-ctx-menu,
+          #t3-rail-ctx-submenu,
+          #t3-rail-tooltip {
+            background: var(--popover) !important;
+          }
         }
 
         /* Project Scope Modal inner scroll sizing (backdrop & transition handled natively by ComboboxPopup) */
@@ -2530,25 +2631,25 @@
 
         #t3-rail-drag-ghost {
           position: fixed;
-          z-index: 2147483647;
+          z-index: 130;
           width: 62px;
           pointer-events: none !important;
           opacity: 0.94;
           border-radius: 11px;
           background: color-mix(in srgb, var(--t3-float-bg) 88%, var(--primary) 12%);
           border: 1px solid color-mix(in srgb, var(--primary) 45%, var(--t3-float-border));
-          box-shadow: 0 14px 32px rgba(0, 0, 0, 0.48);
+          box-shadow: var(--t3-float-shadow);
           transform: scale(1.03);
           user-select: none;
         }
 
         #t3-rail-drop-line {
           position: fixed;
-          z-index: 2147483646;
+          z-index: 129;
           height: 2.5px;
           border-radius: 999px;
-          background: var(--primary, #38bdf8);
-          box-shadow: 0 0 8px color-mix(in srgb, var(--primary, #38bdf8) 80%, transparent);
+          background: var(--primary);
+          box-shadow: 0 0 8px color-mix(in srgb, var(--primary) 80%, transparent);
           pointer-events: none !important;
           display: none;
         }
@@ -2636,10 +2737,10 @@
           transition: background-color 150ms ease, opacity 150ms ease;
         }
         .t3-rail-switch-dot--on {
-          background: #10b981;
+          background: var(--success, #10b981);
         }
         .t3-rail-switch-dot--off {
-          background: color-mix(in srgb, var(--sidebar-foreground, #94a3b8) 42%, transparent);
+          background: color-mix(in srgb, var(--sidebar-foreground, var(--muted-foreground)) 42%, transparent);
         }
 
         .t3-rail-btn[aria-selected="true"] .t3-rail-icon-wrap {
@@ -2711,24 +2812,24 @@
         }
 
         .t3-rail-badge--done {
-          background: #10b981;
+          background: var(--success, #10b981);
           color: #ffffff;
         }
 
         #t3-rail-tooltip {
           position: fixed;
-          z-index: 2147483645;
+          z-index: 128;
           padding: 5px 10px;
           border-radius: 8px;
           font-size: 12px;
           line-height: 1.35;
           font-weight: 500;
-          color: var(--foreground);
+          color: var(--t3-float-fg);
           background: var(--t3-float-bg);
           border: 1px solid var(--t3-float-border);
-          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
-          -webkit-backdrop-filter: blur(18px) saturate(1.4);
-          backdrop-filter: blur(18px) saturate(1.4);
+          box-shadow: var(--t3-float-shadow);
+          -webkit-backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.12));
+          backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.12));
           pointer-events: none;
           opacity: 0;
           transform: translateX(-4px);
@@ -2748,17 +2849,19 @@
 
         #t3-notif-popover {
           position: fixed;
-          z-index: 2147483643;
+          z-index: 125;
           width: 320px;
           max-width: calc(100vw - 24px);
-          max-height: min(440px, calc(100vh - 32px));
+          max-height: min(440px, calc(100dvh - 32px));
           display: none;
           flex-direction: column;
           border-radius: 15px;
           background: var(--t3-float-bg);
           border: 1px solid var(--t3-float-border);
-          box-shadow: 0 20px 46px -10px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-          color: var(--foreground);
+          box-shadow: var(--t3-float-shadow);
+          -webkit-backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.12));
+          backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.12));
+          color: var(--t3-float-fg);
           overflow: hidden;
           -webkit-app-region: no-drag;
         }
@@ -2788,8 +2891,8 @@
           font-variant-numeric: tabular-nums;
           padding: 1px 6px;
           border-radius: 999px;
-          color: #10b981;
-          background: color-mix(in srgb, #10b981 15%, transparent);
+          color: var(--success-foreground, var(--success, #10b981));
+          background: color-mix(in srgb, var(--success, #10b981) 15%, transparent);
         }
         .t3-np-actions {
           display: flex;
@@ -2849,7 +2952,7 @@
           padding: 4px 2px;
           border: 0;
           background: transparent;
-          color: var(--foreground);
+          color: var(--t3-float-fg);
           text-align: left;
           cursor: pointer;
         }
@@ -2858,7 +2961,7 @@
           height: 7px;
           border-radius: 999px;
           flex-shrink: 0;
-          background: var(--dot-color, #10b981);
+          background: var(--dot-color, var(--success, #10b981));
         }
         .t3-np-item-main {
           flex: 1 1 0%;
@@ -2921,15 +3024,16 @@
         /* Project Rail Right-Click Context Menu */
         #t3-rail-ctx-menu {
           position: fixed;
-          z-index: 2147483646;
+          z-index: 126;
           min-width: 144px;
           padding: 5px;
           border-radius: 11px;
           background: var(--t3-float-bg);
           border: 1px solid var(--t3-float-border);
-          box-shadow: 0 16px 38px rgba(0, 0, 0, 0.45);
-          -webkit-backdrop-filter: blur(20px) saturate(1.5);
-          backdrop-filter: blur(20px) saturate(1.5);
+          box-shadow: var(--t3-float-shadow);
+          -webkit-backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.12));
+          backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.12));
+          color: var(--t3-float-fg);
           display: flex;
           flex-direction: column;
           gap: 2px;
@@ -3028,15 +3132,16 @@
 
         #t3-rail-ctx-submenu {
           position: fixed;
-          z-index: 2147483647;
+          z-index: 127;
           min-width: 242px;
           padding: 5px;
           border-radius: 11px;
           background: var(--t3-float-bg);
           border: 1px solid var(--t3-float-border);
-          box-shadow: 0 16px 38px rgba(0, 0, 0, 0.48);
-          -webkit-backdrop-filter: blur(20px) saturate(1.5);
-          backdrop-filter: blur(20px) saturate(1.5);
+          box-shadow: var(--t3-float-shadow);
+          -webkit-backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.12));
+          backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.12));
+          color: var(--t3-float-fg);
           display: flex;
           flex-direction: column;
           gap: 2px;
@@ -3068,7 +3173,7 @@
         /* Left Rail Export Secondary Menu (#t3-export-popover) */
         #t3-export-popover {
           position: fixed;
-          z-index: 2147483644;
+          z-index: 125;
           width: 304px;
           max-width: calc(100vw - 24px);
           display: none;
@@ -3078,8 +3183,10 @@
           border-radius: 14px;
           background: var(--t3-float-bg);
           border: 1px solid var(--t3-float-border);
-          box-shadow: 0 20px 46px -10px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-          color: var(--foreground);
+          box-shadow: var(--t3-float-shadow);
+          -webkit-backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.12));
+          backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.12));
+          color: var(--t3-float-fg);
           user-select: none;
           -webkit-app-region: no-drag;
         }
@@ -3100,11 +3207,11 @@
           gap: 6px;
           font-size: 12.5px;
           font-weight: 650;
-          color: var(--foreground);
+          color: var(--t3-float-fg);
         }
         .t3-ep-title-icon {
           display: inline-flex;
-          color: var(--primary, #38bdf8);
+          color: var(--primary);
         }
         .t3-ep-tag {
           max-width: 150px;
@@ -3142,8 +3249,8 @@
           transition: background-color 130ms ease, border-color 130ms ease, transform 90ms ease;
         }
         .t3-ep-card:hover:not(:disabled) {
-          background: color-mix(in srgb, var(--primary, #38bdf8) 12%, transparent);
-          border-color: color-mix(in srgb, var(--primary, #38bdf8) 42%, transparent);
+          background: color-mix(in srgb, var(--primary) 12%, transparent);
+          border-color: color-mix(in srgb, var(--primary) 42%, transparent);
         }
         .t3-ep-card:active:not(:disabled) {
           transform: scale(0.97);
@@ -3208,7 +3315,7 @@
           flex-shrink: 0;
         }
         .t3-ep-row:hover .t3-ep-row-icon {
-          color: var(--primary, #38bdf8);
+          color: var(--primary);
         }
         .t3-ep-hint {
           font-size: 10.5px;
@@ -3233,9 +3340,9 @@
           transition: opacity 100ms ease;
         }
         .t3-ep-row[data-checked="1"] .t3-ep-check {
-          background: var(--primary, #38bdf8);
-          border-color: var(--primary, #38bdf8);
-          color: var(--primary-foreground, #090e1a);
+          background: var(--primary);
+          border-color: var(--primary);
+          color: var(--primary-foreground);
         }
         .t3-ep-row[data-checked="1"] .t3-ep-check svg {
           opacity: 1;
@@ -3261,7 +3368,7 @@
           transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
         }
         .t3-ep-row[data-switch="1"] .t3-ep-switch {
-          background: #10b981;
+          background: var(--success, #10b981);
         }
         .t3-ep-row[data-switch="1"] .t3-ep-switch::after {
           transform: translateX(12px);
@@ -4235,13 +4342,32 @@
       }
     }
 
+    function anyFloatingPopoverOpen() {
+      return Boolean(
+        document.getElementById('t3-notif-popover')?.getAttribute('data-open') === '1' ||
+          document.getElementById('t3-export-popover')?.getAttribute('data-open') === '1' ||
+          document.getElementById('t3-rail-ctx-menu')?.getAttribute('data-open') === '1' ||
+          document.getElementById('t3-rail-ctx-submenu')?.getAttribute('data-open') === '1' ||
+          document.getElementById('t3-rail-tooltip')?.getAttribute('data-visible') === '1' ||
+          readWorkflowHubSummary().open
+      );
+    }
+
+    function closeAllFloatingPopovers() {
+      hideRailTooltip();
+      closeRailContextMenu();
+      closeNotifPopover();
+      closeExportPopover();
+      closeWorkflowQuickHubFromRail();
+    }
+
     function unmountRailCleanly() {
       const existing = document.getElementById('t3-project-rail');
       if (existing) existing.remove();
       document.querySelectorAll('[data-slot="sidebar"][data-rail-mounted="1"]').forEach((el) => {
         el.removeAttribute('data-rail-mounted');
       });
-      hideRailTooltip();
+      closeAllFloatingPopovers();
       lastRailSignature = '';
     }
 
@@ -4263,10 +4389,11 @@
         unmountRailCleanly();
         return;
       }
-      if (isMobileSidebar && !sidebar.hasAttribute('data-open')) {
-        closeRailContextMenu();
-        closeNotifPopover();
-        closeExportPopover();
+      if (
+        (isMobileSidebar && !sidebar.hasAttribute('data-open')) ||
+        (!isMobileSidebar && sidebar.getAttribute('data-state') === 'collapsed')
+      ) {
+        closeAllFloatingPopovers();
       }
       const container = sidebar.querySelector('[data-slot="sidebar-container"]');
       if (!container) return;
@@ -4366,8 +4493,76 @@
       const utilityOrder = loadUtilityOrder();
       const utilityTopSet = loadUtilityTopSet();
       const wfSummary = readWorkflowHubSummary();
+      const exportPopOpen =
+        document.getElementById('t3-export-popover')?.getAttribute('data-open') === '1';
+      const notifPopOpen =
+        document.getElementById('t3-notif-popover')?.getAttribute('data-open') === '1';
+      const exportEnabled = isThreadExportEnabled();
+
+      const railSignature =
+        [...selectedSet].sort().join(',') +
+        '|' +
+        loadRailOrder().join(',') +
+        '|' +
+        utilityOrder.join(',') +
+        '|' +
+        [...utilityTopSet].sort().join(',') +
+        '|' +
+        (wfSummary.open ? '1' : '0') +
+        ':' +
+        wfSummary.activeCount +
+        ':' +
+        wfSummary.attentionCount +
+        '|' +
+        (exportPopOpen ? '1' : '0') +
+        ':' +
+        (notifPopOpen ? '1' : '0') +
+        ':' +
+        (exportEnabled ? '1' : '0') +
+        '|' +
+        unreadCompletedCount +
+        '/' +
+        completedCount +
+        '|' +
+        stats.totalActive +
+        '/' +
+        stats.totalRunning +
+        '|' +
+        enriched
+          .map(
+            (e) =>
+              e.value +
+              ':' +
+              e.label +
+              ':' +
+              (e.pinned ? '1' : '0') +
+              ':' +
+              (e.canPin ? '1' : '0') +
+              ':' +
+              e.iconKey +
+              ':' +
+              e.colorHex +
+              ':' +
+              e.activeCount +
+              ':' +
+              e.runningCount +
+              ':' +
+              (e.selected ? '1' : '0')
+          )
+          .join(';');
 
       let rail = document.getElementById('t3-project-rail');
+      if (
+        railSignature === lastRailSignature &&
+        rail &&
+        rail.parentElement === container &&
+        container.firstElementChild === rail &&
+        sidebar.getAttribute('data-rail-mounted') === '1'
+      ) {
+        return;
+      }
+      lastRailSignature = railSignature;
+
       if (!rail) {
         rail = document.createElement('nav');
         rail.id = 't3-project-rail';
@@ -4399,9 +4594,6 @@
       let topBox = rail.querySelector(':scope > .t3-rail-top');
       let scrollBox = rail.querySelector(':scope > .t3-rail-scroll');
       let bottomBox = rail.querySelector(':scope > .t3-rail-bottom');
-
-      const exportPopOpen =
-        document.getElementById('t3-export-popover')?.getAttribute('data-open') === '1';
 
       if (!topBox || !scrollBox || !bottomBox) {
         rail.innerHTML = '';
@@ -4543,7 +4735,7 @@
           tipSub: allStatusText,
           role: 'tab',
           selected: allSelected,
-          colorHex: '#38bdf8',
+          colorHex: 'var(--primary)',
           iconKey: 'svg:all',
           iconSvg: svgIcon('all', 16),
           badgeCount: stats.totalActive,
@@ -4680,6 +4872,10 @@
             if (hub && typeof hub.toggle === 'function') {
               hub.toggle(btnEl);
             } else {
+              const mobileCloseTrigger = document.querySelector(
+                '[data-slot="sidebar"][data-mobile="true"][data-open] [data-sidebar="trigger"]'
+              );
+              mobileCloseTrigger?.click();
               const router = findTanStackRouter();
               if (router) void router.navigate({ to: '/workflows' });
             }
@@ -4696,8 +4892,140 @@
       patchRailZone(scrollBox, scrollSpecs);
     }
 
+    function dismissPopoversIfModalOrRouteCovered() {
+      if (!anyFloatingPopoverOpen()) return;
+      const path = window.location.pathname || '';
+      if (
+        path.startsWith('/settings') ||
+        path.startsWith('/usage') ||
+        document.querySelector(
+          '[data-slot="dialog-popup"][data-open], [data-slot="alert-dialog-popup"][data-open], [data-slot="combobox-popup"][data-open]'
+        )
+      ) {
+        closeAllFloatingPopovers();
+      }
+    }
+
+    function resolveTimelineContainer(row) {
+      return (
+        row.closest('[data-assistant-citation-viewport="true"]') ||
+        row.closest('[data-slot="scroll-area-viewport"]') ||
+        row.closest('[data-slot="right-panel"]') ||
+        row.parentElement ||
+        document.body
+      );
+    }
+
+    function renderTimelineBadges() {
+      const allRows = document.querySelectorAll(
+        '[data-timeline-row-kind="turn-fold"], [data-timeline-row-kind="working"]'
+      );
+      if (!allRows.length) return;
+
+      const byContainer = new Map();
+      for (let i = 0; i < allRows.length; i++) {
+        const row = allRows[i];
+        const container = resolveTimelineContainer(row);
+        let list = byContainer.get(container);
+        if (!list) {
+          list = [];
+          byContainer.set(container, list);
+        }
+        list.push(row);
+      }
+
+      for (const rows of byContainer.values()) {
+        const needsResolve = rows.some((row) => {
+          if (row.getAttribute('data-timeline-row-kind') === 'working') return true;
+          const rawAttr = row.getAttribute('data-timeline-row-id') || '';
+          const runId = rawAttr.startsWith('turn-fold:') ? rawAttr.slice('turn-fold:'.length) : '';
+          if (!runId) return false;
+          return (
+            row.getAttribute('data-t3-badge-sig') !== runId ||
+            row.getAttribute('data-t3-badge-done') !== '1' ||
+            !row.querySelector('.t3-turn-usage-pill')
+          );
+        });
+        if (!needsResolve) continue;
+
+        const found = findProjectionFromAnchor(rows[0]);
+        if (!found) continue;
+        const { projection, latestRunId } = found;
+
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i];
+          const kind = row.getAttribute('data-timeline-row-kind');
+          if (kind === 'turn-fold') {
+            const rawAttr = row.getAttribute('data-timeline-row-id') || '';
+            const runId = rawAttr.startsWith('turn-fold:') ? rawAttr.slice('turn-fold:'.length) : null;
+            if (!runId) continue;
+            let pill = row.querySelector('.t3-turn-usage-pill');
+            if (
+              pill &&
+              row.getAttribute('data-t3-badge-sig') === runId &&
+              row.getAttribute('data-t3-badge-done') === '1'
+            ) {
+              continue;
+            }
+            const info = buildTurnFoldBadge(projection, runId);
+            if (!info) continue;
+            const btn = row.querySelector('button');
+            if (!btn || !btn.parentElement) continue;
+            if (!pill) {
+              pill = document.createElement('span');
+              pill.className = 't3-turn-usage-pill';
+              pill.setAttribute('data-quota-ui-managed', 'true');
+              btn.insertAdjacentElement('afterend', pill);
+            }
+            if (pill.textContent !== info.short) {
+              pill.textContent = info.short;
+              if (info.usage) {
+                const detail = [
+                  info.usage.inputTokens != null
+                    ? '总输入: ' + info.usage.inputTokens.toLocaleString() + ' tok'
+                    : null,
+                  info.usage.cachedInputTokens != null
+                    ? '缓存命中: ' + info.usage.cachedInputTokens.toLocaleString() + ' tok'
+                    : null,
+                  info.usage.outputTokens != null
+                    ? '总输出: ' + info.usage.outputTokens.toLocaleString() + ' tok'
+                    : null,
+                  info.usage.reasoningTokens != null
+                    ? '思考消耗: ' + info.usage.reasoningTokens.toLocaleString() + ' tok'
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' | ');
+                if (detail) pill.title = detail;
+              }
+            }
+            row.setAttribute('data-t3-badge-sig', runId);
+            if (info.run?.status === 'completed' && info.usage?.outputTokens != null) {
+              row.setAttribute('data-t3-badge-done', '1');
+            } else {
+              row.removeAttribute('data-t3-badge-done');
+            }
+          } else if (kind === 'working') {
+            const text = buildWorkingBadge(projection, latestRunId);
+            if (!text) continue;
+            const host = row.querySelector('.flex.items-baseline') || row.firstElementChild;
+            if (!host) continue;
+            let pill = row.querySelector('.t3-turn-usage-pill');
+            if (!pill) {
+              pill = document.createElement('span');
+              pill.className = 't3-turn-usage-pill';
+              pill.setAttribute('data-quota-ui-managed', 'true');
+              host.appendChild(pill);
+            }
+            if (pill.textContent !== text) pill.textContent = text;
+          }
+        }
+      }
+    }
+
     function renderAll() {
       ensureStyles();
+      dismissPopoversIfModalOrRouteCovered();
       renderProjectRail();
       checkTaskTransitions();
 
@@ -4719,65 +5047,23 @@
         }
       });
 
-      // Render model & token usage pills on timeline rows
-      const found = findProjectionFromDom();
-      if (!found) return;
-      const { projection, latestRunId } = found;
-
-      document.querySelectorAll('[data-timeline-row-kind="turn-fold"]').forEach((row) => {
-        const rawAttr = row.getAttribute('data-timeline-row-id') || '';
-        const runId = rawAttr.startsWith('turn-fold:') ? rawAttr.slice('turn-fold:'.length) : null;
-        const info = buildTurnFoldBadge(projection, runId);
-        if (!info) return;
-        const btn = row.querySelector('button');
-        if (!btn || !btn.parentElement) return;
-        let pill = row.querySelector('.t3-turn-usage-pill');
-        if (!pill) {
-          pill = document.createElement('span');
-          pill.className = 't3-turn-usage-pill';
-          pill.setAttribute('data-quota-ui-managed', 'true');
-          btn.insertAdjacentElement('afterend', pill);
-        }
-        if (pill.textContent !== info.short) {
-          pill.textContent = info.short;
-          if (info.usage) {
-            const detail = [
-              info.usage.inputTokens != null ? `总输入: ${info.usage.inputTokens.toLocaleString()} tok` : null,
-              info.usage.cachedInputTokens != null
-                ? `缓存命中: ${info.usage.cachedInputTokens.toLocaleString()} tok`
-                : null,
-              info.usage.outputTokens != null ? `总输出: ${info.usage.outputTokens.toLocaleString()} tok` : null,
-              info.usage.reasoningTokens != null ? `思考消耗: ${info.usage.reasoningTokens.toLocaleString()} tok` : null,
-            ]
-              .filter(Boolean)
-              .join(' | ');
-            if (detail) pill.title = detail;
-          }
-        }
-      });
-
-      document.querySelectorAll('[data-timeline-row-kind="working"]').forEach((row) => {
-        const text = buildWorkingBadge(projection, latestRunId);
-        if (!text) return;
-        const host = row.querySelector('.flex.items-baseline') || row.firstElementChild;
-        if (!host) return;
-        let pill = row.querySelector('.t3-turn-usage-pill');
-        if (!pill) {
-          pill = document.createElement('span');
-          pill.className = 't3-turn-usage-pill';
-          pill.setAttribute('data-quota-ui-managed', 'true');
-          host.appendChild(pill);
-        }
-        if (pill.textContent !== text) pill.textContent = text;
-      });
+      renderTimelineBadges();
     }
 
     let rafId = 0;
-    const schedule = () => {
+    let pendingFullRender = false;
+    const schedule = (full = true) => {
+      if (full) pendingFullRender = true;
       if (rafId) return;
       rafId = requestAnimationFrame(() => {
         rafId = 0;
-        renderAll();
+        const doFull = pendingFullRender;
+        pendingFullRender = false;
+        if (doFull) {
+          renderAll();
+        } else {
+          renderTimelineBadges();
+        }
       });
     };
 
@@ -4787,12 +5073,31 @@
       return Boolean(el && typeof el.closest === 'function' && el.closest('[data-quota-ui-managed="true"]'));
     };
 
+    const isPureTimelineMutationTarget = (node) => {
+      if (!node) return false;
+      const el = node.nodeType === 1 ? node : node.parentElement;
+      return Boolean(
+        el &&
+          typeof el.closest === 'function' &&
+          (el.closest('[data-timeline-root="true"]') ||
+            el.closest('[data-assistant-citation-viewport="true"]'))
+      );
+    };
+
     const obs = new MutationObserver((records) => {
+      let sawNonManaged = false;
+      let needsFull = false;
       for (let i = 0; i < records.length; i++) {
-        if (!isManagedMutationTarget(records[i].target)) {
-          schedule();
-          return;
+        const target = records[i].target;
+        if (isManagedMutationTarget(target)) continue;
+        sawNonManaged = true;
+        if (!isPureTimelineMutationTarget(target)) {
+          needsFull = true;
+          break;
         }
+      }
+      if (sawNonManaged) {
+        schedule(needsFull);
       }
     });
     obs.observe(document.documentElement, { childList: true, subtree: true });
@@ -4814,10 +5119,19 @@
         renderAll();
       }
     };
+    const onWindowResize = () => {
+      if (anyFloatingPopoverOpen()) {
+        closeAllFloatingPopovers();
+      }
+    };
     const onAckAttentionSync = () => {
+      cachedAckAttentionMap = null;
       checkTaskTransitions();
     };
     const onExportChanged = () => {
+      cachedExportEnabled = null;
+      lastRailSignature = '';
+      renderProjectRail();
       if (document.getElementById('t3-export-popover')?.getAttribute('data-open') === '1') {
         renderExportPopoverContent();
       }
@@ -4828,18 +5142,23 @@
       renderProjectRail();
     };
     const onSidebarBridgeSync = () => {
-      schedule();
+      schedule(true);
     };
     const onStorageSync = (ev) => {
+      if (!ev || !ev.key || ev.key === DISMISSED_COMPLETED_KEY) {
+        cachedDismissedCompletedMap = null;
+      }
       if (
         !ev ||
         !ev.key ||
         ev.key === THREAD_EXPORT_ENABLED_KEY ||
         ev.key === THREAD_EXPORT_PREFS_KEY
       ) {
+        cachedExportEnabled = null;
         onExportChanged();
       }
       if (!ev || !ev.key || ev.key === 't3m:ack-attention:v1') {
+        cachedAckAttentionMap = null;
         checkTaskTransitions();
       }
       if (
@@ -4849,11 +5168,15 @@
         ev.key === RAIL_UTILITY_ORDER_KEY ||
         ev.key === RAIL_UTILITY_TOP_SET_KEY
       ) {
+        if (!ev || !ev.key || ev.key === RAIL_ORDER_KEY) cachedRailOrder = null;
+        if (!ev || !ev.key || ev.key === RAIL_UTILITY_ORDER_KEY) cachedUtilityOrder = null;
+        if (!ev || !ev.key || ev.key === RAIL_UTILITY_TOP_SET_KEY) cachedUtilityTopSet = null;
         lastRailSignature = '';
         renderProjectRail();
       }
     };
     document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('resize', onWindowResize);
     window.addEventListener('t3m:ack-attention-sync', onAckAttentionSync);
     window.addEventListener('t3m:thread-export-changed', onExportChanged);
     window.addEventListener('t3m:thread-export-prefs-changed', onExportChanged);
@@ -4866,6 +5189,7 @@
       clearTimeout(initTimer);
       clearInterval(pollTimer);
       document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('resize', onWindowResize);
       window.removeEventListener('t3m:ack-attention-sync', onAckAttentionSync);
       window.removeEventListener('t3m:thread-export-changed', onExportChanged);
       window.removeEventListener('t3m:thread-export-prefs-changed', onExportChanged);
@@ -4875,11 +5199,7 @@
       document.removeEventListener('pointerdown', onDocPointerDown);
       document.removeEventListener('keydown', onDocKeyDown);
       if (rafId) cancelAnimationFrame(rafId);
-      hideRailTooltip();
-      closeNotifPopover();
-      closeExportPopover();
-      closeWorkflowQuickHubFromRail();
-      closeRailContextMenu();
+      closeAllFloatingPopovers();
       cleanupRailDragVisuals();
     };
   };

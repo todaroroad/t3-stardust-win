@@ -54,6 +54,16 @@ describe("Windows foreground activation", () => {
     assert.deepEqual(api.setForegroundWindow.mock.calls, [[41n]]);
   });
 
+  it("skips AttachThreadInput when a physical modifier key is held to avoid latching VK_CONTROL", () => {
+    const api = makeApi({});
+    api.isKeyDown.mockImplementation((vk) => vk === 0x11);
+
+    assert.isTrue(activateWindowsForegroundWithApi(nativeHandle(41n, 8), api));
+
+    assert.lengthOf(api.attachThreadInput.mock.calls, 0);
+    assert.deepEqual(api.setForegroundWindow.mock.calls, [[41n]]);
+  });
+
   it("rejects malformed native handles", () => {
     const api = makeApi({});
 

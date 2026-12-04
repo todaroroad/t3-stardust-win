@@ -41,8 +41,20 @@ export function activateWindowsForegroundWithApi(
 
   const currentThreadId = api.getCurrentThreadId();
   const foregroundThreadId = foregroundWindow === 0n ? 0 : api.getWindowThreadId(foregroundWindow);
+  // Never merge input queues while a physical modifier (Shift/Ctrl/Alt) is held:
+  // detaching copies `afKeyState` into Electron's main UI thread `tagQ`, leaving
+  // `GetKeyState(VK_CONTROL)` latched down and turning plain mouse wheel scrolls into Ctrl+zoom.
+  const anyModifierPhysicallyHeld =
+    api.isKeyDown(0x10) ||
+    api.isKeyDown(0x11) ||
+    api.isKeyDown(0x12) ||
+    api.isKeyDown(0xa2) ||
+    api.isKeyDown(0xa3);
   const shouldAttach =
-    currentThreadId !== 0 && foregroundThreadId !== 0 && currentThreadId !== foregroundThreadId;
+    !anyModifierPhysicallyHeld &&
+    currentThreadId !== 0 &&
+    foregroundThreadId !== 0 &&
+    currentThreadId !== foregroundThreadId;
   const attached = shouldAttach && api.attachThreadInput(currentThreadId, foregroundThreadId, true);
 
   try {

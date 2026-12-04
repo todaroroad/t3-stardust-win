@@ -25,6 +25,7 @@ import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
+import { setInlineMediaPreviewEnabled } from "../sidebar/stardustCategories";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { markdownImageGallery, markdownImageItems } from "./markdownImageGallery";
 
@@ -629,16 +630,11 @@ export const StardustMediaFileLinkCard = memo(function StardustMediaFileLinkCard
         <span className="min-w-0 flex-1 truncate">{props.chip}</span>
         <button
           type="button"
-          title="收起工作区图片/视频直接预览（可在顶部栏「预览图」随时重新开启）"
+          title="收起工作区图片/视频直接预览（可在底部「⋯」工具栏随时重新开启）"
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            try {
-              window.localStorage.setItem("t3m:inline-media-preview:v1", "0");
-              window.dispatchEvent(new CustomEvent("t3m:sidebar-categories-change"));
-            } catch {
-              // ignore
-            }
+            setInlineMediaPreviewEnabled(false);
           }}
           className="shrink-0 cursor-pointer rounded px-1 py-0.5 text-[10.5px] text-muted-foreground/75 transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
         >

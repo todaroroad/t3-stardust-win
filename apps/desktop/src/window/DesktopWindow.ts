@@ -30,6 +30,10 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
+  loadWindowsForegroundApi,
+  type WindowsForegroundApi,
+} from "../electron/WindowsForeground.ts";
+import {
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -442,14 +446,29 @@ export const make = Effect.gen(function* () {
 
   const currentMainWindow = electronWindow.currentMainOrFirst.pipe(Effect.flatMap(withoutSplash));
 
+  const MIN_MAIN_WINDOW_ZOOM_LEVEL = -2.5;
+  const MAX_MAIN_WINDOW_ZOOM_LEVEL = 3.0;
+  let win32ForegroundApi: WindowsForegroundApi | undefined;
+  if (environment.platform === "win32") {
+    void loadWindowsForegroundApi()
+      .then((api) => {
+        win32ForegroundApi = api;
+      })
+      .catch(() => undefined);
+  }
+
   const zoomWindow = Effect.fn("desktop.window.zoomWindow")(function* (
     window: Electron.BrowserWindow,
     direction: MainWindowZoomDirection,
   ) {
     const webContents = window.webContents;
-    webContents.setZoomLevel(
-      direction === "reset" ? 0 : webContents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5),
+    const rawLevel =
+      direction === "reset" ? 0 : webContents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5);
+    const clampedLevel = Math.max(
+      MIN_MAIN_WINDOW_ZOOM_LEVEL,
+      Math.min(MAX_MAIN_WINDOW_ZOOM_LEVEL, rawLevel),
     );
+    webContents.setZoomLevel(clampedLevel);
     if (environment.platform === "darwin") syncMacosWindowButtons(window);
     // App zoom propagates to guests; restore each preview's own zoom.
     yield* previewManager.reapplyZoom();
@@ -864,8 +883,19 @@ export const make = Effect.gen(function* () {
       }
     });
     // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
+    // On Windows, verify real physical Ctrl key via GetAsyncKeyState so neither stuck
+    // thread key-state nor precision-touchpad micro-pinch zooms the entire workspace unasked.
     window.webContents.on("zoom-changed", (_event, direction) => {
       if (window.isDestroyed()) return;
+      if (
+        environment.platform === "win32" &&
+        win32ForegroundApi !== undefined &&
+        !win32ForegroundApi.isKeyDown(0x11) &&
+        !win32ForegroundApi.isKeyDown(0xa2) &&
+        !win32ForegroundApi.isKeyDown(0xa3)
+      ) {
+        return;
+      }
       runFork(zoomWindow(window, direction));
     });
 

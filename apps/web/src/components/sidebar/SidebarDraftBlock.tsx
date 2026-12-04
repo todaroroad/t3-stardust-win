@@ -3,6 +3,7 @@ import type { ContextMenuSource, EnvironmentId, ProjectId, ScopedThreadRef } fro
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
@@ -51,6 +52,8 @@ const EMPTY_COMPOSER_PARTS = {
   previewAnnotations: [],
   reviewComments: [],
 } as const;
+
+const EMPTY_DRAFT_KEYS: readonly string[] = [];
 
 /** Terminal labels for draft threads; an unsent draft stays listed while it has a terminal. */
 export function useDraftTerminalLabels(): ReadonlyMap<string, string> {
@@ -424,6 +427,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   isProjectScoped?: boolean | undefined;
   headerAction?: ReactNode | undefined;
   onNavigateToThread?: ((ref: ScopedThreadRef) => void) | undefined;
+  renderPendingThreadRow?: ((thread: EnvironmentThreadShell) => ReactNode) | undefined;
   onThreadContextMenu?:
     | ((
         ref: ScopedThreadRef,
@@ -435,8 +439,11 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
 }) {
   const collapsed = usePendingEditsCollapsed();
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
+  const hasAllThreads = Boolean(props.allThreads && props.allThreads.length > 0);
+  const needExistingComposerMap = !props.renderPendingThreadRow;
   const existingDraftKeys = useComposerDraftStore(
     useShallow((store) => {
+      if (!hasAllThreads) return EMPTY_DRAFT_KEYS;
       const keys: string[] = [];
       for (const [key, draft] of Object.entries(store.draftsByThreadKey)) {
         if (store.draftThreadsByThreadKey[key] !== undefined) continue;
@@ -450,7 +457,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   const draftsByKey = useComposerDraftStore(
     useShallow((store) =>
       Object.fromEntries(
-        [...props.draftIds, ...existingDraftKeys].map(
+        (needExistingComposerMap ? [...props.draftIds, ...existingDraftKeys] : props.draftIds).map(
           (key) => [key, store.draftsByThreadKey[key]] as const,
         ),
       ),
@@ -464,14 +471,18 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   });
 
   const pendingThreads = (() => {
-    if (!props.allThreads || existingDraftKeys.length === 0 || !props.onNavigateToThread) {
+    if (
+      !props.allThreads ||
+      existingDraftKeys.length === 0 ||
+      (!props.renderPendingThreadRow && !props.onNavigateToThread)
+    ) {
       return [];
     }
     const keySet = new Set(existingDraftKeys);
     const delegated = props.delegatedUnderParent ?? new Set<string>();
     const out: Array<{ thread: EnvironmentThreadShell; composer: ComposerThreadDraftState | null }> = [];
     for (const thread of props.allThreads) {
-      if (thread.archivedAt !== null) continue;
+      if (thread.deletedAt != null || thread.archivedAt !== null) continue;
       if (
         isShownUnderParent(
           { environmentId: thread.environmentId, threadId: thread.id },
@@ -489,8 +500,23 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
       }
       const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
       if (!keySet.has(key)) continue;
-      out.push({ thread, composer: draftsByKey[key] ?? null });
+      out.push({
+        thread,
+        composer: needExistingComposerMap ? (draftsByKey[key] ?? null) : null,
+      });
     }
+    const activityMs = (t: EnvironmentThreadShell): number => {
+      const ts = resolveThreadActivityTimestamp(t) ?? t.updatedAt ?? t.createdAt;
+      const parsed = ts ? Date.parse(ts) : Number.NaN;
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    out.sort(
+      (a, b) =>
+        activityMs(b.thread) - activityMs(a.thread) ||
+        scopedThreadKey(scopeThreadRef(a.thread.environmentId, a.thread.id)).localeCompare(
+          scopedThreadKey(scopeThreadRef(b.thread.environmentId, b.thread.id)),
+        ),
+    );
     return out;
   })();
 
@@ -552,6 +578,9 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             );
           })}
           {pendingThreads.map(({ thread, composer }) => {
+            if (props.renderPendingThreadRow) {
+              return props.renderPendingThreadRow(thread);
+            }
             const projectKey = `${thread.environmentId}:${thread.projectId}`;
             const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
             return (

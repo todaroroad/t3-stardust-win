@@ -414,7 +414,7 @@ export const StardustSidebarCategoryModals = memo(function StardustSidebarCatego
                         });
                       }
                     }}
-                    className="h-8 rounded-lg border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground outline-none focus:border-ring"
+                    className="h-8 rounded-lg border border-border bg-popover px-2.5 text-xs font-medium text-popover-foreground outline-none focus:border-ring"
                   >
                     {(Object.keys(STARDUST_CATEGORY_PRESETS) as StardustCategoryPreset[]).map(
                       (key) => (
@@ -461,7 +461,7 @@ export const StardustSidebarCategoryModals = memo(function StardustSidebarCatego
                           suggestModelKey: e.target.value || null,
                         })
                       }
-                      className="h-8 max-w-64 truncate rounded-lg border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground outline-none focus:border-ring disabled:cursor-not-allowed disabled:opacity-55"
+                      className="h-8 max-w-64 truncate rounded-lg border border-border bg-popover px-2.5 text-xs font-medium text-popover-foreground outline-none focus:border-ring disabled:cursor-not-allowed disabled:opacity-55"
                     >
                       {starredModels.length === 0 ? (
                         <option value="">请先在模型选择器中点星标收藏模型</option>
@@ -630,6 +630,7 @@ export const StardustSidebarCategoryModals = memo(function StardustSidebarCatego
                                 }))
                               }
                               onKeyDown={(e) => {
+                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                                 if (e.key === "Enter" || e.key === ",") {
                                   e.preventDefault();
                                   commitKeyword(cat.id);
@@ -701,7 +702,7 @@ export const StardustSidebarCategoryModals = memo(function StardustSidebarCatego
                   </div>
 
                   {suggestError ? (
-                    <p className="text-xs text-amber-400">{suggestError}</p>
+                    <p className="text-xs text-warning-foreground">{suggestError}</p>
                   ) : null}
 
                   {suggestedItems.length > 0 ? (

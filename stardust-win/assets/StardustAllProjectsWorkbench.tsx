@@ -9,7 +9,6 @@ import type { ContextMenuSource, EnvironmentId, ScopedThreadRef } from "@t3tools
 import { AsyncResult } from "effect/reactivity";
 import {
   AlertCircleIcon,
-  CheckCircle2Icon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -17,7 +16,6 @@ import {
   ChevronsUpDownIcon,
   HistoryIcon,
   LayersIcon,
-  LoaderCircleIcon,
   PinIcon,
   SparklesIcon,
   SquarePenIcon,
@@ -49,7 +47,6 @@ import {
 } from "../Sidebar.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
-  acknowledgeHeldCompletedThread,
   getVisibleCategories,
   isThreadHeldCompletedUnread,
   resolveStardustThreadCategory,
@@ -81,6 +78,13 @@ function isThreadUnreadCompleted(
   localLastVisitedAtById: Readonly<Record<string, string>>,
 ): boolean {
   const key = scopedThreadKey(scopeThreadRef(t.environmentId, t.id));
+  const completedToken =
+    t.latestRun?.status === "completed"
+      ? (t.latestRun.runId ?? t.latestRun.completedAt ?? "done")
+      : null;
+  if (isThreadHeldCompletedUnread(key, completedToken)) {
+    return !isThreadActivelyRunning(t);
+  }
   const lastVisitedAt = resolveThreadLastVisitedAt(t.lastVisitedAt, localLastVisitedAtById[key]);
   const enriched = { ...t, lastVisitedAt };
   return resolveSidebarRowStatus(enriched) === "ready" && hasUnseenCompletion(enriched);
@@ -748,6 +752,7 @@ export const StardustAllProjectsPinnedHeader = memo(function StardustAllProjects
   const noAutoLocate = useSidebarNoAutoLocate();
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const draftThreadKeys = useUnsentDraftThreadKeySet();
+  const heldVersion = useHeldCompletedThreadsVersion();
 
   const containsActiveRoute = useMemo(
     () =>
@@ -759,6 +764,7 @@ export const StardustAllProjectsPinnedHeader = memo(function StardustAllProjects
   );
 
   const { hasRunning, hasUnreadCompleted, hasDraft } = useMemo(() => {
+    void heldVersion;
     let running = false;
     let unread = false;
     let draft = false;
@@ -771,7 +777,7 @@ export const StardustAllProjectsPinnedHeader = memo(function StardustAllProjects
       if (!draft && draftThreadKeys.has(key)) draft = true;
     }
     return { hasRunning: running, hasUnreadCompleted: unread, hasDraft: draft };
-  }, [pinnedThreads, routeRowThreadKey, localLastVisitedAtById, draftThreadKeys]);
+  }, [pinnedThreads, routeRowThreadKey, localLastVisitedAtById, draftThreadKeys, heldVersion]);
 
   // Auto-expand only when the user navigates to a *different* thread inside `置顶`
   // AND "Don't Auto-Locate" is OFF.
@@ -831,18 +837,6 @@ function parseMsOrZero(iso: string | null | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function formatCompactRecentAge(ms: number): string {
-  if (!ms || ms <= 0) return "";
-  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (diffSec < 60) return "刚刚";
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h`;
-  const diffDay = Math.floor(diffHr / 24);
-  return `${diffDay}d`;
-}
-
 /**
  * Collapsible `最近使用` (Top 10 Most Recently Used Conversations) in `所有项目`
  * Defaults to collapsed (`true`) until toggled by the user.
@@ -850,26 +844,17 @@ function formatCompactRecentAge(ms: number): string {
 export const StardustAllProjectsRecentSection = memo(function StardustAllProjectsRecentSection({
   allThreads,
   routeRowThreadKey,
-  projectDisplayNameByKey,
-  onNavigateToThread,
-  onThreadContextMenu,
+  renderThreadRow,
 }: {
   readonly allThreads: readonly EnvironmentThreadShell[];
   readonly routeRowThreadKey: string | null;
-  readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
-  readonly onNavigateToThread: (ref: ScopedThreadRef) => void;
-  readonly onThreadContextMenu?:
-    | ((
-        ref: ScopedThreadRef,
-        position: { x: number; y: number },
-        source: ContextMenuSource,
-      ) => void)
-    | undefined;
+  readonly renderThreadRow: (thread: EnvironmentThreadShell) => ReactNode;
 }) {
   const isCollapsed = useRecentSectionCollapsed();
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const draftThreadKeys = useUnsentDraftThreadKeySet();
   const heldVersion = useHeldCompletedThreadsVersion();
+  const noAutoLocate = useSidebarNoAutoLocate();
 
   const recentEntries = useMemo(() => {
     void heldVersion;
@@ -974,64 +959,8 @@ export const StardustAllProjectsRecentSection = memo(function StardustAllProject
         </span>
       </button>
       {!isCollapsed ? (
-        <ul role="presentation" className="mt-0.5 flex flex-col gap-0.5 pl-2 pr-1 pb-1">
-          {recentEntries.map(({ key, thread, usedMs, isRunning, isUnreadDone, hasDraft }) => {
-            const ref = scopeThreadRef(thread.environmentId, thread.id);
-            const isCurrent = key === routeRowThreadKey;
-            const projName =
-              projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
-            const ageLabel = formatCompactRecentAge(usedMs);
-            return (
-              <li key={`recent:${key}`} className="list-none">
-                <button
-                  type="button"
-                  onClick={() => {
-                    acknowledgeHeldCompletedThread(key);
-                    useUiStateStore.getState().markThreadVisited(key, new Date().toISOString());
-                    onNavigateToThread(ref);
-                  }}
-                  onContextMenu={(e) => {
-                    if (!onThreadContextMenu) return;
-                    e.preventDefault();
-                    onThreadContextMenu(
-                      ref,
-                      { x: e.clientX, y: e.clientY },
-                      eventContextMenuSource(e),
-                    );
-                  }}
-                  className={cn(
-                    "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-                    isCurrent
-                      ? "bg-sidebar-row-active text-sidebar-foreground"
-                      : "text-sidebar-foreground/90 hover:bg-sidebar-row-hover",
-                  )}
-                >
-                  {isRunning ? (
-                    <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-sky-400" />
-                  ) : isUnreadDone ? (
-                    <CheckCircle2Icon className="size-3.5 shrink-0 text-emerald-400" />
-                  ) : hasDraft ? (
-                    <SquarePenIcon className="size-3 shrink-0 text-amber-400" />
-                  ) : (
-                    <span className="size-1.5 shrink-0 rounded-full bg-sidebar-muted-foreground/45" />
-                  )}
-                  <span className="min-w-0 flex-1 truncate font-medium">
-                    {thread.title || "未命名会话"}
-                  </span>
-                  {projName ? (
-                    <span className="max-w-[76px] shrink-0 truncate rounded bg-sidebar-foreground/[0.06] px-1 py-0.25 text-[10px] text-sidebar-muted-foreground">
-                      {projName}
-                    </span>
-                  ) : null}
-                  {ageLabel ? (
-                    <span className="shrink-0 text-[10.5px] text-sidebar-muted-foreground tabular-nums">
-                      {ageLabel}
-                    </span>
-                  ) : null}
-                </button>
-              </li>
-            );
-          })}
+        <ul role="presentation" className="mt-0.5 flex flex-col gap-px pl-1 pb-1">
+          {recentEntries.map(({ thread }) => renderThreadRow(thread))}
         </ul>
       ) : null}
     </li>
@@ -1052,7 +981,7 @@ export const StardustAllProjectsCategories = memo(function StardustAllProjectsCa
   readonly workingThreads?: readonly EnvironmentThreadShell[] | undefined;
   readonly routeRowThreadKey: string | null;
   readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
-  readonly renderThreadRow: (thread: EnvironmentThreadShell) => ReactNode;
+  readonly renderThreadRow: (thread: EnvironmentThreadShell, categoryId?: string) => ReactNode;
 }) {
   const settings = useStardustCategorySettings();
   const overrides = useThreadCategoryOverrides();
@@ -1060,6 +989,8 @@ export const StardustAllProjectsCategories = memo(function StardustAllProjectsCa
   const starredModels = useStarredSuggestionModels();
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const draftThreadKeys = useUnsentDraftThreadKeySet();
+  const heldVersion = useHeldCompletedThreadsVersion();
+  const noAutoLocate = useSidebarNoAutoLocate();
 
   const [dismissedSuggestAtCount, setDismissedSuggestAtCount] = useState<number>(() => {
     try {
@@ -1075,6 +1006,7 @@ export const StardustAllProjectsCategories = memo(function StardustAllProjectsCa
   );
 
   const { occupiedSections, emptyCategories, unsortedCount } = useMemo(() => {
+    void heldVersion;
     const buckets = new Map<string, EnvironmentThreadShell[]>();
     const runningCatIds = new Set<string>();
     for (const cat of visibleCategories) buckets.set(cat.id, []);
@@ -1167,6 +1099,7 @@ export const StardustAllProjectsCategories = memo(function StardustAllProjectsCa
     routeRowThreadKey,
     localLastVisitedAtById,
     draftThreadKeys,
+    heldVersion,
   ]);
 
   // Auto-uncollapse only when navigating to a *different* conversation inside a collapsed category
@@ -1175,7 +1108,7 @@ export const StardustAllProjectsCategories = memo(function StardustAllProjectsCa
   useEffect(() => {
     if (prevRouteKeyRef.current === routeRowThreadKey) return;
     prevRouteKeyRef.current = routeRowThreadKey;
-    if (!routeRowThreadKey) return;
+    if (noAutoLocate || !routeRowThreadKey) return;
     const hit = occupiedSections.find((sec) =>
       sec.threads.some(
         (t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)) === routeRowThreadKey,
@@ -1184,7 +1117,7 @@ export const StardustAllProjectsCategories = memo(function StardustAllProjectsCa
     if (hit) {
       uncollapseCategory(hit.id);
     }
-  }, [routeRowThreadKey, occupiedSections]);
+  }, [routeRowThreadKey, occupiedSections, noAutoLocate]);
 
   if (!settings.enabled || settings.preset === "project") return null;
 
@@ -1320,7 +1253,7 @@ export const StardustAllProjectsCategories = memo(function StardustAllProjectsCa
             </button>
             {!isCollapsed ? (
               <ul role="presentation" className="mt-0.5 flex flex-col gap-px pl-1">
-                {sec.threads.map((thread) => renderThreadRow(thread))}
+                {sec.threads.map((thread) => renderThreadRow(thread, sec.id))}
               </ul>
             ) : null}
           </li>

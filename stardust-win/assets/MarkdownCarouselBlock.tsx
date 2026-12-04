@@ -109,6 +109,16 @@ export const MarkdownCarouselBlock = memo(function MarkdownCarouselBlock({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (viewMode !== "carousel" || total <= 1) return;
+    if (
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.nativeEvent.isComposing ||
+      window.getSelection()?.isCollapsed === false
+    ) {
+      return;
+    }
     if (event.key === "ArrowLeft") {
       event.preventDefault();
       goPrev();
@@ -192,7 +202,7 @@ export const MarkdownCarouselBlock = memo(function MarkdownCarouselBlock({
             }
             label={copied ? "已复制" : viewMode === "stacked" ? "复制全部页" : "复制当前页"}
           >
-            {copied ? <CheckIcon className="size-3.5 text-emerald-500" /> : <CopyIcon className="size-3.5" />}
+            {copied ? <CheckIcon className="size-3.5 text-success-foreground" /> : <CopyIcon className="size-3.5" />}
           </SharedTooltipTrigger>
 
           {viewMode === "carousel" && total > 1 ? (

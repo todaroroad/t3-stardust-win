@@ -195,15 +195,15 @@ function GroupKindIcon({
   }
   switch (kind) {
     case "search":
-      return <FolderSearchIcon className="size-3.5 shrink-0 text-emerald-400" />;
+      return <FolderSearchIcon className="size-3.5 shrink-0 text-success" />;
     case "edit":
-      return <FileCode2Icon className="size-3.5 shrink-0 text-emerald-400" />;
+      return <FileCode2Icon className="size-3.5 shrink-0 text-success" />;
     case "web":
-      return <GlobeIcon className="size-3.5 shrink-0 text-emerald-400" />;
+      return <GlobeIcon className="size-3.5 shrink-0 text-success" />;
     case "subagent":
-      return <WorkflowIcon className="size-3.5 shrink-0 text-emerald-400" />;
+      return <WorkflowIcon className="size-3.5 shrink-0 text-success" />;
     default:
-      return <CheckCircle2Icon className="size-3.5 shrink-0 text-emerald-400" />;
+      return <CheckCircle2Icon className="size-3.5 shrink-0 text-success" />;
   }
 }
 
@@ -211,12 +211,15 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
   projection,
   shell,
   isDraftHeroState,
+  composerCollapsed = false,
 }: {
   readonly projection: ThreadStructure | null | undefined;
   readonly shell: EnvironmentThreadShell | null | undefined;
   readonly isDraftHeroState?: boolean | undefined;
+  readonly composerCollapsed?: boolean | undefined;
 }) {
   const [open, setOpen] = useState(false);
+  const effectiveOpen = open && !composerCollapsed;
   const [expandedGroupIds, setExpandedGroupIds] = useState<ReadonlySet<string>>(() => new Set());
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -274,25 +277,33 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
   // Close floating panel on Escape or outside pointerdown
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape/outside-click dismissal for floating panel
   useEffect(() => {
-    if (!open) return;
+    if (!effectiveOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(false);
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || e.defaultPrevented) {
+        return;
       }
+      if (
+        document.querySelector(
+          '[data-slot="dialog-popup"], [data-slot="popover-popup"][data-open], [data-slot="menu-popup"][data-open], [data-slot="combobox-popup"][data-open]',
+        )
+      ) {
+        return;
+      }
+      e.stopPropagation();
+      setOpen(false);
     };
     const onPointerDown = (e: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
-    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keydown", onKeyDown);
     document.addEventListener("pointerdown", onPointerDown);
     return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("pointerdown", onPointerDown);
     };
-  }, [open]);
+  }, [effectiveOpen]);
 
   // Auto-collapse when switching threads
   const threadId = shell?.id ?? projection?.thread.id ?? null;
@@ -319,18 +330,19 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
     <div
       ref={containerRef}
       data-t3m-execution-capsule="true"
+      data-capsule-open={effectiveOpen ? "true" : "false"}
       data-composer-banner-surface="attached"
       className="pointer-events-auto relative z-20 mx-auto mb-2 w-full select-none sm:w-2/3"
     >
-      {open ? (
+      {effectiveOpen ? (
         <div
           role="dialog"
           aria-label="实时执行动态"
-          className="absolute inset-x-0 bottom-[calc(100%+6px)] z-40 flex max-h-72 flex-col overflow-hidden rounded-2xl border border-border/80 bg-popover/96 text-popover-foreground shadow-xl backdrop-blur-xl"
+          className="dropdown-glass absolute inset-x-0 bottom-[calc(100%+6px)] z-40 flex max-h-72 flex-col overflow-hidden rounded-2xl text-popover-foreground shadow-xl"
         >
           <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-              <TerminalIcon className="size-3.5 text-sky-400" />
+              <TerminalIcon className="size-3.5 text-primary" />
               <span>实时执行动态</span>
               {completedCount > 0 ? (
                 <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
@@ -356,9 +368,9 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
                 {todoSteps.map((step, idx) => (
                   <div key={`${idx}:${step.step}`} className="flex items-center gap-2 px-1 py-0.5">
                     {step.status === "completed" ? (
-                      <CheckCircle2Icon className="size-3.5 shrink-0 text-emerald-400" />
+                      <CheckCircle2Icon className="size-3.5 shrink-0 text-success" />
                     ) : step.status === "running" ? (
-                      <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-sky-400" />
+                      <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-primary" />
                     ) : (
                       <span className="size-2 shrink-0 rounded-full bg-muted-foreground/45" />
                     )}
@@ -434,14 +446,14 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
           <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-muted/25 px-3.5 py-1.5 text-[11.5px] text-muted-foreground">
             <span className="inline-flex items-center gap-2 font-medium text-foreground/90">
               {isRunning ? (
-                <LoaderCircleIcon className="size-3.5 animate-spin text-sky-400" />
+                <LoaderCircleIcon className="size-3.5 animate-spin text-primary" />
               ) : (
-                <CheckCircle2Icon className="size-3.5 text-emerald-400" />
+                <CheckCircle2Icon className="size-3.5 text-success" />
               )}
               <span>{isRunning ? "任务步骤执行中" : "本轮任务步骤已完成"}</span>
             </span>
             {(shell?.pendingBackgroundTasks?.length ?? 0) > 0 ? (
-              <span className="text-[11px] text-sky-400 tabular-nums">
+              <span className="text-[11px] text-primary tabular-nums">
                 {shell!.pendingBackgroundTasks.length} 个后台进程
               </span>
             ) : null}
@@ -452,14 +464,14 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
+        aria-expanded={effectiveOpen}
         className="flex h-8 w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-border/70 bg-card/88 px-3 text-xs text-foreground shadow-xs backdrop-blur-md transition-colors duration-150 hover:border-border hover:bg-card"
       >
         <span className="flex min-w-0 flex-1 items-center gap-2">
           {isRunning ? (
-            <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-sky-400" />
+            <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-primary" />
           ) : (
-            <CheckCircle2Icon className="size-3.5 shrink-0 text-emerald-400" />
+            <CheckCircle2Icon className="size-3.5 shrink-0 text-success" />
           )}
           <span className="min-w-0 truncate font-medium text-foreground/92">
             {latestTitle || "实时执行动态"}
@@ -473,7 +485,7 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
         <ChevronUpIcon
           className={cn(
             "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
-            open && "rotate-180 text-foreground",
+            effectiveOpen && "rotate-180 text-foreground",
           )}
         />
       </button>

@@ -4,6 +4,8 @@ import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { childThreadApprovalsAtom } from "../state/threads";
+import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -2286,6 +2288,18 @@ export default function ChatView(props: ChatViewProps) {
     return result;
   };
 
+  const childThreadApprovals = useAtomValue(childThreadApprovalsAtom(activeThreadRef));
+  const hasChildThreadApprovals = childThreadApprovals.length > 0;
+  const effectiveWebComposerCollapsed =
+    !isElectron &&
+    !embedded &&
+    !isDraftHeroState &&
+    activePendingApproval === null &&
+    activePendingUserInput === null &&
+    !hasChildThreadApprovals &&
+    activeThreadKey !== null &&
+    webComposerCollapsedForKey === activeThreadKey;
+
   const {
     showScrollToBottom,
     timelineLiveFollowEnabled,
@@ -2304,7 +2318,9 @@ export default function ChatView(props: ChatViewProps) {
     legendListRef,
     composerTimelineInset: isDraftHeroState
       ? composerTimelineInset
-      : Math.max(composerTimelineInset, scrollToEndClearance) + 44,
+      : effectiveWebComposerCollapsed
+        ? 56
+        : Math.max(composerTimelineInset, scrollToEndClearance) + 44,
     routeThreadKey,
     activeThreadKey,
     isServerThread,
@@ -3592,30 +3608,41 @@ export default function ChatView(props: ChatViewProps) {
     addFolders: addDroppedFoldersToComposer,
   });
 
-  const effectiveWebComposerCollapsed =
-    !isElectron &&
-    !embedded &&
-    !isDraftHeroState &&
-    activePendingApproval === null &&
-    activePendingUserInput === null &&
-    webComposerCollapsedForKey === activeThreadKey;
   const activeQuickBarBottom: number | string = effectiveWebComposerCollapsed
     ? "calc(env(safe-area-inset-bottom, 0px) + 10px)"
     : Math.max(composerTimelineInset, scrollToEndClearance) + 4;
   const isComposerTurnRunning = phase === "running" || phase === "connecting";
 
-  const tryCollapseWebComposer = () => {
+  const canTimelineCollapseWebComposer = (container: HTMLElement | null): boolean => {
+    if (!container) return false;
+    const viewport =
+      container.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]') ??
+      container.querySelector<HTMLElement>("[data-timeline-scroll-container]");
+    if (viewport && viewport.scrollHeight <= viewport.clientHeight + 8) {
+      return false;
+    }
+    return true;
+  };
+
+  const tryCollapseWebComposer = (container?: HTMLElement | null) => {
     if (isElectron || embedded || isDraftHeroState) return;
     if (webComposerCollapsedForKey === activeThreadKey) return;
     if (Date.now() < webComposerExpandGraceUntilRef.current) return;
-    if (activePendingApproval !== null || activePendingUserInput !== null) return;
+    if (
+      activePendingApproval !== null ||
+      activePendingUserInput !== null ||
+      hasChildThreadApprovals
+    ) {
+      return;
+    }
     if (timelineEntries.length === 0 && !hasStreamedTimelineRows) return;
+    if (container !== undefined && !canTimelineCollapseWebComposer(container)) return;
     if (composerRef.current?.isModelPickerOpen()) return;
     const activeEl = document.activeElement;
     if (activeEl instanceof Node && composerOverlayElement?.contains(activeEl)) return;
     if (
       document.querySelector(
-        '[data-slot="popover-popup"][data-open], [data-slot="menu-popup"][data-open], [data-slot="combobox-popup"][data-open]',
+        '[data-slot="dialog-popup"], [data-slot="popover-popup"][data-open], [data-slot="menu-popup"][data-open], [data-slot="combobox-popup"][data-open]',
       )
     ) {
       return;
@@ -3626,7 +3653,7 @@ export default function ChatView(props: ChatViewProps) {
   const expandWebComposer = (pointerType?: string) => {
     webComposerExpandGraceUntilRef.current = Date.now() + 650;
     setWebComposerCollapsedForKey(null);
-    if (pointerType === "mouse") {
+    if (pointerType === "mouse" || pointerType === "" || pointerType === undefined) {
       scheduleComposerFocusStable();
     }
   };
@@ -3679,7 +3706,7 @@ export default function ChatView(props: ChatViewProps) {
             {isElectron && rightPanelControlsAtRoot ? (
               <span
                 aria-hidden
-                className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+                className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-32 [-webkit-app-region:no-drag]"
               />
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
@@ -3749,6 +3776,10 @@ export default function ChatView(props: ChatViewProps) {
               onTouchStartCapture={
                 !isElectron && !embedded
                   ? (event) => {
+                      if (event.touches.length !== 1) {
+                        timelineTouchStartRef.current = null;
+                        return;
+                      }
                       const touch = event.touches[0];
                       if (!touch) return;
                       timelineTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
@@ -3758,26 +3789,55 @@ export default function ChatView(props: ChatViewProps) {
               onTouchMoveCapture={
                 !isElectron && !embedded
                   ? (event) => {
+                      if (event.touches.length !== 1) {
+                        timelineTouchStartRef.current = null;
+                        return;
+                      }
                       const start = timelineTouchStartRef.current;
                       const touch = event.touches[0];
                       if (!start || !touch) return;
                       const dx = touch.clientX - start.x;
                       const dy = start.y - touch.clientY;
-                      if (Math.abs(dy) >= 22 && Math.abs(dy) > Math.abs(dx) * 1.25) {
+                      if (
+                        Math.abs(dy) >= 22 &&
+                        Math.abs(dy) > Math.abs(dx) * 1.25 &&
+                        isTimelineScrollTarget(event.target, event.currentTarget, dy)
+                      ) {
                         timelineTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
-                        tryCollapseWebComposer();
+                        tryCollapseWebComposer(event.currentTarget);
                       }
+                    }
+                  : undefined
+              }
+              onTouchEndCapture={
+                !isElectron && !embedded
+                  ? () => {
+                      timelineTouchStartRef.current = null;
+                    }
+                  : undefined
+              }
+              onTouchCancelCapture={
+                !isElectron && !embedded
+                  ? () => {
+                      timelineTouchStartRef.current = null;
                     }
                   : undefined
               }
               onWheelCapture={
                 !isElectron && !embedded
                   ? (event) => {
+                      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
                       if (
                         Math.abs(event.deltaY) >= 18 &&
-                        Math.abs(event.deltaY) > Math.abs(event.deltaX)
+                        Math.abs(event.deltaY) > Math.abs(event.deltaX) &&
+                        isTimelineScrollTarget(
+                          event.target,
+                          event.currentTarget,
+                          event.deltaY,
+                          event,
+                        )
                       ) {
-                        tryCollapseWebComposer();
+                        tryCollapseWebComposer(event.currentTarget);
                       }
                     }
                   : undefined
@@ -3883,7 +3943,9 @@ export default function ChatView(props: ChatViewProps) {
                   contentInsetEndAdjustment={
                     isDraftHeroState
                       ? composerTimelineInset
-                      : Math.max(composerTimelineInset, scrollToEndClearance) + 44
+                      : effectiveWebComposerCollapsed
+                        ? 56
+                        : Math.max(composerTimelineInset, scrollToEndClearance) + 44
                   }
                   liveFollowEnabled={timelineLiveFollowEnabled}
                   onIsAtEndChange={onIsAtEndChangeStable}
@@ -3949,7 +4011,7 @@ export default function ChatView(props: ChatViewProps) {
               className={
                 isDraftHeroState
                   ? "pointer-events-none absolute inset-0 z-20 flex items-center [@media(max-height:34rem)]:items-end"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
+                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 has-data-[capsule-open=true]:z-35 sm:pt-2"
               }
             >
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
@@ -4003,6 +4065,7 @@ export default function ChatView(props: ChatViewProps) {
                         projection={serverProjection}
                         shell={activeThreadShell}
                         isDraftHeroState={isDraftHeroState}
+                        composerCollapsed={effectiveWebComposerCollapsed}
                       />
                     </div>
                     <div className={effectiveWebComposerCollapsed ? "pointer-events-auto" : undefined}>

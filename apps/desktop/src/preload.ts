@@ -149,19 +149,47 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     );
     return Array.isArray(result) ? result.filter((tag) => typeof tag === "string") : [];
   },
-  getLocalEnvironmentBootstraps: () => {
-    const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
-    if (!Array.isArray(result)) {
-      return [];
-    }
-    return result as ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>;
-  },
+  getLocalEnvironmentBootstraps: (() => {
+    const CACHE_TTL_MS = 1_500;
+    let cachedAt = -Infinity;
+    let cachedValue: ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]> = [];
+    return () => {
+      const now = performance.now();
+      if (now - cachedAt < CACHE_TTL_MS) {
+        return cachedValue;
+      }
+      const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
+      cachedValue = Array.isArray(result)
+        ? (result as ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>)
+        : [];
+      cachedAt = now;
+      return cachedValue;
+    };
+  })(),
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
-  getLocalEnvironmentEnabled: () =>
-    ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false,
-  setLocalEnvironmentEnabled: (enabled) =>
-    ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled),
+  ...(() => {
+    const CACHE_TTL_MS = 1_500;
+    let cachedAt = -Infinity;
+    let cachedEnabled = true;
+    return {
+      getLocalEnvironmentEnabled: () => {
+        const now = performance.now();
+        if (now - cachedAt < CACHE_TTL_MS) {
+          return cachedEnabled;
+        }
+        cachedEnabled =
+          ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false;
+        cachedAt = now;
+        return cachedEnabled;
+      },
+      setLocalEnvironmentEnabled: (enabled: boolean) => {
+        cachedEnabled = enabled;
+        cachedAt = performance.now();
+        return ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled);
+      },
+    };
+  })(),
   getHostEnvironmentId: () => ipcRenderer.invoke(IpcChannels.GET_HOST_ENVIRONMENT_ID_CHANNEL),
   getClientSettings: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_CHANNEL),
   setClientSettings: (settings) =>

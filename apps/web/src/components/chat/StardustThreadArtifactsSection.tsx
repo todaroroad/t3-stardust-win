@@ -628,7 +628,7 @@ export const StardustThreadArtifactsSection = memo(function StardustThreadArtifa
                               setCopiedId((cur) => (cur === item.id ? null : cur));
                             }, 1500);
                           }}
-                          className="hidden size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground group-hover/art:inline-flex"
+                          className="hidden size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground group-hover/art:inline-flex pointer-coarse:inline-flex max-sm:inline-flex"
                         >
                           {copiedId === item.id ? (
                             <CheckIcon className="size-3 text-emerald-400" />

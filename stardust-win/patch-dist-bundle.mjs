@@ -331,9 +331,13 @@ function buildInjectedHeadBlock(defaultLang = "zh") {
   overflow: hidden;
   cursor: pointer;
   touch-action: none;
-  background: #070913;
-  border: 1px solid color-mix(in oklab, var(--t3-ef-c, #38bdf8) 38%, rgba(255, 255, 255, 0.12));
-  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.72), 0 0 14px color-mix(in oklab, var(--t3-ef-c, #38bdf8) 22%, transparent);
+  background: color-mix(in oklab, var(--card, var(--popover)) 88%, var(--foreground) 4%);
+  border: 1px solid color-mix(in oklab, var(--t3-ef-c, var(--primary)) 36%, var(--border));
+  box-shadow: inset 0 1px 4px color-mix(in oklab, var(--foreground) 10%, transparent), 0 0 12px color-mix(in oklab, var(--t3-ef-c, var(--primary)) 18%, transparent);
+}
+.dark .t3-cosmic-canvas-box {
+  background: color-mix(in oklab, var(--card, var(--popover)) 82%, #000000 18%);
+  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.56), 0 0 14px color-mix(in oklab, var(--t3-ef-c, var(--primary)) 22%, transparent);
 }
 .t3-cosmic-canvas {
   display: block;
@@ -1123,14 +1127,13 @@ var ${expVar}=__T3UsageRootWrapper;export{${expVar} as component};`,
 
 function patchModelPickerBundle(src) {
   let out = src;
-  if (out.includes("__T3MpQuotaBadge")) return out;
 
   const entriesMatch = out.match(
     /\{searchInputRef:[A-Za-z0-9_$]+,keybindings:[A-Za-z0-9_$]+,modelOptionsByInstance:[A-Za-z0-9_$]+,instanceEntries:([A-Za-z0-9_$]+),/,
   );
-  const reactMatch = out.match(/\(\s*0\s*,\s*([A-Za-z0-9_$]+)\.useState\s*\)\([`"'][`"']\)/);
+  const reactMatch = out.match(/\(\s*0\s*,\s*([A-Za-z0-9_$]+)\.useState\s*\)\([\x60"'][\x60"']\)/);
   const jsxMatch = out.match(
-    /\(0,([A-Za-z0-9_$]+)\.jsxs\)\([`"']div[`"'],\{className:[`"']flex shrink-0 items-center gap-1\.5[`"'],children:\[([A-Za-z0-9_$]+),([A-Za-z0-9_$]+)\]\}\)/,
+    /\(0,([A-Za-z0-9_$]+)\.jsxs\)\([\x60"']div[\x60"'],\{className:[\x60"']flex shrink-0 items-center gap-1\.5[\x60"'],children:\[/,
   );
   if (!reactMatch || !jsxMatch || !entriesMatch) return out;
 
@@ -1138,27 +1141,70 @@ function patchModelPickerBundle(src) {
   const reactNs = reactMatch[1];
   const jsxNs = jsxMatch[1];
 
-  out = out.replace(
-    /(\(0,[A-Za-z0-9_$]+\.jsx\)\([A-Za-z0-9_$]+,\{index:[A-Za-z0-9_$]+,slug:([A-Za-z0-9_$]+)\.slug,name:\2\.name,subProvider:\2\.subProvider,instanceId:\2\.instanceId,)/,
-    `$1quotaEntry:${entriesVar}?.find(__x=>__x.instanceId===$2.instanceId)??null,`,
-  );
+  if (!out.includes("quotaEntry:")) {
+    out = out.replace(
+      /(\(0,[A-Za-z0-9_$]+\.jsx\)\([A-Za-z0-9_$]+,\{index:[A-Za-z0-9_$]+,slug:([A-Za-z0-9_$]+)\.slug,name:\2\.name,subProvider:\2\.subProvider,instanceId:\2\.instanceId,)/,
+      "$1quotaEntry:" + entriesVar + "?.find(__x=>__x.instanceId===$2.instanceId)??null,",
+    );
+  }
 
-  out = out.replace(
-    /let ([A-Za-z0-9_$]+);([A-Za-z0-9_$]+)\[(\d+)\]!==([A-Za-z0-9_$]+)\|\|\2\[(\d+)\]!==([A-Za-z0-9_$]+)\?\(\1=\(0,([A-Za-z0-9_$]+)\.jsxs\)\([`"']div[`"'],\{className:[`"']flex shrink-0 items-center gap-1\.5[`"'],children:\[\4,\6\]\}\),\2\[\3\]=\4,\2\[\5\]=\6,\2\[(\d+)\]=\1\):\1=\2\[\8\];/,
-    (_, teV, _tM, _s1, rV, _s2, zV, jNs) =>
-      `let ${teV};${teV}=(0,${jNs}.jsxs)("div",{className:"flex shrink-0 items-center gap-1.5",children:[(0,${jNs}.jsx)(__T3MpQuotaBadge,{entry:e.quotaEntry,modelSlug:e.slug}),${rV},${zV}]});`,
-  );
+  if (!out.includes("(__T3MpQuotaBadge,")) {
+    out = out.replace(
+      /let ([A-Za-z0-9_$]+);([A-Za-z0-9_$]+)\[(\d+)\]!==([A-Za-z0-9_$]+)\|\|\2\[(\d+)\]!==([A-Za-z0-9_$]+)\?\(\1=\(0,([A-Za-z0-9_$]+)\.jsxs\)\([\x60"']div[\x60"'],\{className:[\x60"']flex shrink-0 items-center gap-1\.5[\x60"'],children:\[\4,\6\]\}\),\2\[\3\]=\4,\2\[\5\]=\6,\2\[(\d+)\]=\1\):\1=\2\[\8\];/,
+      (_, teV, _tM, _s1, rV, _s2, zV, jNs) =>
+        "let " +
+        teV +
+        ";" +
+        teV +
+        "=(0," +
+        jNs +
+        '.jsxs)("div",{className:"flex shrink-0 items-center gap-1.5",children:[(0,' +
+        jNs +
+        ".jsx)(__T3MpQuotaBadge,{entry:e.quotaEntry,modelSlug:e.slug})," +
+        rV +
+        "," +
+        zV +
+        "]});",
+    );
+  }
 
-  out = out.replace(
-    /(let ([A-Za-z0-9_$]+)=([A-Za-z0-9_$]+)\?([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+)(?:,[A-Za-z0-9_$]+)*\):([A-Za-z0-9_$]+)\?e\.getDisabledInstanceTooltip\?\.\(\5\)\?\?\5\.displayName:\5\.displayName,([A-Za-z0-9_$]+)=\(0,([A-Za-z0-9_$]+)\.jsx\)\(([A-Za-z0-9_$]+),\{[\s\S]{0,900}?children:\(0,\8\.jsx\)\(([A-Za-z0-9_$]+),\{driverKind:\5\.driverKind,[\s\S]{0,360}?\}\)\}\))/,
-    (full, _all, _pVar, _nVar, _weFn, tVar, _iVar, _mVar, jNs) =>
-      full.replace(
-        new RegExp(`children:\\(0,${jNs}\\.jsx\\)\\(([A-Za-z0-9_$]+),(\\{driverKind:${tVar}\\.driverKind,[\\s\\S]{0,360}?\\})\\)`),
-        `children:(0,${jNs}.jsxs)(${jNs}.Fragment,{children:[(0,${jNs}.jsx)($1,$2),(0,${jNs}.jsx)(__T3MpProviderMini,{entry:${tVar}})]})`,
-      ),
-  );
+  if (!out.includes("(__T3MpProviderMini,")) {
+    out = out.replace(
+      /(?:let |,)([A-Za-z0-9_$]+)=([A-Za-z0-9_$]+)\?([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+)(?:,[A-Za-z0-9_$]+)*\):([A-Za-z0-9_$]+)\?[A-Za-z0-9_$]+\.getDisabledInstanceTooltip\?\.\(\4\)\?\?\4\.displayName:\4\.displayName,([A-Za-z0-9_$]+)=\(0,([A-Za-z0-9_$]+)\.jsx\)\(([A-Za-z0-9_$]+),\{[\s\S]{0,1200}?children:\(0,\7\.jsx\)\(([A-Za-z0-9_$]+),(\{driverKind:\4\.driverKind,(?:[^{}]|\{[^{}]*\})*\})\)\}\)/g,
+      (full, _pVar, _nVar, _weFn, tVar, _iVar, _mVar, jNs, _btnComp, iconComp, iconProps) => {
+        const origTail = "children:(0," + jNs + ".jsx)(" + iconComp + "," + iconProps + ")})";
+        const nextTail =
+          "children:(0," +
+          jNs +
+          ".jsxs)(" +
+          jNs +
+          ".Fragment,{children:[(0," +
+          jNs +
+          ".jsx)(" +
+          iconComp +
+          "," +
+          iconProps +
+          "),(0," +
+          jNs +
+          ".jsx)(__T3MpProviderMini,{entry:" +
+          tVar +
+          "})]})})";
+        return full.endsWith(origTail) ? full.slice(0, -origTail.length) + nextTail : full;
+      },
+    );
+  }
 
-  out += `\nfunction __T3MpQuotaBadge({entry,modelSlug}){const[,setTick]=(0,${reactNs}.useState)(0);(0,${reactNs}.useEffect)(()=>{if(!globalThis.__t3QuotaUi?.subscribe)return;return globalThis.__t3QuotaUi.subscribe(()=>setTick(x=>x+1))},[]);const q=globalThis.__t3QuotaUi?.getProviderQuota?.(entry,modelSlug,Date.now());if(!q)return null;const zh=globalThis.__t3QuotaUi?globalThis.__t3QuotaUi.isZh():!0;return(0,${jsxNs}.jsx)("span",{className:"t3-mp-quota-badge t3-mp-quota-"+q.tone,"data-quota-ui-managed":"true",title:q.tooltip,children:(zh?"剩 ":"")+q.remaining+"%"})}\nfunction __T3MpProviderMini({entry}){const q=globalThis.__t3QuotaUi?.getProviderQuota?.(entry,null,Date.now());if(!q)return null;return(0,${jsxNs}.jsx)("span",{className:"t3-mp-provider-pill t3-q-"+q.tone,"data-quota-ui-managed":"true",title:q.tooltip,children:q.remaining})}\n`;
+  out = out.replace(/\n?function __T3MpQuotaBadge\([\s\S]*$/, "");
+  out +=
+    "\nfunction __T3MpQuotaBadge({entry,modelSlug}){const[,setTick]=(0," +
+    reactNs +
+    ".useState)(0);(0," +
+    reactNs +
+    '.useEffect)(()=>{if(!globalThis.__t3QuotaUi?.subscribe)return;return globalThis.__t3QuotaUi.subscribe(()=>setTick(x=>x+1))},[]);const q=globalThis.__t3QuotaUi?.getProviderQuota?.(entry,modelSlug,Date.now());if(!q)return null;const zh=globalThis.__t3QuotaUi?globalThis.__t3QuotaUi.isZh():!0;return(0,' +
+    jsxNs +
+    '.jsx)("span",{className:"t3-mp-quota-badge t3-mp-quota-"+q.tone,"data-quota-ui-managed":"true",title:q.tooltip,children:(zh?"剩 ":"")+q.remaining+"%"})}\nfunction __T3MpProviderMini({entry}){const q=globalThis.__t3QuotaUi?.getProviderQuota?.(entry,null,Date.now());if(!q)return null;return(0,' +
+    jsxNs +
+    '.jsx)("span",{className:"t3-mp-provider-pill t3-q-"+q.tone,"data-quota-ui-managed":"true",title:q.tooltip,children:q.remaining})}\n';
   return out;
 }
 
@@ -1168,7 +1214,7 @@ function patchChatBundle(src) {
     /var [A-Za-z0-9_$]+=\(0,([A-Za-z0-9_$]+)\.memo\)\(function\([A-Za-z0-9_$]+\)\{let [A-Za-z0-9_$]+=\(0,[A-Za-z0-9_$]+\.c\)\(\d+\),\{activeThreadEnvironmentId:/,
   );
   const topbarCallMatch = out.match(
-    /(\(0,([A-Za-z0-9_$]+)\.jsx\)\(([A-Za-z0-9_$]+),\{activeThreadEnvironmentId:[A-Za-z0-9_$]+\.environmentId,activeThreadId:[A-Za-z0-9_$]+\.id,[\s\S]{0,520}?rightPanelOpen:([A-Za-z0-9_$]+),[\s\S]{0,220}?\}\))\s*\]\}\)/,
+    /(\(0,([A-Za-z0-9_$]+)\.jsx\)\(([A-Za-z0-9_$]+),\{activeThreadEnvironmentId:[A-Za-z0-9_$]+\.environmentId,activeThreadId:[A-Za-z0-9_$]+\.id,[\s\S]{0,520}?rightPanelOpen:([A-Za-z0-9_$]+),[\s\S]{0,220}?\}\))(?:\s*,\s*\(0,[A-Za-z0-9_$]+\.jsx\)\(__T3TopbarQuotaPills,\{[^\n]*?\}\))?\s*\]\}\)/,
   );
   if (!reactMatch || !topbarCallMatch) {
     return out;
@@ -1181,42 +1227,158 @@ function patchChatBundle(src) {
   const topbarPos = out.indexOf(topbarCallMatch[0]);
   const chatScope = out.slice(Math.max(0, topbarPos - 80000), topbarPos);
   const providersMatch = chatScope.match(/providerStatuses:([A-Za-z0-9_$]+),providerCatalogKnown:/);
-  const navMatch = chatScope.match(/([A-Za-z0-9_$]+)\(\{to:[`"']\/projects\/\$projectKey[`"'],params:/);
+  const navMatch = chatScope.match(
+    /([A-Za-z0-9_$]+)\(\{to:[\x60"']\/projects\/\$projectKey[\x60"'],params:/,
+  );
   const providersVar = providersMatch ? providersMatch[1] : null;
   const navVar = navMatch ? navMatch[1] : null;
 
   // 1. Topbar Quota Pills
-  if (providersVar && !out.includes("__T3TopbarQuotaPills")) {
+  const topbarComp =
+    "function __T3TopbarQuotaPills({providers,onOpenUsageLimits,rightPanelOpen}){const[now,setNow]=(0," +
+    reactNs +
+    ".useState)(()=>Date.now());const[,setTick]=(0," +
+    reactNs +
+    ".useState)(0);const[overflowing,setOverflowing]=(0," +
+    reactNs +
+    ".useState)(!1);const stripRef=(0," +
+    reactNs +
+    ".useRef)(null);(0," +
+    reactNs +
+    '.useEffect)(()=>{const id=setInterval(()=>setNow(Date.now()),60000);const unsub=globalThis.__t3QuotaUi?.subscribe?.(()=>setTick(x=>x+1));return()=>{clearInterval(id);if(typeof unsub==="function")unsub()}},[]);const pills=globalThis.__t3QuotaUi?.buildTopbarPills?.(providers,now)||[];const pillsSig=pills.map(p=>p.id+":"+p.remaining+":"+(p.resetShort||"")).join("|");(0,' +
+    reactNs +
+    '.useEffect)(()=>{const el=stripRef.current;if(!el)return;const measure=()=>{setOverflowing(el.scrollWidth>el.clientWidth+2)};measure();const ro=typeof ResizeObserver==="function"?new ResizeObserver(measure):null;if(ro)ro.observe(el);const onWheel=ev=>{if(ev.ctrlKey||ev.metaKey)return;if(el.scrollWidth<=el.clientWidth+1)return;const delta=Math.abs(ev.deltaY)>=Math.abs(ev.deltaX)?ev.deltaY:ev.deltaX;if(delta===0)return;ev.preventDefault();el.scrollLeft+=delta};el.addEventListener("wheel",onWheel,{passive:!1});return()=>{if(ro)ro.disconnect();el.removeEventListener("wheel",onWheel)}},[pillsSig,rightPanelOpen]);if(pills.length===0)return null;const zh=globalThis.__t3QuotaUi?globalThis.__t3QuotaUi.isZh():!0;return(0,' +
+    jsxNs +
+    '.jsx)("div",{ref:stripRef,className:"t3-topbar-quota-strip","data-overflowing":overflowing?"1":"0",style:{marginRight:rightPanelOpen?"44px":"104px"},"data-quota-ui-managed":"true","aria-label":zh?"模型额度状态":"Model quota status",children:pills.map(p=>(0,' +
+    jsxNs +
+    '.jsxs)("button",{type:"button",className:"t3-topbar-pill",title:p.tooltip+(onOpenUsageLimits?(zh?"\\n点击查看完整配额面板":"\\nClick to open Usage -> Limits"):""),onClick:()=>{if(typeof onOpenUsageLimits==="function")onOpenUsageLimits()},children:[(0,' +
+    jsxNs +
+    '.jsx)("span",{className:"t3-topbar-pill-dot t3-q-dot-"+p.tone}),(0,' +
+    jsxNs +
+    '.jsx)("span",{className:"t3-topbar-pill-name",children:p.shortLabel}),p.dual?(0,' +
+    jsxNs +
+    '.jsxs)("span",{className:"t3-topbar-pill-pct",children:[(0,' +
+    jsxNs +
+    '.jsx)("span",{className:"t3-q-"+p.tone5h,children:p.rem5h+"%"}),(0,' +
+    jsxNs +
+    '.jsx)("span",{className:"t3-topbar-pill-sep",children:"/"}),(0,' +
+    jsxNs +
+    '.jsx)("span",{className:"t3-q-"+p.toneWk,children:p.remWk+"%"})]}):(0,' +
+    jsxNs +
+    '.jsx)("span",{className:"t3-topbar-pill-pct t3-q-"+p.tone,children:p.remaining+"%"}),p.resetShort?(0,' +
+    jsxNs +
+    '.jsx)("span",{className:"t3-topbar-pill-reset",children:"· "+p.resetShort}):null]},p.id))})}';
+
+  if (providersVar && !out.includes("(__T3TopbarQuotaPills,")) {
     const openUsageExpr = navVar
-      ? `()=>{try{const __k="t3code:usage-page-preferences:v1";const __cur=JSON.parse(window.localStorage.getItem(__k)||"{}");window.localStorage.setItem(__k,JSON.stringify({windowDays:30,...__cur,metric:"limits"}));}catch{} ${navVar}({to:"/usage"})}`
-      : `()=>{window.location.hash="#/usage"}`;
+      ? '()=>{try{const __k="t3code:usage-page-preferences:v1";const __cur=JSON.parse(window.localStorage.getItem(__k)||"{}");window.localStorage.setItem(__k,JSON.stringify({windowDays:30,...__cur,metric:"limits"}));}catch{} ' +
+        navVar +
+        '({to:"/usage"})}'
+      : '()=>{window.location.hash="#/usage"}';
 
     out = out.replace(
       topbarCallMatch[0],
-      `${topbarCallMatch[1]},(0,${jsxNs}.jsx)(__T3TopbarQuotaPills,{providers:${providersVar},onOpenUsageLimits:${openUsageExpr},rightPanelOpen:${rightPanelVar}})]})`,
+      topbarCallMatch[1] +
+        ",(0," +
+        jsxNs +
+        ".jsx)(__T3TopbarQuotaPills,{providers:" +
+        providersVar +
+        ",onOpenUsageLimits:" +
+        openUsageExpr +
+        ",rightPanelOpen:" +
+        rightPanelVar +
+        "})]})",
     );
-
-    const topbarComp = `function __T3TopbarQuotaPills({providers,onOpenUsageLimits,rightPanelOpen}){const[now,setNow]=(0,${reactNs}.useState)(()=>Date.now());const[,setTick]=(0,${reactNs}.useState)(0);const[overflowing,setOverflowing]=(0,${reactNs}.useState)(!1);const stripRef=(0,${reactNs}.useRef)(null);(0,${reactNs}.useEffect)(()=>{const id=setInterval(()=>setNow(Date.now()),60000);const unsub=globalThis.__t3QuotaUi?.subscribe?.(()=>setTick(x=>x+1));return()=>{clearInterval(id);if(typeof unsub==="function")unsub()}},[]);const pills=globalThis.__t3QuotaUi?.buildTopbarPills?.(providers,now)||[];const pillsSig=pills.map(p=>p.id+":"+p.remaining+":"+(p.resetShort||"")).join("|");(0,${reactNs}.useEffect)(()=>{const el=stripRef.current;if(!el)return;const measure=()=>{setOverflowing(el.scrollWidth>el.clientWidth+2)};measure();const ro=typeof ResizeObserver==="function"?new ResizeObserver(measure):null;if(ro)ro.observe(el);const onWheel=ev=>{if(el.scrollWidth<=el.clientWidth+1)return;const delta=Math.abs(ev.deltaY)>=Math.abs(ev.deltaX)?ev.deltaY:ev.deltaX;if(delta===0)return;ev.preventDefault();el.scrollLeft+=delta};el.addEventListener("wheel",onWheel,{passive:!1});return()=>{if(ro)ro.disconnect();el.removeEventListener("wheel",onWheel)}},[pillsSig,rightPanelOpen]);if(pills.length===0)return null;const zh=globalThis.__t3QuotaUi?globalThis.__t3QuotaUi.isZh():!0;return(0,${jsxNs}.jsx)("div",{ref:stripRef,className:"t3-topbar-quota-strip","data-overflowing":overflowing?"1":"0",style:{marginRight:rightPanelOpen?"44px":"104px"},"data-quota-ui-managed":"true","aria-label":zh?"模型额度状态":"Model quota status",children:pills.map(p=>(0,${jsxNs}.jsxs)("button",{type:"button",className:"t3-topbar-pill",title:p.tooltip+(onOpenUsageLimits?(zh?"\\n点击查看完整配额面板":"\\nClick to open Usage -> Limits"):""),onClick:()=>{if(typeof onOpenUsageLimits==="function")onOpenUsageLimits()},children:[(0,${jsxNs}.jsx)("span",{className:"t3-topbar-pill-dot t3-q-dot-"+p.tone}),(0,${jsxNs}.jsx)("span",{className:"t3-topbar-pill-name",children:p.shortLabel}),p.dual?(0,${jsxNs}.jsxs)("span",{className:"t3-topbar-pill-pct",children:[(0,${jsxNs}.jsx)("span",{className:"t3-q-"+p.tone5h,children:p.rem5h+"%"}),(0,${jsxNs}.jsx)("span",{className:"t3-topbar-pill-sep",children:"/"}),(0,${jsxNs}.jsx)("span",{className:"t3-q-"+p.toneWk,children:p.remWk+"%"})]}):(0,${jsxNs}.jsx)("span",{className:"t3-topbar-pill-pct t3-q-"+p.tone,children:p.remaining+"%"}),p.resetShort?(0,${jsxNs}.jsx)("span",{className:"t3-topbar-pill-reset",children:"· "+p.resetShort}):null]},p.id))})}`;
-    out += `\n${topbarComp}\n`;
+  }
+  if (out.includes("(__T3TopbarQuotaPills,")) {
+    out = out.replace(/\n?function __T3TopbarQuotaPills\([^\n]*\n?/, "");
+    out += "\n" + topbarComp + "\n";
   }
 
   // 2. Cosmic Warp-Drive Canvas Reasoning Effort Slider
-  if (!out.includes("function __T3EffortSlider(")) {
+  const cosmicSliderFn =
+    "function __T3EffortSlider({options,selectedId,disabled,onPick}){const[dragIdx,setDragIdx]=(0," +
+    reactNs +
+    ".useState)(null);const[optimisticId,setOptimisticId]=(0," +
+    reactNs +
+    ".useState)(null);const[,setLangTick]=(0," +
+    reactNs +
+    ".useState)(0);const boxRef=(0," +
+    reactNs +
+    ".useRef)(null);const canvasRef=(0," +
+    reactNs +
+    ".useRef)(null);const wakeUntilRef=(0," +
+    reactNs +
+    ".useRef)(Date.now()+2200);const rafRef=(0," +
+    reactNs +
+    ".useRef)(0);const starsRef=(0," +
+    reactNs +
+    ".useRef)(null);(0," +
+    reactNs +
+    ".useEffect)(()=>{if(!globalThis.__t3QuotaUi?.subscribe)return;return globalThis.__t3QuotaUi.subscribe(()=>setLangTick(x=>x+1))},[]);(0," +
+    reactNs +
+    '.useEffect)(()=>{if(optimisticId!==null&&selectedId===optimisticId){setOptimisticId(null);return}if(optimisticId===null)return;const t=setTimeout(()=>setOptimisticId(null),1200);return()=>clearTimeout(t)},[optimisticId,selectedId]);const count=options.length;if(count<2)return null;const effSelectedId=optimisticId!==null?optimisticId:selectedId;const curIdx=Math.max(0,options.findIndex(o=>o.id===effSelectedId));const activeIdx=dragIdx!==null?dragIdx:curIdx;const activeOpt=options[activeIdx]||options[0];const ratio=count>1?activeIdx/(count-1):0;const tierColor=ratio<=0.05?"#38bdf8":ratio<=0.42?"#34d399":ratio<=0.74?"#fbbf24":"#a855f7";const zh=globalThis.__t3QuotaUi?globalThis.__t3QuotaUi.isZh():!0;const shortLbl=o=>{const id=String(o.id||o.label||"").toLowerCase();if(!zh)return o.label;if(id==="none"||id==="off")return"关";if(id==="minimal")return"极低";if(id==="low")return"低";if(id==="medium")return"中";if(id==="high")return"高";if(id==="xhigh")return"超高";if(id==="max"||id==="ultra")return"Max";return o.label};const subTitle=()=>{if(zh){if(ratio<=0.05)return"轻载快响 · 极速响应";if(ratio<=0.42)return"均衡巡航 · 日常开发";if(ratio<=0.74)return"高能推进 · 深度推理";return"深空曲速巡航 · 满载任务"}if(ratio<=0.05)return"Light cruise · fast response";if(ratio<=0.42)return"Balanced cruise · daily coding";if(ratio<=0.74)return"High thrust · deep reasoning";return"Deep-space warp · full power"};const wake=(ms=2000)=>{wakeUntilRef.current=Math.max(wakeUntilRef.current,Date.now()+ms)};(0,' +
+    reactNs +
+    '.useEffect)(()=>{wake(2000);const cvs=canvasRef.current;if(!cvs)return;const ctx=cvs.getContext("2d");if(!ctx)return;if(!starsRef.current){const arr=[];for(let i=0;i<26;i++)arr.push({x:Math.random(),y:Math.random(),r:0.5+Math.random()*1.1,s:0.12+Math.random()*0.45,a:0.25+Math.random()*0.65});starsRef.current=arr}let alive=!0;const draw=ts=>{if(!alive)return;const dpr=Math.min(2,window.devicePixelRatio||1);const w=cvs.clientWidth||180,h=cvs.clientHeight||38;if(cvs.width!==Math.round(w*dpr)||cvs.height!==Math.round(h*dpr)){cvs.width=Math.round(w*dpr);cvs.height=Math.round(h*dpr)}ctx.save();ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);const isDark=document.documentElement.classList.contains("dark");const bg=ctx.createLinearGradient(0,0,w,0);bg.addColorStop(0,isDark?"rgba(56,189,248,0.06)":"rgba(14,165,233,0.07)");bg.addColorStop(0.55,"rgba(99,102,241,0.08)");bg.addColorStop(1,isDark?"rgba(168,85,247,0.12)":"rgba(168,85,247,0.11)");ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);const cy=h/2,padL=18,padR=20,span=Math.max(20,w-padL-padR),tx=padL+span*ratio;const t=ts*0.001;const speed=0.4+ratio*2.2;for(const st of starsRef.current){const sx=((st.x-t*st.s*speed*0.18)%1+1)%1*w;const sy=st.y*h;ctx.fillStyle=isDark?"rgba(220,235,255,"+(st.a*0.85).toFixed(2)+")":"rgba(51,65,85,"+(st.a*0.32).toFixed(2)+")";ctx.beginPath();ctx.arc(sx,sy,st.r,0,Math.PI*2);ctx.fill()}const orbG=ctx.createRadialGradient(padL-2,cy,1,padL-2,cy,12);orbG.addColorStop(0,"#e0f2fe");orbG.addColorStop(0.35,"#38bdf8");orbG.addColorStop(1,"rgba(56,189,248,0)");ctx.fillStyle=orbG;ctx.beginPath();ctx.arc(padL-2,cy,12,0,Math.PI*2);ctx.fill();const beamW=Math.max(10,tx-padL+4);const outer=ctx.createLinearGradient(padL,cy,tx,cy);outer.addColorStop(0,isDark?"rgba(56,189,248,0.18)":"rgba(14,165,233,0.26)");outer.addColorStop(0.45,ratio>0.7?(isDark?"rgba(168,85,247,0.58)":"rgba(147,51,234,0.62)"):ratio>0.4?(isDark?"rgba(245,158,11,0.52)":"rgba(217,119,6,0.58)"):(isDark?"rgba(52,211,153,0.48)":"rgba(16,185,129,0.56)"));outer.addColorStop(1,ratio>0.7?"rgba(236,72,153,0.85)":"rgba(56,189,248,0.84)");ctx.fillStyle=outer;ctx.beginPath();ctx.roundRect(padL-2,cy-7.5,beamW,15,8);ctx.fill();const core=ctx.createLinearGradient(padL,cy,tx,cy);core.addColorStop(0,"rgba(186,230,253,0.55)");core.addColorStop(0.6,"rgba(255,255,255,0.88)");core.addColorStop(1,"#ffffff");ctx.fillStyle=core;ctx.beginPath();ctx.roundRect(padL,cy-2.4,beamW,4.8,3);ctx.fill();const streakCount=3+Math.round(ratio*4);ctx.lineWidth=1.1;for(let i=0;i<streakCount;i++){const phase=((t*speed*0.9+i/streakCount)%1);const lx=padL+phase*beamW;const len=10+ratio*16;const ly=cy+Math.sin(i*2.3+t*3)*5.2;ctx.strokeStyle="rgba(255,255,255,"+(0.28+0.45*(1-phase)).toFixed(2)+")";ctx.beginPath();ctx.moveTo(lx,ly);ctx.lineTo(Math.min(tx,lx+len),ly);ctx.stroke()}const cw=22,ch=15,cx=Math.max(padL,Math.min(w-padR,tx));const capG=ctx.createLinearGradient(cx,cy-ch/2,cx,cy+ch/2);capG.addColorStop(0,"#f8fafc");capG.addColorStop(0.45,"#94a3b8");capG.addColorStop(0.7,"#334155");capG.addColorStop(1,"#cbd5e1");ctx.fillStyle=capG;ctx.beginPath();ctx.roundRect(cx-cw/2,cy-ch/2,cw,ch,ch/2);ctx.fill();ctx.strokeStyle="rgba(255,255,255,0.8)";ctx.lineWidth=1;ctx.stroke();ctx.fillStyle="rgba(255,255,255,0.65)";ctx.beginPath();ctx.roundRect(cx-cw/2+3,cy-ch/2+2,cw-6,3.2,2);ctx.fill();ctx.restore();if(Date.now()<wakeUntilRef.current){rafRef.current=requestAnimationFrame(draw)}else{rafRef.current=0}};const themeObs=typeof MutationObserver==="function"?new MutationObserver(()=>{wake(600);if(!rafRef.current)rafRef.current=requestAnimationFrame(draw)}):null;if(themeObs)themeObs.observe(document.documentElement,{attributes:!0,attributeFilter:["class","style","data-theme-id"]});rafRef.current=requestAnimationFrame(draw);return()=>{alive=!1;if(themeObs)themeObs.disconnect();if(rafRef.current)cancelAnimationFrame(rafRef.current)}},[ratio,dragIdx,effSelectedId]);const idxFromX=clientX=>{const el=boxRef.current;if(!el)return curIdx;const rect=el.getBoundingClientRect();const r=Math.max(0,Math.min(1,(clientX-rect.left-18)/Math.max(1,rect.width-38)));return Math.round(r*(count-1))};const commit=idx=>{wake(2000);const opt=options[idx];if(opt&&!disabled){if(opt.id!==selectedId){setOptimisticId(opt.id);onPick(opt.id)}else{setOptimisticId(null)}}};const onPointerDown=ev=>{if(disabled)return;ev.preventDefault();wake(2500);try{ev.currentTarget.setPointerCapture(ev.pointerId)}catch{}const idx=idxFromX(ev.clientX);setDragIdx(idx);commit(idx)};const onPointerMove=ev=>{if(dragIdx===null||disabled)return;wake(2000);const idx=idxFromX(ev.clientX);if(idx!==dragIdx){setDragIdx(idx);commit(idx)}};const onPointerUp=ev=>{if(dragIdx===null)return;const idx=idxFromX(ev.clientX);commit(idx);setDragIdx(null);try{ev.currentTarget.releasePointerCapture(ev.pointerId)}catch{}};const onStopsKeyDown=ev=>{if(disabled)return;if(ev.key!=="ArrowLeft"&&ev.key!=="ArrowRight")return;ev.preventDefault();ev.stopPropagation();const nextIdx=ev.key==="ArrowLeft"?Math.max(0,activeIdx-1):Math.min(count-1,activeIdx+1);commit(nextIdx);const btns=ev.currentTarget.querySelectorAll(\'button[role="radio"]\');if(btns[nextIdx]&&!btns[nextIdx].disabled)btns[nextIdx].focus()};return(0,' +
+    jsxNs +
+    '.jsxs)("div",{className:"t3-cosmic-wrap",style:{"--t3-ef-c":tierColor},"data-quota-ui-managed":"true",onMouseEnter:()=>wake(2000),children:[(0,' +
+    jsxNs +
+    '.jsxs)("div",{className:"t3-cosmic-head",children:[(0,' +
+    jsxNs +
+    '.jsxs)("div",{children:[(0,' +
+    jsxNs +
+    '.jsxs)("div",{className:"t3-cosmic-title-row",children:[(0,' +
+    jsxNs +
+    '.jsx)("span",{className:"t3-cosmic-dot"}),(0,' +
+    jsxNs +
+    '.jsx)("span",{children:(zh?"推理强度 · ":"Reasoning · ")+shortLbl(activeOpt)})]}),(0,' +
+    jsxNs +
+    '.jsx)("div",{className:"t3-cosmic-sub",children:subTitle()})]}),(0,' +
+    jsxNs +
+    '.jsx)("span",{className:"t3-cosmic-tiers",children:zh?count+" 档":count+" tiers"})]}),(0,' +
+    jsxNs +
+    '.jsx)("div",{ref:boxRef,className:"t3-cosmic-canvas-box",onPointerDown,onPointerMove,onPointerUp,onPointerCancel:()=>setDragIdx(null),children:(0,' +
+    jsxNs +
+    '.jsx)("canvas",{ref:canvasRef,className:"t3-cosmic-canvas"})}),(0,' +
+    jsxNs +
+    '.jsx)("div",{className:"t3-cosmic-stops",style:{gridTemplateColumns:"repeat("+count+", minmax(0, 1fr))"},onKeyDown:onStopsKeyDown,children:options.map((o,idx)=>(0,' +
+    jsxNs +
+    '.jsx)("button",{type:"button",role:"radio","aria-checked":idx===activeIdx,disabled,"data-effort-row":!0,"data-effort-level":o.label,tabIndex:idx===activeIdx?0:-1,className:"t3-cosmic-stop",title:o.description||o.label,onClick:()=>commit(idx),children:shortLbl(o)},o.id))})]})}';
+
+  if (!out.includes("(__T3EffortSlider,")) {
     const xrRegex =
       /([A-Za-z0-9_$]+)=([A-Za-z0-9_$]+)\.map\(\(([A-Za-z0-9_$]+),([A-Za-z0-9_$]+)\)=>\(0,([A-Za-z0-9_$]+)\.jsx\)\(([A-Za-z0-9_$]+),\{label:\3\.label,selected:\3\.id===([A-Za-z0-9_$]+),tabStop:[A-Za-z0-9_$]+\?\3\.id===\7:\4===0,description:\3\.description,isDefault:\3\.isDefault,disabled:([A-Za-z0-9_$]+),onPick:\(\)=>([A-Za-z0-9_$]+)\.changeSelect\(([A-Za-z0-9_$]+)\.descriptor,\3\.id\)\},\3\.id\)\)/;
     if (xrRegex.test(out)) {
       out = out.replace(
         xrRegex,
         (full, fV, eOpts, _opt, _idx, jNs, _qR, selId, disV, traitsV, ctrlV) =>
-          `${fV}=${eOpts}.length>=2?(0,${jNs}.jsx)(__T3EffortSlider,{options:${eOpts},selectedId:${selId},disabled:${disV},onPick:__id=>${traitsV}.changeSelect(${ctrlV}.descriptor,__id)}):${full.slice(fV.length + 1)}`,
+          fV +
+          "=" +
+          eOpts +
+          ".length>=2?(0," +
+          jNs +
+          ".jsx)(__T3EffortSlider,{options:" +
+          eOpts +
+          ",selectedId:" +
+          selId +
+          ",disabled:" +
+          disV +
+          ",onPick:__id=>" +
+          traitsV +
+          ".changeSelect(" +
+          ctrlV +
+          ".descriptor,__id)}):" +
+          full.slice(fV.length + 1),
       );
-      const cosmicSliderFn = `function __T3EffortSlider({options,selectedId,disabled,onPick}){const[dragIdx,setDragIdx]=(0,${reactNs}.useState)(null);const[optimisticId,setOptimisticId]=(0,${reactNs}.useState)(null);const[,setLangTick]=(0,${reactNs}.useState)(0);const boxRef=(0,${reactNs}.useRef)(null);const canvasRef=(0,${reactNs}.useRef)(null);const wakeUntilRef=(0,${reactNs}.useRef)(Date.now()+2200);const rafRef=(0,${reactNs}.useRef)(0);const starsRef=(0,${reactNs}.useRef)(null);(0,${reactNs}.useEffect)(()=>{if(!globalThis.__t3QuotaUi?.subscribe)return;return globalThis.__t3QuotaUi.subscribe(()=>setLangTick(x=>x+1))},[]);(0,${reactNs}.useEffect)(()=>{if(optimisticId!==null&&selectedId===optimisticId){setOptimisticId(null);return}if(optimisticId===null)return;const t=setTimeout(()=>setOptimisticId(null),1200);return()=>clearTimeout(t)},[optimisticId,selectedId]);const count=options.length;if(count<2)return null;const effSelectedId=optimisticId!==null?optimisticId:selectedId;const curIdx=Math.max(0,options.findIndex(o=>o.id===effSelectedId));const activeIdx=dragIdx!==null?dragIdx:curIdx;const activeOpt=options[activeIdx]||options[0];const ratio=count>1?activeIdx/(count-1):0;const tierColor=ratio<=0.05?"#38bdf8":ratio<=0.42?"#34d399":ratio<=0.74?"#fbbf24":"#a855f7";const zh=globalThis.__t3QuotaUi?globalThis.__t3QuotaUi.isZh():!0;const shortLbl=o=>{const id=String(o.id||o.label||"").toLowerCase();if(!zh)return o.label;if(id==="none"||id==="off")return"关";if(id==="minimal")return"极低";if(id==="low")return"低";if(id==="medium")return"中";if(id==="high")return"高";if(id==="xhigh")return"超高";if(id==="max"||id==="ultra")return"Max";return o.label};const subTitle=()=>{if(zh){if(ratio<=0.05)return"轻载快响 · 极速响应";if(ratio<=0.42)return"均衡巡航 · 日常开发";if(ratio<=0.74)return"高能推进 · 深度推理";return"深空曲速巡航 · 满载任务"}if(ratio<=0.05)return"Light cruise · fast response";if(ratio<=0.42)return"Balanced cruise · daily coding";if(ratio<=0.74)return"High thrust · deep reasoning";return"Deep-space warp · full power"};const wake=(ms=2000)=>{wakeUntilRef.current=Math.max(wakeUntilRef.current,Date.now()+ms)};(0,${reactNs}.useEffect)(()=>{wake(2000);const cvs=canvasRef.current;if(!cvs)return;const ctx=cvs.getContext("2d");if(!ctx)return;if(!starsRef.current){const arr=[];for(let i=0;i<26;i++)arr.push({x:Math.random(),y:Math.random(),r:0.5+Math.random()*1.1,s:0.12+Math.random()*0.45,a:0.25+Math.random()*0.65});starsRef.current=arr}let alive=!0;const draw=ts=>{if(!alive)return;const dpr=Math.min(2,window.devicePixelRatio||1);const w=cvs.clientWidth||180,h=cvs.clientHeight||38;if(cvs.width!==Math.round(w*dpr)||cvs.height!==Math.round(h*dpr)){cvs.width=Math.round(w*dpr);cvs.height=Math.round(h*dpr)}ctx.save();ctx.scale(dpr,dpr);const bg=ctx.createLinearGradient(0,0,w,0);bg.addColorStop(0,"#050814");bg.addColorStop(0.55,"#0b1026");bg.addColorStop(1,"#130d24");ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);const cy=h/2,padL=18,padR=20,span=Math.max(20,w-padL-padR),tx=padL+span*ratio;const t=ts*0.001;const speed=0.4+ratio*2.2;for(const st of starsRef.current){const sx=((st.x-t*st.s*speed*0.18)%1+1)%1*w;const sy=st.y*h;ctx.fillStyle="rgba(220,235,255,"+st.a.toFixed(2)+")";ctx.beginPath();ctx.arc(sx,sy,st.r,0,Math.PI*2);ctx.fill()}const orbG=ctx.createRadialGradient(padL-2,cy,1,padL-2,cy,12);orbG.addColorStop(0,"#e0f2fe");orbG.addColorStop(0.35,"#38bdf8");orbG.addColorStop(1,"rgba(56,189,248,0)");ctx.fillStyle=orbG;ctx.beginPath();ctx.arc(padL-2,cy,12,0,Math.PI*2);ctx.fill();const beamW=Math.max(10,tx-padL+4);const outer=ctx.createLinearGradient(padL,cy,tx,cy);outer.addColorStop(0,"rgba(56,189,248,0.18)");outer.addColorStop(0.45,ratio>0.7?"rgba(168,85,247,0.58)":ratio>0.4?"rgba(245,158,11,0.52)":"rgba(52,211,153,0.48)");outer.addColorStop(1,ratio>0.7?"rgba(236,72,153,0.85)":"rgba(56,189,248,0.8)");ctx.fillStyle=outer;ctx.beginPath();ctx.roundRect(padL-2,cy-7.5,beamW,15,8);ctx.fill();const core=ctx.createLinearGradient(padL,cy,tx,cy);core.addColorStop(0,"rgba(186,230,253,0.55)");core.addColorStop(0.6,"rgba(255,255,255,0.88)");core.addColorStop(1,"#ffffff");ctx.fillStyle=core;ctx.beginPath();ctx.roundRect(padL,cy-2.4,beamW,4.8,3);ctx.fill();const streakCount=3+Math.round(ratio*4);ctx.lineWidth=1.1;for(let i=0;i<streakCount;i++){const phase=((t*speed*0.9+i/streakCount)%1);const lx=padL+phase*beamW;const len=10+ratio*16;const ly=cy+Math.sin(i*2.3+t*3)*5.2;ctx.strokeStyle="rgba(255,255,255,"+(0.28+0.45*(1-phase)).toFixed(2)+")";ctx.beginPath();ctx.moveTo(lx,ly);ctx.lineTo(Math.min(tx,lx+len),ly);ctx.stroke()}const cw=22,ch=15,cx=Math.max(padL,Math.min(w-padR,tx));const capG=ctx.createLinearGradient(cx,cy-ch/2,cx,cy+ch/2);capG.addColorStop(0,"#f8fafc");capG.addColorStop(0.45,"#94a3b8");capG.addColorStop(0.7,"#334155");capG.addColorStop(1,"#cbd5e1");ctx.fillStyle=capG;ctx.beginPath();ctx.roundRect(cx-cw/2,cy-ch/2,cw,ch,ch/2);ctx.fill();ctx.strokeStyle="rgba(255,255,255,0.8)";ctx.lineWidth=1;ctx.stroke();ctx.fillStyle="rgba(255,255,255,0.65)";ctx.beginPath();ctx.roundRect(cx-cw/2+3,cy-ch/2+2,cw-6,3.2,2);ctx.fill();ctx.restore();if(Date.now()<wakeUntilRef.current){rafRef.current=requestAnimationFrame(draw)}else{rafRef.current=0}};rafRef.current=requestAnimationFrame(draw);return()=>{alive=!1;if(rafRef.current)cancelAnimationFrame(rafRef.current)}},[ratio,dragIdx,effSelectedId]);const idxFromX=clientX=>{const el=boxRef.current;if(!el)return curIdx;const rect=el.getBoundingClientRect();const r=Math.max(0,Math.min(1,(clientX-rect.left-18)/Math.max(1,rect.width-38)));return Math.round(r*(count-1))};const commit=idx=>{wake(2000);const opt=options[idx];if(opt&&!disabled){if(opt.id!==selectedId){setOptimisticId(opt.id);onPick(opt.id)}else{setOptimisticId(null)}}};const onPointerDown=ev=>{if(disabled)return;ev.preventDefault();wake(2500);try{ev.currentTarget.setPointerCapture(ev.pointerId)}catch{}const idx=idxFromX(ev.clientX);setDragIdx(idx);commit(idx)};const onPointerMove=ev=>{if(dragIdx===null||disabled)return;wake(2000);const idx=idxFromX(ev.clientX);if(idx!==dragIdx){setDragIdx(idx);commit(idx)}};const onPointerUp=ev=>{if(dragIdx===null)return;const idx=idxFromX(ev.clientX);commit(idx);setDragIdx(null);try{ev.currentTarget.releasePointerCapture(ev.pointerId)}catch{}};return(0,${jsxNs}.jsxs)("div",{className:"t3-cosmic-wrap",style:{"--t3-ef-c":tierColor},"data-quota-ui-managed":"true",onMouseEnter:()=>wake(2000),children:[(0,${jsxNs}.jsxs)("div",{className:"t3-cosmic-head",children:[(0,${jsxNs}.jsxs)("div",{children:[(0,${jsxNs}.jsxs)("div",{className:"t3-cosmic-title-row",children:[(0,${jsxNs}.jsx)("span",{className:"t3-cosmic-dot"}),(0,${jsxNs}.jsx)("span",{children:(zh?"推理强度 · ":"Reasoning · ")+shortLbl(activeOpt)})]}),(0,${jsxNs}.jsx)("div",{className:"t3-cosmic-sub",children:subTitle()})]}),(0,${jsxNs}.jsx)("span",{className:"t3-cosmic-tiers",children:zh?count+" 档":count+" tiers"})]}),(0,${jsxNs}.jsx)("div",{ref:boxRef,className:"t3-cosmic-canvas-box",onPointerDown,onPointerMove,onPointerUp,onPointerCancel:()=>setDragIdx(null),children:(0,${jsxNs}.jsx)("canvas",{ref:canvasRef,className:"t3-cosmic-canvas"})}),(0,${jsxNs}.jsx)("div",{className:"t3-cosmic-stops",style:{gridTemplateColumns:"repeat("+count+", minmax(0, 1fr))"},children:options.map((o,idx)=>(0,${jsxNs}.jsx)("button",{type:"button",role:"radio","aria-checked":idx===activeIdx,disabled,"data-effort-row":!0,"data-effort-level":!0,tabIndex:idx===activeIdx?0:-1,className:"t3-cosmic-stop",title:o.description||o.label,onClick:()=>commit(idx),children:shortLbl(o)},o.id))})]})}`;
-      out += `\n${cosmicSliderFn}\n`;
     }
   }
+  if (out.includes("(__T3EffortSlider,")) {
+    out = out.replace(/\n?function __T3EffortSlider\([^\n]*\n?/, "");
+    out += "\n" + cosmicSliderFn + "\n";
+  }
 
-  // 3. Session Stats Bar (`StardustSessionStatsBar.tsx`) is mounted natively in ChatView.tsx,
-  //    so legacy `__T3TelemetryPill` injection is intentionally omitted here.
+  // 3. Session Stats Bar ("StardustSessionStatsBar.tsx") is mounted natively in ChatView.tsx,
+  //    so legacy "__T3TelemetryPill" injection is intentionally omitted here.
 
   return out;
 }

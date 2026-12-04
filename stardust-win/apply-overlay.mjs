@@ -5971,6 +5971,1522 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   assertIncludes(sb19Src, 't3m:sidebar-bridge-sync', sb19Rel);
 }
 
+// ---------------------------------------------------------------------------
+// 20. Unified Non-Exclusive Sidebar Cards, Win32 Zoom Guard, Preload Cache & Web Composer Hardening
+// ---------------------------------------------------------------------------
+{
+  // 20a. apps/desktop/src/electron/WindowsForeground.ts -> Never AttachThreadInput while physical modifiers held
+  const wfRel = "apps/desktop/src/electron/WindowsForeground.ts";
+  let wfSrc = readText(wfRel);
+  if (!wfSrc.includes("anyModifierPhysicallyHeld")) {
+    assertIncludes(
+      wfSrc,
+      `  const shouldAttach =
+    currentThreadId !== 0 && foregroundThreadId !== 0 && currentThreadId !== foregroundThreadId;`,
+      wfRel,
+    );
+    wfSrc = wfSrc.replace(
+      `  const shouldAttach =
+    currentThreadId !== 0 && foregroundThreadId !== 0 && currentThreadId !== foregroundThreadId;`,
+      `  // Never merge input queues while a physical modifier (Shift/Ctrl/Alt) is held:
+  // detaching copies \`afKeyState\` into Electron's main UI thread \`tagQ\`, leaving
+  // \`GetKeyState(VK_CONTROL)\` latched down and turning plain mouse wheel scrolls into Ctrl+zoom.
+  const anyModifierPhysicallyHeld =
+    api.isKeyDown(0x10) ||
+    api.isKeyDown(0x11) ||
+    api.isKeyDown(0x12) ||
+    api.isKeyDown(0xa2) ||
+    api.isKeyDown(0xa3);
+  const shouldAttach =
+    !anyModifierPhysicallyHeld &&
+    currentThreadId !== 0 &&
+    foregroundThreadId !== 0 &&
+    currentThreadId !== foregroundThreadId;`,
+    );
+    writeText(wfRel, wfSrc);
+  }
+  assertIncludes(wfSrc, "anyModifierPhysicallyHeld", wfRel);
+
+  const wftRel = "apps/desktop/src/electron/WindowsForeground.test.ts";
+  if (fs.existsSync(path.join(repoRoot, wftRel))) {
+    let wftSrc = readText(wftRel);
+    if (!wftSrc.includes("skips AttachThreadInput when a physical modifier key is held")) {
+      wftSrc = wftSrc.replace(
+        '  it("rejects malformed native handles", () => {',
+        `  it("skips AttachThreadInput when a physical modifier key is held to avoid latching VK_CONTROL", () => {
+    const api = makeApi({});
+    api.isKeyDown.mockImplementation((vk) => vk === 0x11);
+
+    assert.isTrue(activateWindowsForegroundWithApi(nativeHandle(41n, 8), api));
+
+    assert.lengthOf(api.attachThreadInput.mock.calls, 0);
+    assert.deepEqual(api.setForegroundWindow.mock.calls, [[41n]]);
+  });
+
+  it("rejects malformed native handles", () => {`,
+      );
+      writeText(wftRel, wftSrc);
+    }
+    assertIncludes(
+      wftSrc,
+      "skips AttachThreadInput when a physical modifier key is held",
+      wftRel,
+    );
+  }
+
+  // 20b. apps/desktop/src/window/DesktopWindow.ts -> Guard zoom-changed with physical VK_CONTROL & clamp zoom level
+  const dwRel = "apps/desktop/src/window/DesktopWindow.ts";
+  let dwSrc = readText(dwRel);
+  if (!dwSrc.includes("MIN_MAIN_WINDOW_ZOOM_LEVEL")) {
+    assertIncludes(
+      dwSrc,
+      'import * as ElectronWindow from "../electron/ElectronWindow.ts";',
+      dwRel,
+    );
+    dwSrc = dwSrc.replace(
+      'import * as ElectronWindow from "../electron/ElectronWindow.ts";',
+      `import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import {
+  loadWindowsForegroundApi,
+  type WindowsForegroundApi,
+} from "../electron/WindowsForeground.ts";`,
+    );
+    assertIncludes(
+      dwSrc,
+      `  const zoomWindow = Effect.fn("desktop.window.zoomWindow")(function* (
+    window: Electron.BrowserWindow,
+    direction: MainWindowZoomDirection,
+  ) {
+    const webContents = window.webContents;
+    webContents.setZoomLevel(
+      direction === "reset" ? 0 : webContents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5),
+    );`,
+      dwRel,
+    );
+    dwSrc = dwSrc.replace(
+      `  const zoomWindow = Effect.fn("desktop.window.zoomWindow")(function* (
+    window: Electron.BrowserWindow,
+    direction: MainWindowZoomDirection,
+  ) {
+    const webContents = window.webContents;
+    webContents.setZoomLevel(
+      direction === "reset" ? 0 : webContents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5),
+    );`,
+      `  const MIN_MAIN_WINDOW_ZOOM_LEVEL = -2.5;
+  const MAX_MAIN_WINDOW_ZOOM_LEVEL = 3.0;
+  let win32ForegroundApi: WindowsForegroundApi | undefined;
+  if (environment.platform === "win32") {
+    void loadWindowsForegroundApi()
+      .then((api) => {
+        win32ForegroundApi = api;
+      })
+      .catch(() => undefined);
+  }
+
+  const zoomWindow = Effect.fn("desktop.window.zoomWindow")(function* (
+    window: Electron.BrowserWindow,
+    direction: MainWindowZoomDirection,
+  ) {
+    const webContents = window.webContents;
+    const rawLevel =
+      direction === "reset" ? 0 : webContents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5);
+    const clampedLevel = Math.max(
+      MIN_MAIN_WINDOW_ZOOM_LEVEL,
+      Math.min(MAX_MAIN_WINDOW_ZOOM_LEVEL, rawLevel),
+    );
+    webContents.setZoomLevel(clampedLevel);`,
+    );
+    assertIncludes(
+      dwSrc,
+      `    // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
+    window.webContents.on("zoom-changed", (_event, direction) => {
+      if (window.isDestroyed()) return;
+      runFork(zoomWindow(window, direction));
+    });`,
+      dwRel,
+    );
+    dwSrc = dwSrc.replace(
+      `    // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
+    window.webContents.on("zoom-changed", (_event, direction) => {
+      if (window.isDestroyed()) return;
+      runFork(zoomWindow(window, direction));
+    });`,
+      `    // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
+    // On Windows, verify real physical Ctrl key via GetAsyncKeyState so neither stuck
+    // thread key-state nor precision-touchpad micro-pinch zooms the entire workspace unasked.
+    window.webContents.on("zoom-changed", (_event, direction) => {
+      if (window.isDestroyed()) return;
+      if (
+        environment.platform === "win32" &&
+        win32ForegroundApi !== undefined &&
+        !win32ForegroundApi.isKeyDown(0x11) &&
+        !win32ForegroundApi.isKeyDown(0xa2) &&
+        !win32ForegroundApi.isKeyDown(0xa3)
+      ) {
+        return;
+      }
+      runFork(zoomWindow(window, direction));
+    });`,
+    );
+    writeText(dwRel, dwSrc);
+  }
+  assertIncludes(dwSrc, "MIN_MAIN_WINDOW_ZOOM_LEVEL", dwRel);
+  assertIncludes(dwSrc, "!win32ForegroundApi.isKeyDown(0x11)", dwRel);
+
+  // 20c. apps/desktop/src/preload.ts -> Short monotonic memo cache on synchronous local bootstrap IPC
+  const plRel = "apps/desktop/src/preload.ts";
+  let plSrc = readText(plRel);
+  if (!plSrc.includes("const CACHE_TTL_MS = 1_500;")) {
+    assertIncludes(
+      plSrc,
+      `  getLocalEnvironmentBootstraps: () => {
+    const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
+    if (!Array.isArray(result)) {
+      return [];
+    }
+    return result as ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>;
+  },
+  getLocalEnvironmentBearerToken: () =>
+    ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
+  getLocalEnvironmentEnabled: () =>
+    ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false,
+  setLocalEnvironmentEnabled: (enabled) =>
+    ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled),`,
+      plRel,
+    );
+    plSrc = plSrc.replace(
+      `  getLocalEnvironmentBootstraps: () => {
+    const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
+    if (!Array.isArray(result)) {
+      return [];
+    }
+    return result as ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>;
+  },
+  getLocalEnvironmentBearerToken: () =>
+    ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
+  getLocalEnvironmentEnabled: () =>
+    ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false,
+  setLocalEnvironmentEnabled: (enabled) =>
+    ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled),`,
+      `  getLocalEnvironmentBootstraps: (() => {
+    const CACHE_TTL_MS = 1_500;
+    let cachedAt = -Infinity;
+    let cachedValue: ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]> = [];
+    return () => {
+      const now = performance.now();
+      if (now - cachedAt < CACHE_TTL_MS) {
+        return cachedValue;
+      }
+      const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
+      cachedValue = Array.isArray(result)
+        ? (result as ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>)
+        : [];
+      cachedAt = now;
+      return cachedValue;
+    };
+  })(),
+  getLocalEnvironmentBearerToken: () =>
+    ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
+  ...(() => {
+    const CACHE_TTL_MS = 1_500;
+    let cachedAt = -Infinity;
+    let cachedEnabled = true;
+    return {
+      getLocalEnvironmentEnabled: () => {
+        const now = performance.now();
+        if (now - cachedAt < CACHE_TTL_MS) {
+          return cachedEnabled;
+        }
+        cachedEnabled =
+          ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false;
+        cachedAt = now;
+        return cachedEnabled;
+      },
+      setLocalEnvironmentEnabled: (enabled: boolean) => {
+        cachedEnabled = enabled;
+        cachedAt = performance.now();
+        return ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled);
+      },
+    };
+  })(),`,
+    );
+    writeText(plRel, plSrc);
+  }
+  assertIncludes(plSrc, "const CACHE_TTL_MS = 1_500;", plRel);
+
+  // 20d. apps/server/src/http.ts -> Return 404 (no-store) for missing /assets/* instead of SPA index.html
+  const httpRel = "apps/server/src/http.ts";
+  let httpSrc = readText(httpRel);
+  if (!httpSrc.includes('url.value.pathname.startsWith("/assets/")')) {
+    assertIncludes(
+      httpSrc,
+      `    let opened = yield* openStaticFile(filePath);
+    if (!opened) {
+      filePath = path.resolve(staticRoot, "index.html");`,
+      httpRel,
+    );
+    httpSrc = httpSrc.replace(
+      `    let opened = yield* openStaticFile(filePath);
+    if (!opened) {
+      filePath = path.resolve(staticRoot, "index.html");`,
+      `    let opened = yield* openStaticFile(filePath);
+    if (!opened) {
+      // Never serve SPA index.html as 200 text/html for missing hashed /assets/* chunks.
+      if (url.value.pathname.startsWith("/assets/")) {
+        return HttpServerResponse.text("Not Found", {
+          status: 404,
+          headers: { "Cache-Control": "no-store" },
+        });
+      }
+      filePath = path.resolve(staticRoot, "index.html");`,
+    );
+    writeText(httpRel, httpSrc);
+  }
+  assertIncludes(httpSrc, 'url.value.pathname.startsWith("/assets/")', httpRel);
+
+  // 20e. apps/web/src/lib/chunkReloadGuard.ts -> 30s bucket token & Vite CSS/MIME preload prefixes
+  const crgRel = "apps/web/src/lib/chunkReloadGuard.ts";
+  let crgSrc = readText(crgRel);
+  if (!crgSrc.includes("CHUNK_RELOAD_COOLDOWN_BUCKET_MS")) {
+    crgSrc = crgSrc.replace(
+      'const CHUNK_RELOAD_GUARD_KEY = "t3code:chunk-load-reloaded";',
+      'const CHUNK_RELOAD_GUARD_KEY = "t3code:chunk-load-reloaded";\nconst CHUNK_RELOAD_COOLDOWN_BUCKET_MS = 30_000;',
+    );
+    crgSrc = crgSrc.replace(
+      `  let alreadyReloaded: boolean;
+  try {
+    const storage = getStorage();
+    alreadyReloaded = storage.getItem(CHUNK_RELOAD_GUARD_KEY) === build;
+    if (!alreadyReloaded) storage.setItem(CHUNK_RELOAD_GUARD_KEY, build);`,
+      `  const token = \`\${build}@\${Math.floor(Date.now() / CHUNK_RELOAD_COOLDOWN_BUCKET_MS)}\`;
+  let alreadyReloaded: boolean;
+  try {
+    const storage = getStorage();
+    alreadyReloaded = storage.getItem(CHUNK_RELOAD_GUARD_KEY) === token;
+    if (!alreadyReloaded) storage.setItem(CHUNK_RELOAD_GUARD_KEY, token);`,
+    );
+    crgSrc = crgSrc.replace(
+      '  "Importing a module script failed", // Safari',
+      `  "Importing a module script failed", // Safari
+  "Unable to preload CSS", // Vite CSS chunk
+  "Expected a JavaScript-or-Wasm module script", // Stale HTML fallback MIME mismatch`,
+    );
+    writeText(crgRel, crgSrc);
+  }
+  assertIncludes(crgSrc, "CHUNK_RELOAD_COOLDOWN_BUCKET_MS", crgRel);
+  assertIncludes(crgSrc, '"Unable to preload CSS"', crgRel);
+
+  // 20f. apps/web/src/components/ui/combobox.tsx -> no-drag on centered modal backdrop & positioner
+  const cbRel = "apps/web/src/components/ui/combobox.tsx";
+  let cbSrc = readText(cbRel);
+  if (!cbSrc.includes('"z-[139] [-webkit-app-region:no-drag] data-ending-style:pointer-events-none"')) {
+    cbSrc = cbSrc.replace(
+      '          className={cn(DIALOG_BACKDROP_CLASS, "z-[139] data-ending-style:pointer-events-none")}',
+      `          className={cn(
+            DIALOG_BACKDROP_CLASS,
+            "z-[139] [-webkit-app-region:no-drag] data-ending-style:pointer-events-none",
+          )}`,
+    );
+    cbSrc = cbSrc.replace(
+      '          className="pointer-events-none fixed! inset-0! z-[140] flex! h-dvh! w-screen! transform-none! flex-col items-center px-4 pt-[max(1rem,4vh,calc(var(--workspace-topbar-height,48px)+0.5rem))] pb-[4vh] select-none sm:pt-[max(10vh,calc(var(--workspace-topbar-height,48px)+0.5rem))] sm:pb-[10vh]"',
+      '          className="pointer-events-none fixed! inset-0! z-[140] flex! h-dvh! w-screen! transform-none! flex-col items-center px-4 pt-[max(1rem,4vh,calc(var(--workspace-topbar-height,48px)+0.5rem))] pb-[4vh] select-none [-webkit-app-region:no-drag] sm:pt-[max(10vh,calc(var(--workspace-topbar-height,48px)+0.5rem))] sm:pb-[10vh]"',
+    );
+    writeText(cbRel, cbSrc);
+  }
+  assertIncludes(
+    cbSrc,
+    '"z-[139] [-webkit-app-region:no-drag] data-ending-style:pointer-events-none"',
+    cbRel,
+  );
+
+  // 20g. apps/web/src/components/chat/ChatMarkdownMedia.tsx -> Use setInlineMediaPreviewEnabled(false) & updated tooltip
+  const cmmRel = "apps/web/src/components/chat/ChatMarkdownMedia.tsx";
+  let cmmSrc = readText(cmmRel);
+  if (!cmmSrc.includes("setInlineMediaPreviewEnabled(false)")) {
+    cmmSrc = cmmSrc.replace(
+      'import { MediaVideoPlayer } from "../media/MediaVideoPlayer";',
+      'import { MediaVideoPlayer } from "../media/MediaVideoPlayer";\nimport { setInlineMediaPreviewEnabled } from "../sidebar/stardustCategories";',
+    );
+    cmmSrc = cmmSrc.replace(
+      `          title="收起工作区图片/视频直接预览（可在顶部栏「预览图」随时重新开启）"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            try {
+              window.localStorage.setItem("t3m:inline-media-preview:v1", "0");
+              window.dispatchEvent(new CustomEvent("t3m:sidebar-categories-change"));
+            } catch {
+              // ignore
+            }
+          }}`,
+      `          title="收起工作区图片/视频直接预览（可在底部「⋯」工具栏随时重新开启）"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setInlineMediaPreviewEnabled(false);
+          }}`,
+    );
+    writeText(cmmRel, cmmSrc);
+  }
+  assertIncludes(cmmSrc, "setInlineMediaPreviewEnabled(false)", cmmRel);
+
+  // 20h. apps/web/src/components/ChatView.tsx -> Unconditional childThreadApprovals hook, 56px collapsed inset, scroll guards & z-35 capsule layer
+  const cv20Rel = "apps/web/src/components/ChatView.tsx";
+  let cv20Src = readText(cv20Rel);
+  if (!cv20Src.includes("canTimelineCollapseWebComposer")) {
+    cv20Src = cv20Src.replace(
+      'import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";',
+      `import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { childThreadApprovalsAtom } from "../state/threads";
+import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
+    );
+    cv20Src = cv20Src.replace(
+      `  const {
+    showScrollToBottom,
+    timelineLiveFollowEnabled,
+    onComposerPageScrollKeyDownStable,
+    onComposerPageScrollKeyUpStable,
+    onComposerPageScrollReleaseStable,
+    scrollToEnd,
+    onTimelineAnchorReadyStable,
+    onTimelineAnchorSizeChangedStable,
+    onTimelineFooterGrowStable,
+    onIsAtEndChangeStable,
+    anchorNewTurn,
+    attachTimelineViewport,
+    attachComposerOverlay: attachFollowComposerOverlay,
+  } = useTimelineFollow({
+    legendListRef,
+    composerTimelineInset: isDraftHeroState
+      ? composerTimelineInset
+      : Math.max(composerTimelineInset, scrollToEndClearance) + 44,`,
+      `  const childThreadApprovals = useAtomValue(childThreadApprovalsAtom(activeThreadRef));
+  const hasChildThreadApprovals = childThreadApprovals.length > 0;
+  const effectiveWebComposerCollapsed =
+    !isElectron &&
+    !embedded &&
+    !isDraftHeroState &&
+    activePendingApproval === null &&
+    activePendingUserInput === null &&
+    !hasChildThreadApprovals &&
+    activeThreadKey !== null &&
+    webComposerCollapsedForKey === activeThreadKey;
+
+  const {
+    showScrollToBottom,
+    timelineLiveFollowEnabled,
+    onComposerPageScrollKeyDownStable,
+    onComposerPageScrollKeyUpStable,
+    onComposerPageScrollReleaseStable,
+    scrollToEnd,
+    onTimelineAnchorReadyStable,
+    onTimelineAnchorSizeChangedStable,
+    onTimelineFooterGrowStable,
+    onIsAtEndChangeStable,
+    anchorNewTurn,
+    attachTimelineViewport,
+    attachComposerOverlay: attachFollowComposerOverlay,
+  } = useTimelineFollow({
+    legendListRef,
+    composerTimelineInset: isDraftHeroState
+      ? composerTimelineInset
+      : effectiveWebComposerCollapsed
+        ? 56
+        : Math.max(composerTimelineInset, scrollToEndClearance) + 44,`,
+    );
+    cv20Src = cv20Src.replace(
+      `  const effectiveWebComposerCollapsed =
+    !isElectron &&
+    !embedded &&
+    !isDraftHeroState &&
+    activePendingApproval === null &&
+    activePendingUserInput === null &&
+    webComposerCollapsedForKey === activeThreadKey;
+  const activeQuickBarBottom: number | string = effectiveWebComposerCollapsed`,
+      `  const activeQuickBarBottom: number | string = effectiveWebComposerCollapsed`,
+    );
+    cv20Src = cv20Src.replace(
+      `  const tryCollapseWebComposer = () => {
+    if (isElectron || embedded || isDraftHeroState) return;
+    if (webComposerCollapsedForKey === activeThreadKey) return;
+    if (Date.now() < webComposerExpandGraceUntilRef.current) return;
+    if (activePendingApproval !== null || activePendingUserInput !== null) return;
+    if (timelineEntries.length === 0 && !hasStreamedTimelineRows) return;
+    if (composerRef.current?.isModelPickerOpen()) return;
+    const activeEl = document.activeElement;
+    if (activeEl instanceof Node && composerOverlayElement?.contains(activeEl)) return;
+    if (
+      document.querySelector(
+        '[data-slot="popover-popup"][data-open], [data-slot="menu-popup"][data-open], [data-slot="combobox-popup"][data-open]',
+      )
+    ) {
+      return;
+    }
+    setWebComposerCollapsedForKey(activeThreadKey);
+  };
+
+  const expandWebComposer = (pointerType?: string) => {
+    webComposerExpandGraceUntilRef.current = Date.now() + 650;
+    setWebComposerCollapsedForKey(null);
+    if (pointerType === "mouse") {
+      scheduleComposerFocusStable();
+    }
+  };`,
+      `  const canTimelineCollapseWebComposer = (container: HTMLElement | null): boolean => {
+    if (!container) return false;
+    const viewport =
+      container.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]') ??
+      container.querySelector<HTMLElement>("[data-timeline-scroll-container]");
+    if (viewport && viewport.scrollHeight <= viewport.clientHeight + 8) {
+      return false;
+    }
+    return true;
+  };
+
+  const tryCollapseWebComposer = (container?: HTMLElement | null) => {
+    if (isElectron || embedded || isDraftHeroState) return;
+    if (webComposerCollapsedForKey === activeThreadKey) return;
+    if (Date.now() < webComposerExpandGraceUntilRef.current) return;
+    if (
+      activePendingApproval !== null ||
+      activePendingUserInput !== null ||
+      hasChildThreadApprovals
+    ) {
+      return;
+    }
+    if (timelineEntries.length === 0 && !hasStreamedTimelineRows) return;
+    if (container !== undefined && !canTimelineCollapseWebComposer(container)) return;
+    if (composerRef.current?.isModelPickerOpen()) return;
+    const activeEl = document.activeElement;
+    if (activeEl instanceof Node && composerOverlayElement?.contains(activeEl)) return;
+    if (
+      document.querySelector(
+        '[data-slot="dialog-popup"], [data-slot="popover-popup"][data-open], [data-slot="menu-popup"][data-open], [data-slot="combobox-popup"][data-open]',
+      )
+    ) {
+      return;
+    }
+    setWebComposerCollapsedForKey(activeThreadKey);
+  };
+
+  const expandWebComposer = (pointerType?: string) => {
+    webComposerExpandGraceUntilRef.current = Date.now() + 650;
+    setWebComposerCollapsedForKey(null);
+    if (pointerType === "mouse" || pointerType === "" || pointerType === undefined) {
+      scheduleComposerFocusStable();
+    }
+  };`,
+    );
+    cv20Src = cv20Src.replace(
+      'className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"',
+      'className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-32 [-webkit-app-region:no-drag]"',
+    );
+    cv20Src = cv20Src.replace(
+      `              onTouchStartCapture={
+                !isElectron && !embedded
+                  ? (event) => {
+                      const touch = event.touches[0];
+                      if (!touch) return;
+                      timelineTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+                    }
+                  : undefined
+              }
+              onTouchMoveCapture={
+                !isElectron && !embedded
+                  ? (event) => {
+                      const start = timelineTouchStartRef.current;
+                      const touch = event.touches[0];
+                      if (!start || !touch) return;
+                      const dx = touch.clientX - start.x;
+                      const dy = start.y - touch.clientY;
+                      if (Math.abs(dy) >= 22 && Math.abs(dy) > Math.abs(dx) * 1.25) {
+                        timelineTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+                        tryCollapseWebComposer();
+                      }
+                    }
+                  : undefined
+              }
+              onWheelCapture={
+                !isElectron && !embedded
+                  ? (event) => {
+                      if (
+                        Math.abs(event.deltaY) >= 18 &&
+                        Math.abs(event.deltaY) > Math.abs(event.deltaX)
+                      ) {
+                        tryCollapseWebComposer();
+                      }
+                    }
+                  : undefined
+              }`,
+      `              onTouchStartCapture={
+                !isElectron && !embedded
+                  ? (event) => {
+                      if (event.touches.length !== 1) {
+                        timelineTouchStartRef.current = null;
+                        return;
+                      }
+                      const touch = event.touches[0];
+                      if (!touch) return;
+                      timelineTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+                    }
+                  : undefined
+              }
+              onTouchMoveCapture={
+                !isElectron && !embedded
+                  ? (event) => {
+                      if (event.touches.length !== 1) {
+                        timelineTouchStartRef.current = null;
+                        return;
+                      }
+                      const start = timelineTouchStartRef.current;
+                      const touch = event.touches[0];
+                      if (!start || !touch) return;
+                      const dx = touch.clientX - start.x;
+                      const dy = start.y - touch.clientY;
+                      if (
+                        Math.abs(dy) >= 22 &&
+                        Math.abs(dy) > Math.abs(dx) * 1.25 &&
+                        isTimelineScrollTarget(event.target, event.currentTarget, dy)
+                      ) {
+                        timelineTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+                        tryCollapseWebComposer(event.currentTarget);
+                      }
+                    }
+                  : undefined
+              }
+              onTouchEndCapture={
+                !isElectron && !embedded
+                  ? () => {
+                      timelineTouchStartRef.current = null;
+                    }
+                  : undefined
+              }
+              onTouchCancelCapture={
+                !isElectron && !embedded
+                  ? () => {
+                      timelineTouchStartRef.current = null;
+                    }
+                  : undefined
+              }
+              onWheelCapture={
+                !isElectron && !embedded
+                  ? (event) => {
+                      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+                      if (
+                        Math.abs(event.deltaY) >= 18 &&
+                        Math.abs(event.deltaY) > Math.abs(event.deltaX) &&
+                        isTimelineScrollTarget(
+                          event.target,
+                          event.currentTarget,
+                          event.deltaY,
+                          event,
+                        )
+                      ) {
+                        tryCollapseWebComposer(event.currentTarget);
+                      }
+                    }
+                  : undefined
+              }`,
+    );
+    cv20Src = cv20Src.replace(
+      `                  contentInsetEndAdjustment={
+                    isDraftHeroState
+                      ? composerTimelineInset
+                      : Math.max(composerTimelineInset, scrollToEndClearance) + 44
+                  }`,
+      `                  contentInsetEndAdjustment={
+                    isDraftHeroState
+                      ? composerTimelineInset
+                      : effectiveWebComposerCollapsed
+                        ? 56
+                        : Math.max(composerTimelineInset, scrollToEndClearance) + 44
+                  }`,
+    );
+    cv20Src = cv20Src.replace(
+      '                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"',
+      '                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 has-data-[capsule-open=true]:z-35 sm:pt-2"',
+    );
+    cv20Src = cv20Src.replace(
+      `                      <StardustLiveExecutionCapsule
+                        projection={serverProjection}
+                        shell={activeThreadShell}
+                        isDraftHeroState={isDraftHeroState}
+                      />`,
+      `                      <StardustLiveExecutionCapsule
+                        projection={serverProjection}
+                        shell={activeThreadShell}
+                        isDraftHeroState={isDraftHeroState}
+                        composerCollapsed={effectiveWebComposerCollapsed}
+                      />`,
+    );
+    writeText(cv20Rel, cv20Src);
+  }
+  assertIncludes(cv20Src, "canTimelineCollapseWebComposer", cv20Rel);
+  assertIncludes(cv20Src, "has-data-[capsule-open=true]:z-35", cv20Rel);
+  assertIncludes(cv20Src, "composerCollapsed={effectiveWebComposerCollapsed}", cv20Rel);
+
+  // 20i. apps/web/src/components/sidebar/SidebarThreadRow.tsx -> Multi-slot rowSlotId isolation
+  const strRel = "apps/web/src/components/sidebar/SidebarThreadRow.tsx";
+  let strSrc = readText(strRel);
+  if (!strSrc.includes("const domRowId = props.rowSlotId ?? threadKey;")) {
+    strSrc = strSrc.replace(
+      "  onStartRename: (threadRef: ScopedThreadRef, title: string) => void;",
+      "  onStartRename: (threadRef: ScopedThreadRef, title: string, rowSlotId?: string) => void;",
+    );
+    strSrc = strSrc.replace(
+      `  onContextMenu: (
+    threadRef: ScopedThreadRef,
+    position: { x: number; y: number },
+    source: ContextMenuSource,
+  ) => void;`,
+      `  onContextMenu: (
+    threadRef: ScopedThreadRef,
+    position: { x: number; y: number },
+    source: ContextMenuSource,
+    fromSearch?: boolean,
+    rowSlotId?: string,
+  ) => void;`,
+    );
+    strSrc = strSrc.replace(
+      "  isProjectScoped?: boolean | undefined;\n};",
+      "  isProjectScoped?: boolean | undefined;\n  rowSlotId?: string | undefined;\n};",
+    );
+    strSrc = strSrc.replace(
+      "  const threadKey = scopedThreadKey(threadRef);",
+      "  const threadKey = scopedThreadKey(threadRef);\n  const domRowId = props.rowSlotId ?? threadKey;",
+    );
+    strSrc = strSrc.replace(
+      "  const hasUnsentDraft = useThreadHasUnsentDraft(threadRef) && !props.isRouteThread;",
+      '  const hasUnsentDraft =\n    useThreadHasUnsentDraft(threadRef) &&\n    (!props.isRouteThread || Boolean(props.rowSlotId?.startsWith("slot:pending:")));',
+    );
+    strSrc = strSrc.replace(
+      "    onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));",
+      `    onContextMenu(
+      threadRef,
+      { x: event.clientX, y: event.clientY },
+      contextMenuSourceOf(event),
+      false,
+      domRowId,
+    );`,
+    );
+    strSrc = strSrc.replaceAll(
+      "onStartRename(threadRef, thread.title);",
+      "onStartRename(threadRef, thread.title, domRowId);",
+    );
+    strSrc = strSrc.replaceAll("data-sidebar-row={threadKey}", "data-sidebar-row={domRowId}");
+    strSrc = strSrc.replace(
+      `  onContextMenu: (
+    threadRef: ScopedThreadRef,
+    position: { x: number; y: number },
+    source: ContextMenuSource,
+  ) => void;\n  onFileDropThreads:`,
+      `  onContextMenu: (
+    threadRef: ScopedThreadRef,
+    position: { x: number; y: number },
+    source: ContextMenuSource,
+    fromSearch?: boolean,
+    rowSlotId?: string,
+  ) => void;\n  onFileDropThreads:`,
+    );
+    writeText(strRel, strSrc);
+  }
+  assertIncludes(strSrc, "const domRowId = props.rowSlotId ?? threadKey;", strRel);
+  assertIncludes(strSrc, 'props.rowSlotId?.startsWith("slot:pending:")', strRel);
+
+  // 20j. apps/web/src/components/Sidebar.tsx -> Unified 3-line cards & 100% non-exclusive shelves/subfolders
+  const sb20Rel = "apps/web/src/components/Sidebar.tsx";
+  let sb20Src = readText(sb20Rel);
+  if (!sb20Src.includes("function makeSidebarSlotId(")) {
+    sb20Src = sb20Src.replace(
+      `  useHeldCompletedThreadsVersion,
+  usePinnedSectionCollapsed,
+  useStardustCategorySettings,`,
+      `  useHeldCompletedThreadsVersion,
+  usePendingEditsCollapsed,
+  usePinnedSectionCollapsed,
+  useRecentSectionCollapsed,
+  useStardustCategorySettings,`,
+    );
+    sb20Src = sb20Src.replace(
+      "const NO_DRAGGED_ORDER: readonly string[] = [];",
+      `function makeSidebarSlotId(slotTag: string | undefined, threadKey: string): string {
+  return slotTag ? \`slot:\${encodeURIComponent(slotTag)}:\${threadKey}\` : threadKey;
+}
+
+function stripSidebarSlotId(rawId: string): string {
+  return rawId.startsWith("slot:") ? rawId.replace(/^slot:[^:]+:/, "") : rawId;
+}
+
+const NO_DRAGGED_ORDER: readonly string[] = [];`,
+    );
+    sb20Src = sb20Src.replace(
+      "  readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;\n  readonly disableWorkingShelf?: boolean | undefined;",
+      "  readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;\n  readonly boringFoldersOnly?: boolean | undefined;\n  readonly useSubfolderOrdering?: boolean | undefined;\n  readonly disableWorkingShelf?: boolean | undefined;",
+    );
+    sb20Src = sb20Src.replace(
+      `  const workingShelfEnabled =
+    useClientSettings((s) => s.sidebarWorkingShelfEnabled) &&
+    folderGroups === null &&
+    !input.disableWorkingShelf;`,
+      `  const workingShelfEnabled =
+    useClientSettings((s) => s.sidebarWorkingShelfEnabled) &&
+    !input.boringFoldersOnly &&
+    !input.disableWorkingShelf;`,
+    );
+    sb20Src = sb20Src.replace(
+      "    holdUnreadInWorkingShelf: scopedProjectKeys === null,",
+      "    holdUnreadInWorkingShelf: true,",
+    );
+    sb20Src = sb20Src.replace(
+      `  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
+    partition;`,
+      `  const {
+    pinnedThreads,
+    activeThreads,
+    subfolderThreads,
+    workingThreads,
+    snoozedThreads,
+    settledThreads,
+  } = partition;`,
+    );
+    sb20Src = sb20Src.replace(
+      ": groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {",
+      ": groupSidebarThreadsByProject(folderGroups, subfolderThreads, keepEmpty).map((folder) => {",
+    );
+    sb20Src = sb20Src.replace(
+      `  const orderedThreads = [
+    ...(input.workingAtTop ? visibleWorkingThreads : EMPTY_THREADS),
+    ...(input.hidePinnedRows ? EMPTY_THREADS : pinnedThreads),
+    ...(projectFolders === null
+      ? activeThreads
+      : projectFolders.flatMap((folder) => folder.threads)),
+    ...(input.workingAtTop ? EMPTY_THREADS : visibleWorkingThreads),
+    ...visibleSnoozedThreads,
+    ...renderedSettledThreads,
+  ];
+  const sectionByThreadKey = new Map<string, SidebarSection>();
+  for (const [list, section] of [
+    [pinnedThreads, "pinned"],
+    [activeThreads, "active"],
+    [workingThreads, "working"],
+    [snoozedThreads, "snoozed"],
+    [settledThreads, "settled"],
+  ] as const) {
+    for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
+  }
+  return {
+    ...partition,
+    threads,
+    workingShelfEnabled,
+    searchableThreads: [
+      ...pinnedThreads,
+      ...activeThreads,
+      ...workingThreads,
+      ...snoozedThreads,
+      ...settledThreads,
+    ],`,
+      `  const orderedThreads = [
+    ...(input.workingAtTop ? visibleWorkingThreads : EMPTY_THREADS),
+    ...(input.hidePinnedRows ? EMPTY_THREADS : pinnedThreads),
+    ...(projectFolders !== null
+      ? projectFolders.flatMap((folder) => folder.threads)
+      : input.useSubfolderOrdering
+        ? subfolderThreads
+        : activeThreads),
+    ...(input.workingAtTop ? EMPTY_THREADS : visibleWorkingThreads),
+    ...visibleSnoozedThreads,
+    ...renderedSettledThreads,
+  ];
+  const orderedThreadKeys = (() => {
+    const seen = new Set<string>();
+    const keys: string[] = [];
+    for (const thread of orderedThreads) {
+      const key = threadShellKey(thread);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      keys.push(key);
+    }
+    return keys;
+  })();
+  const sectionByThreadKey = new Map<string, SidebarSection>();
+  for (const [list, section] of [
+    [workingThreads, "working"],
+    [activeThreads, "active"],
+    [pinnedThreads, "pinned"],
+    [snoozedThreads, "snoozed"],
+    [settledThreads, "settled"],
+  ] as const) {
+    for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
+  }
+  const uniqueSearchableThreads = (() => {
+    const seen = new Set<string>();
+    const out: EnvironmentThreadShell[] = [];
+    for (const thread of [
+      ...pinnedThreads,
+      ...workingThreads,
+      ...activeThreads,
+      ...snoozedThreads,
+      ...settledThreads,
+    ]) {
+      const key = threadShellKey(thread);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(thread);
+    }
+    return out;
+  })();
+  return {
+    ...partition,
+    threads,
+    workingShelfEnabled,
+    searchableThreads: uniqueSearchableThreads,`,
+    );
+    sb20Src = sb20Src.replace(
+      `    orderedThreadKeys: orderedThreads.map(threadShellKey),
+    threadByKey: new Map(
+      [
+        ...pinnedThreads,
+        ...activeThreads,
+        ...workingThreads,
+        ...snoozedThreads,
+        ...settledThreads,
+      ].map((thread) => [threadShellKey(thread), thread] as const),
+    ),`,
+      `    orderedThreadKeys,
+    threadByKey: new Map(
+      uniqueSearchableThreads.map((thread) => [threadShellKey(thread), thread] as const),
+    ),`,
+    );
+    sb20Src = sb20Src.replace(
+      "  const working: EnvironmentThreadShell[] = [];",
+      "  const working: EnvironmentThreadShell[] = [];\n  const subfolder: EnvironmentThreadShell[] = [];",
+    );
+    sb20Src = sb20Src.replace(
+      `  const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) =>
+    workingShelfEnabled &&
+    (manuallyMoved
+      ? isThreadWorking(thread)
+      : inboxObservation.isWorking(thread) || isHeldUnreadCompletedInWorking(thread))
+      ? working
+      : active;`,
+      `  const isThreadWorkingOrHeld = (thread: EnvironmentThreadShell, manuallyMoved = false): boolean =>
+    workingShelfEnabled &&
+    (manuallyMoved
+      ? isThreadWorking(thread)
+      : inboxObservation.isWorking(thread) || isHeldUnreadCompletedInWorking(thread));`,
+    );
+    sb20Src = sb20Src.replace(
+      `      (optimisticDrop.section === "pinned"
+        ? pinned
+        : optimisticDrop.section === "settled"
+          ? settled
+          : inbox(projected, true)
+      ).push(
+        optimisticDrop.clearsSnooze
+          ? projected
+          : { ...projected, snoozedAt: thread.snoozedAt, snoozedUntil: thread.snoozedUntil },
+      );
+    } else {
+      const section = resolveSidebarThreadSection({
+        snoozed: configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
+        settled: configLoaded && thread.settledOverride === "settled",
+        pinned: thread.pinnedAt != null,
+      });
+      (section === "snoozed"
+        ? snoozed
+        : section === "settled"
+          ? settled
+          : section === "pinned"
+            ? pinned
+            : inbox(thread)
+      ).push(thread);`,
+      `      const effectiveThread = optimisticDrop.clearsSnooze
+        ? projected
+        : { ...projected, snoozedAt: thread.snoozedAt, snoozedUntil: thread.snoozedUntil };
+      if (optimisticDrop.section === "settled") {
+        settled.push(effectiveThread);
+      } else {
+        const isWorkingOrHeld = isThreadWorkingOrHeld(effectiveThread, true);
+        if (isWorkingOrHeld) {
+          working.push(effectiveThread);
+        }
+        if (optimisticDrop.section === "pinned") {
+          pinned.push(effectiveThread);
+        } else if (!isWorkingOrHeld) {
+          active.push(effectiveThread);
+        }
+        subfolder.push(effectiveThread);
+      }
+    } else {
+      const section = resolveSidebarThreadSection({
+        snoozed: configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
+        settled: configLoaded && thread.settledOverride === "settled",
+        pinned: thread.pinnedAt != null,
+      });
+      if (section === "snoozed") {
+        snoozed.push(thread);
+      } else if (section === "settled") {
+        settled.push(thread);
+      } else {
+        const isWorkingOrHeld = isThreadWorkingOrHeld(thread);
+        if (isWorkingOrHeld) {
+          working.push(thread);
+        }
+        if (section === "pinned") {
+          pinned.push(thread);
+        } else if (!isWorkingOrHeld) {
+          active.push(thread);
+        }
+        subfolder.push(thread);
+      }`,
+    );
+    sb20Src = sb20Src.replace(
+      `  const sortedActive = sortActiveBySend
+    ? sortWorkingThreadsBySend(active)
+    : workingShelfEnabled
+      ? sortInboxThreadsByReturn(active, inboxObservation.returnedAt)
+      : sortThreadsForSidebar(active);`,
+      `  const sortedActive = sortActiveBySend
+    ? sortWorkingThreadsBySend(active)
+    : workingShelfEnabled
+      ? sortInboxThreadsByReturn(active, inboxObservation.returnedAt)
+      : sortThreadsForSidebar(active);
+  const sortedSubfolder = sortActiveBySend
+    ? sortWorkingThreadsBySend(subfolder)
+    : workingShelfEnabled
+      ? sortInboxThreadsByReturn(subfolder, inboxObservation.returnedAt)
+      : sortThreadsForSidebar(subfolder);`,
+    );
+    sb20Src = sb20Src.replace(
+      "    workingThreads: sortWorkingThreadsBySend(working),",
+      "    subfolderThreads: sortedSubfolder,\n    workingThreads: sortWorkingThreadsBySend(working),",
+    );
+    sb20Src = sb20Src.replace(
+      "  const [renamingThreadRef, setRenamingThreadRef] = useState<ScopedThreadRef | null>(null);",
+      "  const [renamingThreadRef, setRenamingThreadRef] = useState<ScopedThreadRef | null>(null);\n  const [renamingRowSlotId, setRenamingRowSlotId] = useState<string | null>(null);",
+    );
+    sb20Src = sb20Src.replace(
+      "  if (renamingThreadRef !== null && !canOperateRenamingThread) setRenamingThreadRef(null);",
+      `  if (renamingThreadRef !== null && !canOperateRenamingThread) {
+    setRenamingThreadRef(null);
+    setRenamingRowSlotId(null);
+  }`,
+    );
+    sb20Src = sb20Src.replace(
+      `  const stardustCatSettings = useStardustCategorySettings();
+  const isPinnedSectionCollapsed = usePinnedSectionCollapsed();`,
+      `  const stardustCatSettings = useStardustCategorySettings();
+  const isPendingEditsCollapsed = usePendingEditsCollapsed();
+  const isPinnedSectionCollapsed = usePinnedSectionCollapsed();
+  const isRecentSectionCollapsed = useRecentSectionCollapsed();`,
+    );
+    sb20Src = sb20Src.replace(
+      "    activeThreads,\n    workingThreads,",
+      "    activeThreads,\n    subfolderThreads,\n    workingThreads,",
+    );
+    sb20Src = sb20Src.replace(
+      `    keepEmptyFolders: (group) =>
+      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+    workingAtTop: true,
+    hidePinnedRows: isAllProjectsSidebarMode && isPinnedSectionCollapsed,`,
+      `    keepEmptyFolders: (group) =>
+      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+    boringFoldersOnly: boringSidebarEnabled,
+    useSubfolderOrdering:
+      isAllProjectsSidebarMode &&
+      stardustCatSettings.enabled &&
+      stardustCatSettings.preset !== "project" &&
+      !boringSidebarEnabled,
+    workingAtTop: true,
+    hidePinnedRows: !isSearchingThreads && isPinnedSectionCollapsed,`,
+    );
+    sb20Src = sb20Src.replace(
+      `  const startThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
+    if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
+    setRenamingThreadRef(threadRef);
+    setRenamingTitle(title);
+    renamingOriginalTitleRef.current = title;
+  });
+  const cancelThreadRename = () => setRenamingThreadRef(null);`,
+      `  const startThreadRename = useStableCallback(
+    (threadRef: ScopedThreadRef, title: string, rowSlotId?: string) => {
+      if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
+      setRenamingThreadRef(threadRef);
+      setRenamingRowSlotId(rowSlotId ?? null);
+      setRenamingTitle(title);
+      renamingOriginalTitleRef.current = title;
+    },
+  );
+  const cancelThreadRename = () => {
+    setRenamingThreadRef(null);
+    setRenamingRowSlotId(null);
+  };`,
+    );
+    sb20Src = sb20Src.replace(
+      "      const trimmed = title.trim();\n      setRenamingThreadRef(null);",
+      "      const trimmed = title.trim();\n      setRenamingThreadRef(null);\n      setRenamingRowSlotId(null);",
+    );
+    sb20Src = sb20Src.replace(
+      "    stardustCustomCatsDrag ||\n    (isAllProjectsSidebarMode && isPinnedSectionCollapsed);",
+      "    stardustCustomCatsDrag ||\n    (!isSearchingThreads && isPinnedSectionCollapsed);",
+    );
+    sb20Src = sb20Src.replace(
+      `  const handleThreadDragStart = (event: DragStartEvent) => {
+    const activeKey = String(event.active.id);
+    contextDragKeyRef.current = activeKey;
+    const activeSection = sectionByThreadKey.get(activeKey);
+    if (activeSection === undefined) return;
+    listMotionRef.current?.suspend();
+    const list = threadListRef.current;
+    const viewport = list?.closest('[data-slot="scroll-area-viewport"]');
+    dragScrollRef.current = viewport ? { viewport, top: viewport.scrollTop } : null;`,
+      `  const handleThreadDragStart = (event: DragStartEvent) => {
+    const rawActiveId = String(event.active.id);
+    const activeKey = stripSidebarSlotId(rawActiveId);
+    contextDragKeyRef.current = activeKey;
+    const list = threadListRef.current;
+    const viewport = list?.closest('[data-slot="scroll-area-viewport"]');
+    dragScrollRef.current = viewport ? { viewport, top: viewport.scrollTop } : null;
+    if (rawActiveId !== activeKey) {
+      return;
+    }
+    const activeSection = sectionByThreadKey.get(activeKey);
+    if (activeSection === undefined) return;
+    listMotionRef.current?.suspend();`,
+    );
+    sb20Src = sb20Src.replace(
+      "  const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {\n    const rowsOf = (",
+      "  const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {\n    const pinnedKeySet = new Set(pinnedKeys);\n    const rowsOf = (",
+    );
+    sb20Src = sb20Src.replace(
+      `    if (workingThreads.length > 0) {
+      items.push({ kind: "marker", marker: "working-header" });
+      items.push(...rowsOf(visibleWorkingThreads, "working"));
+    }`,
+      `    if (workingThreads.length > 0) {
+      items.push({ kind: "marker", marker: "working-header" });
+      items.push(
+        ...visibleWorkingThreads.map((thread) => {
+          const rawKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+          return {
+            kind: "thread" as const,
+            key: pinnedKeySet.has(rawKey) ? makeSidebarSlotId("working", rawKey) : rawKey,
+            section: "working" as const,
+          };
+        }),
+      );
+    }`,
+    );
+    sb20Src = sb20Src.replace(
+      `  const shelfExpansionKey = [workingShelfExpanded, snoozedShelfExpanded, settledShelfExpanded].join(
+    ":",
+  );`,
+      `  const shelfExpansionKey = [
+    workingShelfExpanded,
+    snoozedShelfExpanded,
+    settledShelfExpanded,
+    isPendingEditsCollapsed,
+    isRecentSectionCollapsed,
+    isPinnedSectionCollapsed,
+  ].join(":");`,
+    );
+    sb20Src = sb20Src.replace(
+      `  const handleThreadDragOver = (event: DragOverEvent) => {
+    const target = event.over
+      ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
+      : null;
+    setDragState((current) =>
+      current === null || current.activeKey !== String(event.active.id)`,
+      `  const handleThreadDragOver = (event: DragOverEvent) => {
+    const rawActiveId = String(event.active.id);
+    if (rawActiveId.startsWith("slot:")) return;
+    const target = event.over
+      ? resolveSidebarDropTarget(sidebarListItems, rawActiveId, String(event.over.id))
+      : null;
+    setDragState((current) =>
+      current === null || current.activeKey !== rawActiveId`,
+    );
+    sb20Src = sb20Src.replace(
+      `  const handleThreadDragEnd = (event: DragEndEvent) => {
+    if (disableListReorderDrag) return;
+    const activeKey = String(event.active.id);`,
+      `  const handleThreadDragEnd = (event: DragEndEvent) => {
+    if (disableListReorderDrag) return;
+    const rawActiveId = String(event.active.id);
+    if (rawActiveId.startsWith("slot:")) return;
+    const activeKey = rawActiveId;`,
+    );
+    sb20Src = sb20Src.replace(
+      `      source: ContextMenuSource,
+      fromSearch = false,
+    ) => {`,
+      `      source: ContextMenuSource,
+      fromSearch = false,
+      rowSlotId?: string,
+    ) => {`,
+    );
+    sb20Src = sb20Src.replace(
+      `          case "rename":
+            startThreadRename(threadRef, thread.title);`,
+      `          case "rename":
+            startThreadRename(threadRef, thread.title, rowSlotId);`,
+    );
+    sb20Src = sb20Src.replace(
+      "contextDragKeyRef.current = String(event.active.id);",
+      "contextDragKeyRef.current = stripSidebarSlotId(String(event.active.id));",
+    );
+    sb20Src = sb20Src.replace(
+      `                  {(() => {
+                    const renderThreadRow = (
+                      thread: EnvironmentThreadShell,
+                      section: SidebarSection,
+                      // The tree row of the project folder this row sits in.
+                      folderRow?: string,
+                    ) => {
+                      const threadKey = scopedThreadKey(
+                        scopeThreadRef(thread.environmentId, thread.id),
+                      );
+                      const isCard =
+                        section === "active" || section === "pinned" || section === "working";
+                      const rowVariant = folderRow
+                        ? folderRowsMultiline
+                          ? "folder-multiline"
+                          : "folder"
+                        : isCard
+                          ? "card"
+                          : "slim";
+                      return (
+                        <SortableThreadRow
+                          key={threadKey}
+                          sortableId={threadKey}
+                          contextDrag={isContextDrag}
+                          sortableDisabled={
+                            renamingThreadKey === threadKey ||
+                            !draggableThreadKeys.has(threadKey) ||
+                            optimisticDrop !== null
+                          }
+                          thread={thread}
+                          variant={rowVariant}
+                          navigationParent={
+                            folderRow ??
+                            (section === "working" || section === "snoozed" || section === "settled"
+                              ? \`shelf:\${section}\`
+                              : undefined)
+                          }
+                          variantAction={
+                            section === "snoozed"
+                              ? "unsnooze"
+                              : section === "settled"
+                                ? "unsettle"
+                                : "settle"
+                          }
+                          settlementSupported={serverConfigs.has(thread.environmentId)}
+                          snoozeSupported={serverConfigs.has(thread.environmentId)}
+                          pinningSupported={serverConfigs.has(thread.environmentId)}
+                          isPinned={thread.pinnedAt != null}
+                          dropVerb={
+                            dragState?.activeKey === threadKey
+                              ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
+                              : null
+                          }
+                          dragOverPinned={
+                            dragState?.activeKey === threadKey && dragTargetSection === "pinned"
+                          }
+                          sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
+                          snoozeWakeLabelText={
+                            section === "snoozed" && thread.snoozedUntil != null
+                              ? snoozeWakeLabel(
+                                  thread.snoozedUntil,
+                                  { now: new Date().toISOString() },
+                                  messages,
+                                )
+                              : null
+                          }
+                          wokeAt={threadWokeAt(thread, { now: snoozeNow })}
+                          isActive={routeRowThreadKey === threadKey}
+                          revealRef={
+                            routeRowThreadKey === threadKey ? revealActiveRow : undefined
+                          }
+                          isRouteThread={routeThreadKey === threadKey}
+                          readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
+                          jumpLabel={showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null}`,
+      `                  {(() => {
+                    const from = isContextDrag ? null : (dragState?.activeSection ?? null);
+                    const isAllProjectsWorkbench = projectScopeKeys.length === 0 && !isSearchingThreads;
+                    const hidePinnedRows = !isSearchingThreads && isPinnedSectionCollapsed;
+                    const stardustCustomCatsActive =
+                      isAllProjectsWorkbench &&
+                      stardustCatSettings.enabled &&
+                      stardustCatSettings.preset !== "project" &&
+                      projectFolders === null;
+                    const pinnedKeySet = new Set(pinnedKeys);
+                    const activeKeySet = new Set(activeKeys);
+                    const visibleWorkingKeySet = new Set(visibleWorkingThreads.map(threadShellKey));
+                    const visibleSnoozedKeySet = new Set(visibleSnoozedThreads.map(threadShellKey));
+                    const renderedSettledKeySet = new Set(renderedSettledThreads.map(threadShellKey));
+                    const visibleFolderKeySet =
+                      projectFolders === null
+                        ? null
+                        : new Set(projectFolders.flatMap((folder) => folder.threads.map(threadShellKey)));
+                    const subfolderKeySet = new Set(subfolderThreads.map(threadShellKey));
+
+                    const renderThreadRow = (
+                      thread: EnvironmentThreadShell,
+                      section: SidebarSection,
+                      // The tree row of the project folder this row sits in.
+                      folderRow?: string,
+                      slotTag?: string,
+                    ) => {
+                      const threadKey = scopedThreadKey(
+                        scopeThreadRef(thread.environmentId, thread.id),
+                      );
+                      const rowId = makeSidebarSlotId(slotTag, threadKey);
+                      const isMirrorSlot = slotTag !== undefined;
+                      const hasVisibleBaseRow =
+                        (!hidePinnedRows && pinnedKeySet.has(threadKey)) ||
+                        (!pinnedKeySet.has(threadKey) && visibleWorkingKeySet.has(threadKey)) ||
+                        (projectFolders === null &&
+                          !stardustCustomCatsActive &&
+                          activeKeySet.has(threadKey)) ||
+                        visibleSnoozedKeySet.has(threadKey) ||
+                        renderedSettledKeySet.has(threadKey);
+                      const isPrimaryRow = hasVisibleBaseRow
+                        ? !isMirrorSlot
+                        : visibleFolderKeySet !== null && visibleFolderKeySet.has(threadKey)
+                          ? slotTag === "folder"
+                          : stardustCustomCatsActive && subfolderKeySet.has(threadKey)
+                            ? Boolean(slotTag?.startsWith("cat"))
+                            : hidePinnedRows &&
+                                pinnedKeySet.has(threadKey) &&
+                                visibleWorkingKeySet.has(threadKey)
+                              ? slotTag === "working"
+                              : !isRecentSectionCollapsed && isAllProjectsWorkbench
+                                ? slotTag === "recent"
+                                : slotTag === "pending";
+                      const isThisRowRenaming =
+                        renamingThreadKey === threadKey &&
+                        (renamingRowSlotId !== null ? renamingRowSlotId === rowId : isPrimaryRow);
+                      const isCard =
+                        section === "active" || section === "pinned" || section === "working";
+                      const rowVariant =
+                        folderRow && boringSidebarEnabled
+                          ? folderRowsMultiline
+                            ? "folder-multiline"
+                            : "folder"
+                          : isCard
+                            ? "card"
+                            : "slim";
+                      return (
+                        <SortableThreadRow
+                          key={rowId}
+                          sortableId={rowId}
+                          rowSlotId={isMirrorSlot ? rowId : undefined}
+                          contextDrag={isContextDrag || isMirrorSlot}
+                          sortableDisabled={
+                            isThisRowRenaming ||
+                            !draggableThreadKeys.has(threadKey) ||
+                            optimisticDrop !== null
+                          }
+                          thread={thread}
+                          variant={rowVariant}
+                          navigationParent={
+                            folderRow ??
+                            (slotTag === "pending"
+                              ? "shelf:pending-edits"
+                              : slotTag === "recent"
+                                ? "sec:recent-10"
+                                : slotTag?.startsWith("cat:")
+                                  ? slotTag
+                                  : section === "pinned" && pinnedThreads.length > 0
+                                    ? "sec:pinned"
+                                    : section === "working" ||
+                                        section === "snoozed" ||
+                                        section === "settled"
+                                      ? \`shelf:\${section}\`
+                                      : undefined)
+                          }
+                          variantAction={
+                            section === "snoozed"
+                              ? "unsnooze"
+                              : section === "settled"
+                                ? "unsettle"
+                                : "settle"
+                          }
+                          settlementSupported={
+                            serverConfigs.has(thread.environmentId) &&
+                            (section === "settled" || thread.settledOverride !== "settled")
+                          }
+                          snoozeSupported={serverConfigs.has(thread.environmentId)}
+                          pinningSupported={serverConfigs.has(thread.environmentId)}
+                          isPinned={thread.pinnedAt != null}
+                          dropVerb={
+                            !isMirrorSlot && dragState?.activeKey === threadKey
+                              ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
+                              : null
+                          }
+                          dragOverPinned={
+                            !isMirrorSlot &&
+                            dragState?.activeKey === threadKey &&
+                            dragTargetSection === "pinned"
+                          }
+                          sweepAction={
+                            !isMirrorSlot && actionSweep?.keys.has(threadKey)
+                              ? actionSweep.action
+                              : null
+                          }
+                          snoozeWakeLabelText={
+                            section === "snoozed" && thread.snoozedUntil != null
+                              ? snoozeWakeLabel(
+                                  thread.snoozedUntil,
+                                  { now: new Date().toISOString() },
+                                  messages,
+                                )
+                              : null
+                          }
+                          wokeAt={threadWokeAt(thread, { now: snoozeNow })}
+                          isActive={routeRowThreadKey === threadKey}
+                          revealRef={
+                            isPrimaryRow && routeRowThreadKey === threadKey
+                              ? revealActiveRow
+                              : undefined
+                          }
+                          isRouteThread={routeThreadKey === threadKey}
+                          readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
+                          jumpLabel={
+                            isPrimaryRow && showJumpHints
+                              ? (jumpLabelByKey.get(threadKey) ?? null)
+                              : null
+                          }`,
+    );
+    sb20Src = sb20Src.replace(
+      `                          isRenaming={renamingThreadKey === threadKey}
+                          renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}`,
+      `                          isRenaming={isThisRowRenaming}
+                          renamingTitle={isThisRowRenaming ? renamingTitle : ""}`,
+    );
+    sb20Src = sb20Src.replace(
+      `                    const from = isContextDrag ? null : (dragState?.activeSection ?? null);
+                    const isAllProjectsWorkbench = projectScopeKeys.length === 0 && !isSearchingThreads;
+                    const stardustCustomCatsActive =
+                      isAllProjectsWorkbench &&
+                      stardustCatSettings.enabled &&
+                      stardustCatSettings.preset !== "project" &&
+                      projectFolders === null;
+                    const items: ReactNode[] = [`,
+      `                    const items: ReactNode[] = [`,
+    );
+    sb20Src = sb20Src.replace(
+      `                        isProjectScoped={projectScopeKeys.length === 1}
+                        onNavigateToThread={navigateToThread}
+                        onThreadContextMenu={handleThreadContextMenu}`,
+      `                        isProjectScoped={projectScopeKeys.length === 1}
+                        onNavigateToThread={navigateToThread}
+                        renderPendingThreadRow={(t) =>
+                          renderThreadRow(t, "active", undefined, "pending")
+                        }
+                        onThreadContextMenu={handleThreadContextMenu}`,
+    );
+    sb20Src = sb20Src.replace(
+      `                        // Folders or custom categories draw active rows in their own place below.
+                        if ((projectFolders !== null || stardustCustomCatsActive) && item.section === "active") continue;
+                        if (isAllProjectsWorkbench && isPinnedSectionCollapsed && item.section === "pinned") continue;
+                        items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));`,
+      `                        // Folders or custom categories draw active rows in their own place below.
+                        if ((projectFolders !== null || stardustCustomCatsActive) && item.section === "active") continue;
+                        if (hidePinnedRows && item.section === "pinned") continue;
+                        const rawKey = stripSidebarSlotId(item.key);
+                        const rowThread = threadByKey.get(rawKey);
+                        if (!rowThread) continue;
+                        items.push(
+                          renderThreadRow(
+                            rowThread,
+                            item.section,
+                            undefined,
+                            item.key !== rawKey ? "working" : undefined,
+                          ),
+                        );`,
+    );
+    sb20Src = sb20Src.replace(
+      `                              renderThreadRow(
+                                thread,
+                                "active",
+                                sidebarFolderRowId(folder.group.projectKey),
+                              ),`,
+      `                              renderThreadRow(
+                                thread,
+                                "active",
+                                sidebarFolderRowId(folder.group.projectKey),
+                                "folder",
+                              ),`,
+    );
+    sb20Src = sb20Src.replace(
+      `                              <StardustAllProjectsRecentSection
+                                key="t3m-recent-10-section"
+                                allThreads={listedThreads}
+                                routeRowThreadKey={routeRowThreadKey}
+                                projectDisplayNameByKey={projectDisplayNameByKey}
+                                onNavigateToThread={navigateToThread}
+                                onThreadContextMenu={handleThreadContextMenu}
+                              />,
+                            );
+                          }
+                          if (isAllProjectsWorkbench && pinnedThreads.length > 0) {`,
+      `                              <StardustAllProjectsRecentSection
+                                key="t3m-recent-10-section"
+                                allThreads={listedThreads}
+                                routeRowThreadKey={routeRowThreadKey}
+                                renderThreadRow={(t) =>
+                                  renderThreadRow(t, "active", undefined, "recent")
+                                }
+                              />,
+                            );
+                          }
+                          if (pinnedThreads.length > 0) {`,
+    );
+    sb20Src = sb20Src.replace(
+      `                              <StardustAllProjectsCategories
+                                key="t3m-categories-workbench"
+                                activeThreads={activeThreads}
+                                workingThreads={workingThreads}
+                                routeRowThreadKey={routeRowThreadKey}
+                                projectDisplayNameByKey={projectDisplayNameByKey}
+                                renderThreadRow={(t) => renderThreadRow(t, "active")}
+                              />,`,
+      `                              <StardustAllProjectsCategories
+                                key="t3m-categories-workbench"
+                                activeThreads={subfolderThreads}
+                                workingThreads={workingThreads}
+                                routeRowThreadKey={routeRowThreadKey}
+                                projectDisplayNameByKey={projectDisplayNameByKey}
+                                renderThreadRow={(t, catId) =>
+                                  renderThreadRow(
+                                    t,
+                                    "active",
+                                    undefined,
+                                    catId ? \`cat:\${catId}\` : "cat",
+                                  )
+                                }
+                              />,`,
+    );
+    sb20Src = sb20Src.replace(
+      `          if (
+            t.pinnedAt != null ||
+            (serverConfigs.has(t.environmentId) &&
+              (t.settledOverride === "settled" || effectiveSnoozed(t, { now: snoozeNow })))
+          ) {`,
+      `          if (
+            serverConfigs.has(t.environmentId) &&
+            (t.settledOverride === "settled" || effectiveSnoozed(t, { now: snoozeNow }))
+          ) {`,
+    );
+    writeText(sb20Rel, sb20Src);
+  }
+  assertIncludes(sb20Src, "function makeSidebarSlotId(", sb20Rel);
+  assertIncludes(sb20Src, "subfolderThreads: sortedSubfolder,", sb20Rel);
+  assertIncludes(sb20Src, 'renderThreadRow(t, "active", undefined, "pending")', sb20Rel);
+  assertIncludes(sb20Src, 'renderThreadRow(t, "active", undefined, "recent")', sb20Rel);
+}
+
 console.log(
   `[apply-overlay] Successfully applied & verified ${DISPLAY_BRAND_NAME} overlay on pure official base (${TARGET_REPO}).`,
 );
