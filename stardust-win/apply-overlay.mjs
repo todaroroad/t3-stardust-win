@@ -8947,6 +8947,559 @@ import { useShallow } from "zustand/react/shallow";`,
   assertIncludes(sb21Src, 'scopeMode={isAllProjectsWorkbench ? "all" : "scoped"}', sb21Rel);
 }
 
+// ---------------------------------------------------------------------------
+// 22. v1.13.32 Sidebar Top-Section Click Anti-Jump & Collapsed Lower Shelf Isolation
+// ---------------------------------------------------------------------------
+{
+  // 22a. apps/web/src/components/sidebar/routeReveal.ts -> Disarm mountRevealOwed when scroll is suppressed for clicked sidebar card
+  const rr22Rel = "apps/web/src/components/sidebar/routeReveal.ts";
+  let rr22Src = readText(rr22Rel);
+  if (!rr22Src.includes("suppressScrollForKey?: string | null;")) {
+    rr22Src = replaceExact(
+      rr22Src,
+      `export interface SidebarRouteReveal {
+  observedKey: string | null;
+  pendingKey: string | null;
+  // A draft's first send names its thread without navigating; the user is not looking for it.
+  pendingInPlace?: boolean;
+}`,
+      `export interface SidebarRouteReveal {
+  observedKey: string | null;
+  pendingKey: string | null;
+  // A draft's first send names its thread without navigating; the user is not looking for it.
+  pendingInPlace?: boolean;
+  // A direct click on a visible sidebar card (e.g. 最近使用 / 待编辑 / 置顶) must not scroll
+  // to or expand a duplicate card in a lower collapsible section.
+  suppressScrollForKey?: string | null;
+}`,
+      rr22Rel,
+    );
+    rr22Src = replaceExact(
+      rr22Src,
+      `  const mountRevealOwed = useRef(true);
+  pendingSidebarRouteReveal(reveal, routeKey, inPlace);
+  // Returns a ref cleanup while it waits on a hidden row, so an unmount releases the wait.
+  const revealRow = (row: HTMLElement | null, rowKey: string): (() => void) | undefined => {
+    if (row === null) return undefined;
+    if (reveal.pendingKey !== rowKey && !mountRevealOwed.current) return undefined;`,
+      `  const mountRevealOwed = useRef(true);
+  pendingSidebarRouteReveal(reveal, routeKey, inPlace);
+  if (routeKey !== null && reveal.suppressScrollForKey === routeKey) {
+    completeSidebarRouteReveal(reveal);
+    mountRevealOwed.current = false;
+  }
+  // Returns a ref cleanup while it waits on a hidden row, so an unmount releases the wait.
+  const revealRow = (row: HTMLElement | null, rowKey: string): (() => void) | undefined => {
+    if (row === null) return undefined;
+    if (reveal.suppressScrollForKey === rowKey) {
+      completeSidebarRouteReveal(reveal);
+      mountRevealOwed.current = false;
+      return undefined;
+    }
+    if (reveal.pendingKey !== rowKey && !mountRevealOwed.current) return undefined;`,
+      rr22Rel,
+    );
+    writeText(rr22Rel, rr22Src);
+  }
+  assertIncludes(rr22Src, "suppressScrollForKey?: string | null;", rr22Rel);
+  assertIncludes(rr22Src, "if (reveal.suppressScrollForKey === rowKey) {", rr22Rel);
+
+  // 22b. apps/web/src/components/sidebar/SidebarThreadRow.tsx -> Forward exact clicked domRowId
+  const str22Rel = "apps/web/src/components/sidebar/SidebarThreadRow.tsx";
+  let str22Src = readText(str22Rel);
+  if (!str22Src.includes("onThreadClick(event, threadRef, domRowId);")) {
+    str22Src = replaceExact(
+      str22Src,
+      `  onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
+  onThreadActivate: (threadRef: ScopedThreadRef) => void;`,
+      `  onThreadClick: (
+    event: ReactMouseEvent,
+    threadRef: ScopedThreadRef,
+    rowSlotId?: string,
+  ) => void;
+  onThreadActivate: (threadRef: ScopedThreadRef, rowSlotId?: string) => void;`,
+      str22Rel,
+    );
+    str22Src = replaceExact(
+      str22Src,
+      `  const handleClick = (event: ReactMouseEvent) => {
+    onThreadClick(event, threadRef);
+  };`,
+      `  const handleClick = (event: ReactMouseEvent) => {
+    onThreadClick(event, threadRef, domRowId);
+  };`,
+      str22Rel,
+    );
+    str22Src = replaceExact(
+      str22Src,
+      `    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    onThreadActivate(threadRef);`,
+      `    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    onThreadActivate(threadRef, domRowId);`,
+      str22Rel,
+    );
+    str22Src = replaceExact(
+      str22Src,
+      `    if (openedInRightPanel && showInRightPanel && !props.isRouteThread) {
+      onThreadActivate(threadRef);
+    }`,
+      `    if (openedInRightPanel && showInRightPanel && !props.isRouteThread) {
+      onThreadActivate(threadRef, domRowId);
+    }`,
+      str22Rel,
+    );
+    str22Src = replaceExact(
+      str22Src,
+      `  const openLinkedItems = () => {
+    useRightPanelStore.getState().open(threadRef, "pull-requests");
+    if (!props.isRouteThread) onThreadActivate(threadRef);
+  };`,
+      `  const openLinkedItems = () => {
+    useRightPanelStore.getState().open(threadRef, "pull-requests");
+    if (!props.isRouteThread) onThreadActivate(threadRef, domRowId);
+  };`,
+      str22Rel,
+    );
+    str22Src = replaceExact(
+      str22Src,
+      `        onOpen={() => {
+          if (!props.isRouteThread) onThreadActivate(threadRef);
+        }}
+      />
+      <LinkedItemsOverflow
+        hidden={issueCount - LINKED_ITEMS_PREVIEW_LIMIT}
+        onShowAll={openLinkedItems}
+      />
+    </ThreadLinkBadge>
+  ) : null;
+  const terminalStatusIcon = (
+    <ThreadTerminalStatusButton
+      threadRef={threadRef}
+      terminalIds={runningTerminalIds}
+      onThreadActivate={onThreadActivate}
+    />
+  );`,
+      `        onOpen={() => {
+          if (!props.isRouteThread) onThreadActivate(threadRef, domRowId);
+        }}
+      />
+      <LinkedItemsOverflow
+        hidden={issueCount - LINKED_ITEMS_PREVIEW_LIMIT}
+        onShowAll={openLinkedItems}
+      />
+    </ThreadLinkBadge>
+  ) : null;
+  const terminalStatusIcon = (
+    <ThreadTerminalStatusButton
+      threadRef={threadRef}
+      terminalIds={runningTerminalIds}
+      onThreadActivate={(ref) => onThreadActivate(ref, domRowId)}
+    />
+  );`,
+      str22Rel,
+    );
+    writeText(str22Rel, str22Src);
+  }
+  assertIncludes(str22Src, "onThreadClick(event, threadRef, domRowId);", str22Rel);
+  assertIncludes(str22Src, "onThreadActivate={(ref) => onThreadActivate(ref, domRowId)}", str22Rel);
+
+  // 22c. apps/web/src/components/Sidebar.tsx -> Persistent click origin, zero pre-commit observedKey clobber & silent collapsed lower sections
+  const sb22Rel = "apps/web/src/components/Sidebar.tsx";
+  let sb22Src = readText(sb22Rel);
+  if (!sb22Src.includes("suppressCollapsedLowerPeek")) {
+    sb22Src = replaceExact(
+      sb22Src,
+      `import {
+  acknowledgeHeldCompletedThread,
+  markSidebarCardClickNavigation,
+  observeThreadCompletedHoldInRender,
+  openStardustThreadCategoryPicker,
+  useCollapsedCategories,`,
+      `import {
+  acknowledgeHeldCompletedThread,
+  clearSidebarCardClickNavigation,
+  markSidebarCardClickNavigation,
+  observeThreadCompletedHoldInRender,
+  openStardustThreadCategoryPicker,
+  type SidebarCardClickOrigin,
+  type SidebarCardClickSourceSlot,
+  useActiveSidebarCardClickOrigin,
+  useCollapsedCategories,`,
+      sb22Rel,
+    );
+    sb22Src = replaceExact(
+      sb22Src,
+      `  readonly workingAtTop?: boolean | undefined;
+  readonly hidePinnedRows?: boolean | undefined;
+}) {`,
+      `  readonly workingAtTop?: boolean | undefined;
+  readonly hidePinnedRows?: boolean | undefined;
+  readonly clickedCardOrigin?: SidebarCardClickOrigin | null | undefined;
+  readonly recentSectionVisible?: boolean | undefined;
+  readonly pendingSectionVisible?: boolean | undefined;
+}) {`,
+      sb22Rel,
+    );
+    sb22Src = replaceExact(
+      sb22Src,
+      `  const visibleSettledThreads = (() => {
+    const visible = listedSettledThreads.slice(0, settledVisibleCount);
+    if (
+      shelfRouteThreadKey !== null &&
+      !visible.some((thread) => threadShellKey(thread) === shelfRouteThreadKey)
+    ) {
+      const routeThread = settledThreads.find(
+        (thread) => threadShellKey(thread) === shelfRouteThreadKey,
+      );
+      if (routeThread !== undefined) visible.push(routeThread);
+    }
+    return visible.length === settledThreads.length ? settledThreads : visible;
+  })();
+  const renderedSettledThreads = settledShelfExpanded
+    ? visibleSettledThreads
+    : routeThreadOnly(visibleSettledThreads, shelfRouteThreadKey);
+  const visibleSnoozedThreads = snoozedShelfExpanded
+    ? snoozedThreads
+    : routeThreadOnly(snoozedThreads, shelfRouteThreadKey);
+  const visibleWorkingThreads = workingShelfExpanded
+    ? workingThreads
+    : input.workingAtTop
+      ? EMPTY_THREADS
+      : routeThreadOnly(workingThreads, routeRowThreadKey);
+  const projectFolders =
+    folderGroups === null
+      ? null
+      : groupSidebarThreadsByProject(folderGroups, subfolderThreads, keepEmpty).map((folder) => {
+          const collapsed = !resolveProjectExpanded(
+            projectExpandedById,
+            sidebarFolderExpansionKeys(folder.group),
+          );
+          return {
+            group: folder.group,
+            collapsed,
+            // A closed folder still shows the open thread, and hints at the rest.
+            threads: collapsed
+              ? routeThreadOnly(folder.threads, routeRowThreadKey)
+              : folder.threads,
+            hiddenThreads: collapsed
+              ? folder.threads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
+              : EMPTY_THREADS,
+          };
+        });`,
+      `  const clickedMatchesRoute =
+    input.clickedCardOrigin !== undefined &&
+    input.clickedCardOrigin !== null &&
+    routeRowThreadKey !== null &&
+    (input.clickedCardOrigin.threadKey === routeRowThreadKey ||
+      input.clickedCardOrigin.listedThreadKey === routeRowThreadKey);
+  const suppressCollapsedLowerPeek =
+    clickedMatchesRoute &&
+    ((input.clickedCardOrigin!.sourceSlot === "recent" && input.recentSectionVisible === true) ||
+      (input.clickedCardOrigin!.sourceSlot === "pending" && input.pendingSectionVisible === true) ||
+      (input.clickedCardOrigin!.sourceSlot === "pinned" && input.hidePinnedRows !== true) ||
+      (input.clickedCardOrigin!.sourceSlot === "working" && workingShelfExpanded));
+  const effectiveShelfRouteKey = suppressCollapsedLowerPeek ? null : shelfRouteThreadKey;
+  const effectiveFolderRouteKey = suppressCollapsedLowerPeek ? null : routeRowThreadKey;
+  const visibleSettledThreads = (() => {
+    const visible = listedSettledThreads.slice(0, settledVisibleCount);
+    if (
+      effectiveShelfRouteKey !== null &&
+      !visible.some((thread) => threadShellKey(thread) === effectiveShelfRouteKey)
+    ) {
+      const routeThread = settledThreads.find(
+        (thread) => threadShellKey(thread) === effectiveShelfRouteKey,
+      );
+      if (routeThread !== undefined) visible.push(routeThread);
+    }
+    return visible.length === settledThreads.length ? settledThreads : visible;
+  })();
+  const renderedSettledThreads = settledShelfExpanded
+    ? visibleSettledThreads
+    : routeThreadOnly(visibleSettledThreads, effectiveShelfRouteKey);
+  const visibleSnoozedThreads = snoozedShelfExpanded
+    ? snoozedThreads
+    : routeThreadOnly(snoozedThreads, effectiveShelfRouteKey);
+  const visibleWorkingThreads = workingShelfExpanded
+    ? workingThreads
+    : input.workingAtTop
+      ? EMPTY_THREADS
+      : routeThreadOnly(workingThreads, routeRowThreadKey);
+  const projectFolders =
+    folderGroups === null
+      ? null
+      : groupSidebarThreadsByProject(folderGroups, subfolderThreads, keepEmpty).map((folder) => {
+          const collapsed = !resolveProjectExpanded(
+            projectExpandedById,
+            sidebarFolderExpansionKeys(folder.group),
+          );
+          return {
+            group: folder.group,
+            collapsed,
+            // A closed folder still shows the open thread, and hints at the rest,
+            // unless the user opened it directly from an expanded top shelf (最近使用 / 待编辑 / 置顶 / 运行中).
+            threads: collapsed
+              ? routeThreadOnly(folder.threads, effectiveFolderRouteKey)
+              : folder.threads,
+            hiddenThreads: collapsed
+              ? folder.threads.filter((thread) => threadShellKey(thread) !== effectiveFolderRouteKey)
+              : EMPTY_THREADS,
+          };
+        });`,
+      sb22Rel,
+    );
+    sb22Src = replaceExact(
+      sb22Src,
+      `  const { widensScope: revealWidensScope } = resolveSidebarRouteReveal({
+    reveal: routeReveal,
+    routeKey: routeRowThreadKey,
+    routeKeyInPlace,
+    isSearching: isSearchingThreads,
+    scopedProjectKeys: chosenScopeProjectKeys,
+    delegatedUnderParent,
+    findThread: (key) => threads.find((candidate) => threadShellKey(candidate) === key),
+  });
+  if (!revealWidensScope && wasRecentSidebarCardClick(routeRowThreadKey)) {
+    completeSidebarRouteReveal(routeReveal);
+  }`,
+      `  const activeCardClickOrigin = useActiveSidebarCardClickOrigin();
+  const prevRouteKeyForOriginRef = useRef<string | null>(routeRowThreadKey);
+  const { widensScope: revealWidensScope } = resolveSidebarRouteReveal({
+    reveal: routeReveal,
+    routeKey: routeRowThreadKey,
+    routeKeyInPlace,
+    isSearching: isSearchingThreads,
+    scopedProjectKeys: chosenScopeProjectKeys,
+    delegatedUnderParent,
+    findThread: (key) => threads.find((candidate) => threadShellKey(candidate) === key),
+  });
+  if (!revealWidensScope && wasRecentSidebarCardClick(routeRowThreadKey)) {
+    routeReveal.suppressScrollForKey = routeRowThreadKey;
+    completeSidebarRouteReveal(routeReveal);
+  } else if (
+    routeRowThreadKey !== null &&
+    prevRouteKeyForOriginRef.current !== routeRowThreadKey &&
+    routeReveal.suppressScrollForKey !== routeRowThreadKey
+  ) {
+    routeReveal.suppressScrollForKey = null;
+  }`,
+      sb22Rel,
+    );
+    sb22Src = replaceExact(
+      sb22Src,
+      `  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears held unread-completed badge whenever the user opens a thread by any navigation mechanism
+  useEffect(() => {
+    if (routeRowThreadKey) {
+      acknowledgeHeldCompletedThread(routeRowThreadKey);
+    }
+  }, [routeRowThreadKey]);`,
+      `  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears held unread-completed badge whenever the user opens a thread by any navigation mechanism
+  useEffect(() => {
+    if (routeRowThreadKey) {
+      acknowledgeHeldCompletedThread(routeRowThreadKey);
+    }
+  }, [routeRowThreadKey]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears card-click origin only after an external route change lands on a different thread
+  useEffect(() => {
+    const prev = prevRouteKeyForOriginRef.current;
+    prevRouteKeyForOriginRef.current = routeRowThreadKey;
+    if (
+      prev !== routeRowThreadKey &&
+      routeRowThreadKey !== null &&
+      !wasRecentSidebarCardClick(routeRowThreadKey)
+    ) {
+      routeReveal.suppressScrollForKey = null;
+      clearSidebarCardClickNavigation();
+    }
+  }, [routeReveal, routeRowThreadKey]);`,
+      sb22Rel,
+    );
+    sb22Src = replaceExact(
+      sb22Src,
+      `    workingAtTop: true,
+    hidePinnedRows,
+  });`,
+      `    workingAtTop: true,
+    hidePinnedRows,
+    clickedCardOrigin: activeCardClickOrigin,
+    recentSectionVisible: isAllProjectsSidebarMode && !isRecentSectionCollapsed,
+    pendingSectionVisible: !isSearchingThreads && !isPendingEditsCollapsed,
+  });`,
+      sb22Rel,
+    );
+    sb22Src = replaceExact(
+      sb22Src,
+      `    const primaryByKey = new Map<string, string>();
+    const assignPrimary = (threadKey: string, slotTag?: string) => {
+      if (primaryByKey.has(threadKey)) return;
+      const rowId = makeSidebarSlotId(slotTag, threadKey);
+      if (slotIds.has(rowId)) {
+        primaryByKey.set(threadKey, rowId);
+      }
+    };
+
+    for (const t of visiblePinnedThreads) assignPrimary(threadShellKey(t));`,
+      `    const primaryByKey = new Map<string, string>();
+    const assignPrimary = (threadKey: string, slotTag?: string) => {
+      if (primaryByKey.has(threadKey)) return;
+      const rowId = makeSidebarSlotId(slotTag, threadKey);
+      if (slotIds.has(rowId)) {
+        primaryByKey.set(threadKey, rowId);
+      }
+    };
+
+    if (
+      activeCardClickOrigin !== null &&
+      activeCardClickOrigin.rowId !== null &&
+      slotIds.has(activeCardClickOrigin.rowId)
+    ) {
+      primaryByKey.set(activeCardClickOrigin.listedThreadKey, activeCardClickOrigin.rowId);
+      if (activeCardClickOrigin.threadKey !== activeCardClickOrigin.listedThreadKey) {
+        primaryByKey.set(activeCardClickOrigin.threadKey, activeCardClickOrigin.rowId);
+      }
+    }
+
+    for (const t of visiblePinnedThreads) assignPrimary(threadShellKey(t));`,
+      sb22Rel,
+    );
+    sb22Src = replaceExact(
+      sb22Src,
+      `  const navigateToThread = (
+    threadRef: ScopedThreadRef,
+    options?: { readonly fromSidebarCard?: boolean | undefined },
+  ) => {
+    const navKey = scopedThreadKey(threadRef);
+    acknowledgeHeldCompletedThread(navKey);
+    if (options?.fromSidebarCard !== false) {
+      const listedNavKey = scopedThreadKey(resolveListedAncestorThreadRef(threadRef, threads));
+      markSidebarCardClickNavigation(navKey);
+      if (listedNavKey !== navKey) {
+        markSidebarCardClickNavigation(listedNavKey);
+      }
+      routeReveal.observedKey = listedNavKey;
+      completeSidebarRouteReveal(routeReveal);
+    }
+    useUiStateStore.getState().markThreadVisited(navKey, new Date().toISOString());`,
+      `  const navigateToThread = (
+    threadRef: ScopedThreadRef,
+    options?: {
+      readonly fromSidebarCard?: boolean | undefined;
+      readonly rowSlotId?: string | undefined;
+    },
+  ) => {
+    const navKey = scopedThreadKey(threadRef);
+    acknowledgeHeldCompletedThread(navKey);
+    if (options?.fromSidebarCard !== false) {
+      const listedNavKey = scopedThreadKey(resolveListedAncestorThreadRef(threadRef, threads));
+      const clickedRowId = options?.rowSlotId ?? null;
+      const sourceSlot: SidebarCardClickSourceSlot = clickedRowId?.startsWith("slot:recent:")
+        ? "recent"
+        : clickedRowId?.startsWith("slot:pending:")
+          ? "pending"
+          : clickedRowId?.startsWith("slot:working:")
+            ? "working"
+            : !clickedRowId?.startsWith("slot:") && pinnedKeys.includes(listedNavKey)
+              ? "pinned"
+              : !clickedRowId?.startsWith("slot:") &&
+                  workingThreads.some((t) => threadShellKey(t) === listedNavKey)
+                ? "working"
+                : "other";
+      markSidebarCardClickNavigation(navKey, {
+        listedThreadKey: listedNavKey,
+        rowId: clickedRowId,
+        sourceSlot,
+      });
+      // Do NOT overwrite routeReveal.observedKey before router.navigate commits,
+      // otherwise synchronous re-renders (e.g. markThreadVisited) see observedKey !== oldRouteKey
+      // and scroll the sidebar down to the previous thread's lower collapsible section.
+      routeReveal.suppressScrollForKey = listedNavKey;
+      completeSidebarRouteReveal(routeReveal);
+    } else {
+      routeReveal.suppressScrollForKey = null;
+      clearSidebarCardClickNavigation();
+    }
+    useUiStateStore.getState().markThreadVisited(navKey, new Date().toISOString());`,
+      sb22Rel,
+    );
+    sb22Src = replaceExact(
+      sb22Src,
+      `  const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
+  const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
+    if (isSidebarNestedLinkClick(event.target)) return;
+    const isMac = isMacPlatform(navigator.platform);
+    const isModClick = isMac ? event.metaKey : event.ctrlKey;
+    const threadKey = scopedThreadKey(threadRef);
+    const openThreadKey =
+      routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
+        ? routeRowThreadKey
+        : null;
+    if (isModClick) {
+      event.preventDefault();
+      toggleThreadSelection(threadKey, openThreadKey);
+      return;
+    }
+    if (event.shiftKey) {
+      event.preventDefault();
+      rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
+      return;
+    }
+    // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
+    if (isTrailingDoubleClick(event.detail) && routeThreadKey === threadKey) {
+      return;
+    }
+    navigateToThread(threadRef);
+  };`,
+      `  const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
+  const handleThreadActivate = (threadRef: ScopedThreadRef, rowSlotId?: string) => {
+    void navigateToThread(threadRef, { fromSidebarCard: true, rowSlotId });
+  };
+  const handleThreadClick = (
+    event: ReactMouseEvent,
+    threadRef: ScopedThreadRef,
+    rowSlotId?: string,
+  ) => {
+    if (isSidebarNestedLinkClick(event.target)) return;
+    const isMac = isMacPlatform(navigator.platform);
+    const isModClick = isMac ? event.metaKey : event.ctrlKey;
+    const threadKey = scopedThreadKey(threadRef);
+    const openThreadKey =
+      routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
+        ? routeRowThreadKey
+        : null;
+    if (isModClick) {
+      event.preventDefault();
+      toggleThreadSelection(threadKey, openThreadKey);
+      return;
+    }
+    if (event.shiftKey) {
+      event.preventDefault();
+      rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
+      return;
+    }
+    // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
+    if (isTrailingDoubleClick(event.detail) && routeThreadKey === threadKey) {
+      return;
+    }
+    void navigateToThread(threadRef, { fromSidebarCard: true, rowSlotId });
+  };`,
+      sb22Rel,
+    );
+    sb22Src = replaceExact(
+      sb22Src,
+      `                          onThreadClick={handleThreadClick}
+                          onThreadActivate={navigateToThread}`,
+      `                          onThreadClick={handleThreadClick}
+                          onThreadActivate={handleThreadActivate}`,
+      sb22Rel,
+    );
+    writeText(sb22Rel, sb22Src);
+  }
+  assertIncludes(sb22Src, "suppressCollapsedLowerPeek", sb22Rel);
+  assertIncludes(sb22Src, "routeReveal.suppressScrollForKey = listedNavKey;", sb22Rel);
+  assertIncludes(sb22Src, "onThreadActivate={handleThreadActivate}", sb22Rel);
+}
+
 console.log(
   `[apply-overlay] Successfully applied & verified ${DISPLAY_BRAND_NAME} overlay on pure official base (${TARGET_REPO}).`,
 );

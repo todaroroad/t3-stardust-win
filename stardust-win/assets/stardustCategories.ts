@@ -384,30 +384,58 @@ export function usePinnedSectionCollapsed(scopeMode: PinnedCollapseScopeMode = "
   );
 }
 
-// -------------------- Sidebar Card Click Navigation Guard (prevents mirror click from uncollapsing/scrolling away) --------------------
-const SIDEBAR_CARD_CLICK_WINDOW_MS = 1200;
-const recentSidebarCardClickAtByKey = new Map<string, number>();
+// -------------------- Sidebar Card Click Navigation Guard (prevents clicking 最近使用/待编辑/置顶 from expanding or scrolling to lower sections) --------------------
+export type SidebarCardClickSourceSlot = "recent" | "pending" | "pinned" | "working" | "other";
 
-export function markSidebarCardClickNavigation(threadKey: string): void {
+export interface SidebarCardClickOrigin {
+  readonly threadKey: string;
+  readonly listedThreadKey: string;
+  readonly rowId: string | null;
+  readonly sourceSlot: SidebarCardClickSourceSlot;
+  readonly clickedAt: number;
+}
+
+let activeSidebarCardClickOrigin: SidebarCardClickOrigin | null = null;
+
+export function markSidebarCardClickNavigation(
+  threadKey: string,
+  options?: {
+    readonly listedThreadKey?: string | undefined;
+    readonly rowId?: string | null | undefined;
+    readonly sourceSlot?: SidebarCardClickSourceSlot | undefined;
+  },
+): void {
   if (!threadKey) return;
-  const now = Date.now();
-  for (const [k, ts] of recentSidebarCardClickAtByKey) {
-    if (now - ts > SIDEBAR_CARD_CLICK_WINDOW_MS) {
-      recentSidebarCardClickAtByKey.delete(k);
-    }
-  }
-  recentSidebarCardClickAtByKey.set(threadKey, now);
+  activeSidebarCardClickOrigin = {
+    threadKey,
+    listedThreadKey: options?.listedThreadKey ?? threadKey,
+    rowId: options?.rowId ?? null,
+    sourceSlot: options?.sourceSlot ?? "other",
+    clickedAt: Date.now(),
+  };
+  notifyStoreChange();
+}
+
+export function clearSidebarCardClickNavigation(): void {
+  if (activeSidebarCardClickOrigin === null) return;
+  activeSidebarCardClickOrigin = null;
+  notifyStoreChange();
+}
+
+export function getActiveSidebarCardClickOrigin(): SidebarCardClickOrigin | null {
+  return activeSidebarCardClickOrigin;
+}
+
+export function useActiveSidebarCardClickOrigin(): SidebarCardClickOrigin | null {
+  return useSyncExternalStore(subscribeStore, getActiveSidebarCardClickOrigin, () => null);
 }
 
 export function wasRecentSidebarCardClick(threadKey: string | null | undefined): boolean {
-  if (!threadKey) return false;
-  const ts = recentSidebarCardClickAtByKey.get(threadKey);
-  if (ts === undefined) return false;
-  if (Date.now() - ts > SIDEBAR_CARD_CLICK_WINDOW_MS) {
-    recentSidebarCardClickAtByKey.delete(threadKey);
-    return false;
-  }
-  return true;
+  if (!threadKey || activeSidebarCardClickOrigin === null) return false;
+  return (
+    activeSidebarCardClickOrigin.threadKey === threadKey ||
+    activeSidebarCardClickOrigin.listedThreadKey === threadKey
+  );
 }
 
 // -------------------- Sidebar "Don't Auto-Locate / Lock Sidebar Position" (retained for compatibility) --------------------

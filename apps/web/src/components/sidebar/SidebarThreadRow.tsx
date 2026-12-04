@@ -641,8 +641,12 @@ type SidebarThreadRowProps = {
   projectDisplayName: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
-  onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
-  onThreadActivate: (threadRef: ScopedThreadRef) => void;
+  onThreadClick: (
+    event: ReactMouseEvent,
+    threadRef: ScopedThreadRef,
+    rowSlotId?: string,
+  ) => void;
+  onThreadActivate: (threadRef: ScopedThreadRef, rowSlotId?: string) => void;
   onStartRename: (threadRef: ScopedThreadRef, title: string, rowSlotId?: string) => void;
   onRenameTitleChange: (title: string) => void;
   onCommitRename: (threadRef: ScopedThreadRef, title: string) => void;
@@ -963,7 +967,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
 
   const intentPrefetch = useThreadIntentPrefetch(threadRef);
   const handleClick = (event: ReactMouseEvent) => {
-    onThreadClick(event, threadRef);
+    onThreadClick(event, threadRef, domRowId);
   };
   const handleAcknowledgeWokeClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -994,7 +998,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     }
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
-    onThreadActivate(threadRef);
+    onThreadActivate(threadRef, domRowId);
   };
   const handleDoubleClick = (event: ReactMouseEvent) => {
     if (
@@ -1087,7 +1091,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     const showInRightPanel = targetUrl !== undefined || readOpensPullRequestsInRightPanel();
     const openedInRightPanel = openPrLink(event, url, showInRightPanel ? threadRef : undefined);
     if (openedInRightPanel && showInRightPanel && !props.isRouteThread) {
-      onThreadActivate(threadRef);
+      onThreadActivate(threadRef, domRowId);
     }
   };
 
@@ -1202,7 +1206,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     : null;
   const openLinkedItems = () => {
     useRightPanelStore.getState().open(threadRef, "pull-requests");
-    if (!props.isRouteThread) onThreadActivate(threadRef);
+    if (!props.isRouteThread) onThreadActivate(threadRef, domRowId);
   };
   const prBadge =
     prBadgeShape?.kind === "stack" || pr || currentLinkedPr ? (
@@ -1260,7 +1264,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         compact={false}
         mountScope="sidebar-tooltip"
         onOpen={() => {
-          if (!props.isRouteThread) onThreadActivate(threadRef);
+          if (!props.isRouteThread) onThreadActivate(threadRef, domRowId);
         }}
       />
       <LinkedItemsOverflow
@@ -1273,7 +1277,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     <ThreadTerminalStatusButton
       threadRef={threadRef}
       terminalIds={runningTerminalIds}
-      onThreadActivate={onThreadActivate}
+      onThreadActivate={(ref) => onThreadActivate(ref, domRowId)}
     />
   );
   const draftIndicator = hasUnsentDraft ? (

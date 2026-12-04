@@ -46,6 +46,7 @@ const TARGET_FILES = [
   "apps/web/src/lib/chunkReloadGuard.ts",
   "apps/web/src/lib/stardustSemanticIcons.ts",
   "apps/web/src/components/sidebar/stardustCategories.ts",
+  "apps/web/src/components/sidebar/routeReveal.ts",
   "apps/web/src/components/sidebar/StardustSidebarCategoryModals.tsx",
   "apps/web/src/components/sidebar/StardustAllProjectsWorkbench.tsx",
   "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
