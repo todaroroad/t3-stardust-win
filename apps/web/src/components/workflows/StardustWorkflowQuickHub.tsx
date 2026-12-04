@@ -56,7 +56,6 @@ import { createPortal } from "react-dom";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
-import { useTheme } from "~/hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { useOptionalSidebar } from "../ui/sidebar";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -101,12 +100,14 @@ interface HubPositionState {
   readonly open: boolean;
   readonly left: number;
   readonly bottom: number;
+  readonly maxHeight: number;
 }
 
 let hubState: HubPositionState = {
   open: false,
   left: 78,
   bottom: 12,
+  maxHeight: QUICK_HUB_HEIGHT_PX,
 };
 
 let latestSummaryCounts = {
@@ -125,29 +126,37 @@ function notifyHubListeners() {
   }
 }
 
-function computeHubAnchorPosition(anchorEl?: HTMLElement | null): { left: number; bottom: number } {
+function computeHubAnchorPosition(anchorEl?: HTMLElement | null): {
+  left: number;
+  bottom: number;
+  maxHeight: number;
+} {
   if (typeof window === "undefined") {
-    return { left: 78, bottom: 12 };
+    return { left: 78, bottom: 12, maxHeight: QUICK_HUB_HEIGHT_PX };
   }
+  const maxHeight = Math.min(QUICK_HUB_HEIGHT_PX, Math.max(200, window.innerHeight - 24));
+  const maxBottom = Math.max(12, window.innerHeight - maxHeight - 12);
   const el =
     anchorEl ??
     (document.querySelector(
       '#t3-project-rail button[data-rail-value="__workflow_fixed__"]',
     ) as HTMLElement | null);
-  if (!el) {
-    return { left: 78, bottom: 12 };
+  const rect = el ? el.getBoundingClientRect() : null;
+  if (!rect || rect.width === 0) {
+    return {
+      left: Math.max(12, Math.min(window.innerWidth - 360, hubState.left)),
+      bottom: Math.max(12, Math.min(maxBottom, hubState.bottom)),
+      maxHeight,
+    };
   }
-  const rect = el.getBoundingClientRect();
-  const effectiveHeight = Math.min(QUICK_HUB_HEIGHT_PX, Math.max(240, window.innerHeight - 24));
-  const maxBottom = Math.max(12, window.innerHeight - effectiveHeight - 12);
   const left = Math.max(12, Math.min(window.innerWidth - 360, Math.round(rect.right + 10)));
   const bottom = Math.max(12, Math.min(maxBottom, Math.round(window.innerHeight - rect.bottom)));
-  return { left, bottom };
+  return { left, bottom, maxHeight };
 }
 
 export function openWorkflowQuickHub(anchorEl?: HTMLElement | null): void {
   const pos = computeHubAnchorPosition(anchorEl);
-  hubState = { open: true, left: pos.left, bottom: pos.bottom };
+  hubState = { open: true, left: pos.left, bottom: pos.bottom, maxHeight: pos.maxHeight };
   notifyHubListeners();
 }
 
@@ -1155,9 +1164,6 @@ function useStardustWorkflowHubData() {
 type QuickHubTab = "all" | "runs" | "defs" | "tasks";
 
 export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickHubHost() {
-  const { theme, resolvedTheme } = useTheme();
-  void theme;
-  void resolvedTheme;
   const posState = useWorkflowHubState();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (loc) => loc.pathname });
@@ -1245,6 +1251,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
   // Outside click, Escape dismissal, and viewport resize sync
   useEffect(() => {
     if (!posState.open) return;
+    let lastWidth = window.innerWidth;
     const onPointerDown = (ev: PointerEvent) => {
       const target = ev.target as Element | null;
       if (!target) return;
@@ -1261,16 +1268,43 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
       }
     };
     const onResize = () => {
-      const anchor = document.querySelector(
-        '#t3-project-rail button[data-rail-value="__workflow_fixed__"]',
-      ) as HTMLElement | null;
-      if (!anchor || anchor.getBoundingClientRect().width === 0) {
+      const curWidth = window.innerWidth;
+      const crossedMobileBreakpoint = (lastWidth < 768) !== (curWidth < 768);
+      const widthChanged = Math.abs(curWidth - lastWidth) >= 2;
+      if (crossedMobileBreakpoint) {
+        lastWidth = curWidth;
         closeWorkflowQuickHub();
         return;
       }
-      const nextPos = computeHubAnchorPosition(anchor);
-      if (nextPos.left !== hubState.left || nextPos.bottom !== hubState.bottom) {
-        hubState = { ...hubState, left: nextPos.left, bottom: nextPos.bottom };
+      if (widthChanged) {
+        lastWidth = curWidth;
+      }
+      if (sidebar && !sidebar.isMobile && sidebar.state === "collapsed") {
+        closeWorkflowQuickHub();
+        return;
+      }
+      const anchor = document.querySelector(
+        '#t3-project-rail button[data-rail-value="__workflow_fixed__"]',
+      ) as HTMLElement | null;
+      const hasVisibleAnchor = Boolean(anchor && anchor.getBoundingClientRect().width > 0);
+      // Height-only changes (e.g. Android soft keyboard via interactive-widget=resizes-content)
+      // must NEVER close the quick hub; only recompute maxHeight / bottom clamping.
+      if (widthChanged && !sidebar?.isMobile && !hasVisibleAnchor) {
+        closeWorkflowQuickHub();
+        return;
+      }
+      const nextPos = computeHubAnchorPosition(hasVisibleAnchor ? anchor : null);
+      if (
+        nextPos.left !== hubState.left ||
+        nextPos.bottom !== hubState.bottom ||
+        nextPos.maxHeight !== hubState.maxHeight
+      ) {
+        hubState = {
+          ...hubState,
+          left: nextPos.left,
+          bottom: nextPos.bottom,
+          maxHeight: nextPos.maxHeight,
+        };
         notifyHubListeners();
       }
     };
@@ -1282,7 +1316,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
       document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", onResize);
     };
-  }, [posState.open]);
+  }, [posState.open, sidebar]);
 
   if (!posState.open || typeof document === "undefined") {
     return null;
@@ -1392,8 +1426,9 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
       style={{
         left: `${posState.left}px`,
         bottom: `${posState.bottom}px`,
+        maxHeight: `${posState.maxHeight}px`,
       }}
-      className="dialog-glass fixed z-[85] flex h-[min(560px,calc(100dvh-24px))] w-[min(560px,calc(100vw-92px))] flex-col overflow-hidden rounded-2xl border text-popover-foreground [-webkit-app-region:no-drag] max-md:left-3! max-md:w-[calc(100vw-24px)]"
+      className="dialog-glass fixed z-[48] flex h-[min(560px,calc(100dvh-24px))] w-[min(560px,calc(100vw-92px))] flex-col overflow-hidden rounded-2xl border text-popover-foreground [-webkit-app-region:no-drag] max-md:left-3! max-md:w-[calc(100vw-24px)]"
     >
       {/* Top Header */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
@@ -1489,7 +1524,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="筛选任务、项目或关键字…"
-            className="w-full min-w-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-hidden sm:text-xs"
+            className="w-full min-w-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-hidden lg:text-xs"
           />
         </label>
       </div>
@@ -1741,9 +1776,6 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
   readonly focusedTaskId?: string | undefined;
   readonly onChangeProjectFilter: (nextProject: string | undefined) => void;
 }) {
-  const { theme, resolvedTheme } = useTheme();
-  void theme;
-  void resolvedTheme;
   const navigate = useNavigate();
   const { projectGroups, allThreads, scheduledTaskItems, showMultiEnv } =
     useStardustWorkflowHubData();
@@ -1926,7 +1958,7 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="搜索任务或提示词…"
-                className="w-full min-w-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-hidden sm:text-xs"
+                className="w-full min-w-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-hidden lg:text-xs"
               />
             </label>
             <button

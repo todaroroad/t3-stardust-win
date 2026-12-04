@@ -90,6 +90,7 @@ const SETTINGS_STORAGE_KEY = "t3m:sidebar-categories-settings:v1";
 const OVERRIDES_STORAGE_KEY = "t3code:thread-categories:v1";
 const COLLAPSED_STORAGE_KEY = "t3m:collapsed-categories:v1";
 const PINNED_COLLAPSED_STORAGE_KEY = "t3m:pinned-collapsed:v1";
+const PINNED_COLLAPSED_SCOPED_STORAGE_KEY = "t3m:sidebar-pinned-collapsed-scoped:v1";
 const CHANGE_EVENT = "t3m:sidebar-categories-change";
 export const OPEN_CATEGORY_DIALOG_EVENT = "t3m:open-category-settings";
 
@@ -320,43 +321,96 @@ export function useCollapsedCategories(): ReadonlySet<string> {
   return useSyncExternalStore(subscribeStore, readCollapsedCategories, () => EMPTY_COLLAPSED);
 }
 
-// -------------------- Collapsed `置顶` section state in `所有项目` --------------------
-let cachedPinnedCollapsedRaw: string | null | undefined;
-let cachedPinnedCollapsed = false;
+// -------------------- Collapsed `置顶` section state (`所有项目` vs 单项目视图独立存储) --------------------
+export type PinnedCollapseScopeMode = "all" | "scoped";
 
-export function readPinnedSectionCollapsed(): boolean {
+let cachedPinnedCollapsedAllRaw: string | null | undefined;
+let cachedPinnedCollapsedAll = false;
+let cachedPinnedCollapsedScopedRaw: string | null | undefined;
+let cachedPinnedCollapsedScoped = false;
+
+export function readPinnedSectionCollapsed(scopeMode: PinnedCollapseScopeMode = "all"): boolean {
+  if (typeof window === "undefined") return false;
+  const storageKey =
+    scopeMode === "scoped" ? PINNED_COLLAPSED_SCOPED_STORAGE_KEY : PINNED_COLLAPSED_STORAGE_KEY;
   let raw: string | null = null;
   try {
-    raw = window.localStorage.getItem(PINNED_COLLAPSED_STORAGE_KEY);
+    raw = window.localStorage.getItem(storageKey);
   } catch {
     // ignore
   }
-  if (raw !== cachedPinnedCollapsedRaw) {
-    cachedPinnedCollapsedRaw = raw;
-    cachedPinnedCollapsed = raw === "1" || raw === "true";
+  if (scopeMode === "scoped") {
+    if (raw !== cachedPinnedCollapsedScopedRaw) {
+      cachedPinnedCollapsedScopedRaw = raw;
+      cachedPinnedCollapsedScoped = raw === "1" || raw === "true";
+    }
+    return cachedPinnedCollapsedScoped;
   }
-  return cachedPinnedCollapsed;
+  if (raw !== cachedPinnedCollapsedAllRaw) {
+    cachedPinnedCollapsedAllRaw = raw;
+    cachedPinnedCollapsedAll = raw === "1" || raw === "true";
+  }
+  return cachedPinnedCollapsedAll;
 }
 
-export function setPinnedSectionCollapsed(collapsed: boolean) {
+export function setPinnedSectionCollapsed(
+  collapsed: boolean,
+  scopeMode: PinnedCollapseScopeMode = "all",
+) {
+  const storageKey =
+    scopeMode === "scoped" ? PINNED_COLLAPSED_SCOPED_STORAGE_KEY : PINNED_COLLAPSED_STORAGE_KEY;
   try {
-    window.localStorage.setItem(PINNED_COLLAPSED_STORAGE_KEY, collapsed ? "1" : "0");
+    window.localStorage.setItem(storageKey, collapsed ? "1" : "0");
   } catch {
     // ignore
   }
-  cachedPinnedCollapsedRaw = undefined;
+  if (scopeMode === "scoped") {
+    cachedPinnedCollapsedScopedRaw = undefined;
+  } else {
+    cachedPinnedCollapsedAllRaw = undefined;
+  }
   notifyStoreChange();
 }
 
-export function togglePinnedSectionCollapsed() {
-  setPinnedSectionCollapsed(!readPinnedSectionCollapsed());
+export function togglePinnedSectionCollapsed(scopeMode: PinnedCollapseScopeMode = "all") {
+  setPinnedSectionCollapsed(!readPinnedSectionCollapsed(scopeMode), scopeMode);
 }
 
-export function usePinnedSectionCollapsed(): boolean {
-  return useSyncExternalStore(subscribeStore, readPinnedSectionCollapsed, () => false);
+export function usePinnedSectionCollapsed(scopeMode: PinnedCollapseScopeMode = "all"): boolean {
+  return useSyncExternalStore(
+    subscribeStore,
+    () => readPinnedSectionCollapsed(scopeMode),
+    () => false,
+  );
 }
 
-// -------------------- Sidebar "Don't Auto-Locate / Lock Sidebar Position" --------------------
+// -------------------- Sidebar Card Click Navigation Guard (prevents mirror click from uncollapsing/scrolling away) --------------------
+const SIDEBAR_CARD_CLICK_WINDOW_MS = 1200;
+const recentSidebarCardClickAtByKey = new Map<string, number>();
+
+export function markSidebarCardClickNavigation(threadKey: string): void {
+  if (!threadKey) return;
+  const now = Date.now();
+  for (const [k, ts] of recentSidebarCardClickAtByKey) {
+    if (now - ts > SIDEBAR_CARD_CLICK_WINDOW_MS) {
+      recentSidebarCardClickAtByKey.delete(k);
+    }
+  }
+  recentSidebarCardClickAtByKey.set(threadKey, now);
+}
+
+export function wasRecentSidebarCardClick(threadKey: string | null | undefined): boolean {
+  if (!threadKey) return false;
+  const ts = recentSidebarCardClickAtByKey.get(threadKey);
+  if (ts === undefined) return false;
+  if (Date.now() - ts > SIDEBAR_CARD_CLICK_WINDOW_MS) {
+    recentSidebarCardClickAtByKey.delete(threadKey);
+    return false;
+  }
+  return true;
+}
+
+// -------------------- Sidebar "Don't Auto-Locate / Lock Sidebar Position" (retained for compatibility) --------------------
 const SIDEBAR_NO_AUTO_LOCATE_STORAGE_KEY = "t3m:sidebar-no-auto-locate:v1";
 let cachedNoAutoLocateRaw: string | null | undefined;
 let cachedNoAutoLocate = false;
@@ -854,14 +908,21 @@ export function isThreadHeldCompletedUnread(
   return ensureCompletedHoldMap().get(threadKey) === completedToken;
 }
 
-export function acknowledgeHeldCompletedThread(threadKey: string): void {
+export function acknowledgeHeldCompletedThread(
+  threadKey: string,
+  options?: { readonly fromRender?: boolean | undefined },
+): void {
   if (!threadKey) return;
   observedRunningKeys.delete(threadKey);
   const holdMap = ensureCompletedHoldMap();
   if (!holdMap.delete(threadKey)) return;
   completedHoldVersion += 1;
   persistCompletedHoldMapSilent();
-  notifyStoreChange();
+  if (options?.fromRender) {
+    queueMicrotask(notifyStoreChange);
+  } else {
+    notifyStoreChange();
+  }
 }
 
 export function useHeldCompletedThreadsVersion(): number {

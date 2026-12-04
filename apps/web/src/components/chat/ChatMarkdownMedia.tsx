@@ -630,7 +630,7 @@ export const StardustMediaFileLinkCard = memo(function StardustMediaFileLinkCard
         <span className="min-w-0 flex-1 truncate">{props.chip}</span>
         <button
           type="button"
-          title="收起工作区图片/视频直接预览（可在底部「⋯」工具栏随时重新开启）"
+          title="收起工作区图片/视频直接预览（可在主对话底部「⋯」工具栏重新开启）"
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();

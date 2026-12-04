@@ -150,7 +150,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return Array.isArray(result) ? result.filter((tag) => typeof tag === "string") : [];
   },
   getLocalEnvironmentBootstraps: (() => {
-    const CACHE_TTL_MS = 1_500;
+    const CACHE_TTL_MS = 15_000;
     let cachedAt = -Infinity;
     let cachedValue: ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]> = [];
     return () => {
@@ -169,7 +169,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
   ...(() => {
-    const CACHE_TTL_MS = 1_500;
+    const CACHE_TTL_MS = 15_000;
     let cachedAt = -Infinity;
     let cachedEnabled = true;
     return {

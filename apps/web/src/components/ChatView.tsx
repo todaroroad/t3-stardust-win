@@ -6,6 +6,7 @@ import { useGT, useMessages } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { childThreadApprovalsAtom } from "../state/threads";
 import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";
+import type { TimelineViewport } from "./chat/timelineViewport";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -816,6 +817,7 @@ export default function ChatView(props: ChatViewProps) {
   const [webComposerCollapsedForKey, setWebComposerCollapsedForKey] = useState<string | null>(null);
   const webComposerExpandGraceUntilRef = useRef(0);
   const timelineTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const timelineScrollNodeRef = useRef<HTMLElement | null>(null);
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const multipleModelSelections = useAtomValue(fanoutSelectionsAtom);
@@ -2332,6 +2334,16 @@ export default function ChatView(props: ChatViewProps) {
     timelineAnchorMessageId,
     setTimelineAnchor,
   });
+  const handleTimelineViewportAttach = useStableCallback((viewport: TimelineViewport) => {
+    timelineScrollNodeRef.current = viewport.scrollNode;
+    const detach = attachTimelineViewport(viewport);
+    return () => {
+      detach();
+      if (timelineScrollNodeRef.current === viewport.scrollNode) {
+        timelineScrollNodeRef.current = null;
+      }
+    };
+  });
 
   useFocusComposerOnThreadOpen(
     activeThreadRef,
@@ -3613,18 +3625,10 @@ export default function ChatView(props: ChatViewProps) {
     : Math.max(composerTimelineInset, scrollToEndClearance) + 4;
   const isComposerTurnRunning = phase === "running" || phase === "connecting";
 
-  const canTimelineCollapseWebComposer = (container: HTMLElement | null): boolean => {
-    if (!container) return false;
-    const viewport =
-      container.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]') ??
-      container.querySelector<HTMLElement>("[data-timeline-scroll-container]");
-    if (viewport && viewport.scrollHeight <= viewport.clientHeight + 8) {
-      return false;
-    }
-    return true;
-  };
+  const canTimelineCollapseWebComposer = (scrollNode: HTMLElement | null): boolean =>
+    scrollNode !== null && scrollNode.scrollHeight > scrollNode.clientHeight + 8;
 
-  const tryCollapseWebComposer = (container?: HTMLElement | null) => {
+  const tryCollapseWebComposer = (scrollNode?: HTMLElement | null) => {
     if (isElectron || embedded || isDraftHeroState) return;
     if (webComposerCollapsedForKey === activeThreadKey) return;
     if (Date.now() < webComposerExpandGraceUntilRef.current) return;
@@ -3636,13 +3640,13 @@ export default function ChatView(props: ChatViewProps) {
       return;
     }
     if (timelineEntries.length === 0 && !hasStreamedTimelineRows) return;
-    if (container !== undefined && !canTimelineCollapseWebComposer(container)) return;
+    if (!canTimelineCollapseWebComposer(scrollNode ?? timelineScrollNodeRef.current)) return;
     if (composerRef.current?.isModelPickerOpen()) return;
     const activeEl = document.activeElement;
     if (activeEl instanceof Node && composerOverlayElement?.contains(activeEl)) return;
     if (
       document.querySelector(
-        '[data-slot="dialog-popup"], [data-slot="popover-popup"][data-open], [data-slot="menu-popup"][data-open], [data-slot="combobox-popup"][data-open]',
+        '[data-slot="dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="sheet-popup"][data-open], [data-slot="popover-popup"][data-open], [data-slot="menu-popup"][data-open], [data-slot="select-popup"][data-open], [data-slot="combobox-popup"][data-open], [data-slot="autocomplete-popup"][data-open]',
       )
     ) {
       return;
@@ -3653,7 +3657,7 @@ export default function ChatView(props: ChatViewProps) {
   const expandWebComposer = (pointerType?: string) => {
     webComposerExpandGraceUntilRef.current = Date.now() + 650;
     setWebComposerCollapsedForKey(null);
-    if (pointerType === "mouse" || pointerType === "" || pointerType === undefined) {
+    if (pointerType === "mouse" || pointerType === "keyboard") {
       scheduleComposerFocusStable();
     }
   };
@@ -3795,16 +3799,17 @@ export default function ChatView(props: ChatViewProps) {
                       }
                       const start = timelineTouchStartRef.current;
                       const touch = event.touches[0];
-                      if (!start || !touch) return;
+                      const scrollNode = timelineScrollNodeRef.current;
+                      if (!start || !touch || !scrollNode) return;
                       const dx = touch.clientX - start.x;
                       const dy = start.y - touch.clientY;
                       if (
                         Math.abs(dy) >= 22 &&
                         Math.abs(dy) > Math.abs(dx) * 1.25 &&
-                        isTimelineScrollTarget(event.target, event.currentTarget, dy)
+                        isTimelineScrollTarget(event.target, scrollNode, dy)
                       ) {
                         timelineTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
-                        tryCollapseWebComposer(event.currentTarget);
+                        tryCollapseWebComposer(scrollNode);
                       }
                     }
                   : undefined
@@ -3827,17 +3832,14 @@ export default function ChatView(props: ChatViewProps) {
                 !isElectron && !embedded
                   ? (event) => {
                       if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+                      const scrollNode = timelineScrollNodeRef.current;
                       if (
+                        scrollNode !== null &&
                         Math.abs(event.deltaY) >= 18 &&
                         Math.abs(event.deltaY) > Math.abs(event.deltaX) &&
-                        isTimelineScrollTarget(
-                          event.target,
-                          event.currentTarget,
-                          event.deltaY,
-                          event,
-                        )
+                        isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event)
                       ) {
-                        tryCollapseWebComposer(event.currentTarget);
+                        tryCollapseWebComposer(scrollNode);
                       }
                     }
                   : undefined
@@ -3949,7 +3951,7 @@ export default function ChatView(props: ChatViewProps) {
                   }
                   liveFollowEnabled={timelineLiveFollowEnabled}
                   onIsAtEndChange={onIsAtEndChangeStable}
-                  onViewportAttach={attachTimelineViewport}
+                  onViewportAttach={handleTimelineViewportAttach}
                   onFooterGrow={onTimelineFooterGrowStable}
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
                   emptyPlaceholderInset={composerReservedHeight}

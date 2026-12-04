@@ -657,11 +657,13 @@ type SidebarThreadRowProps = {
     rowSlotId?: string,
   ) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
-  onActionSweepStart: (
-    threadRef: ScopedThreadRef,
-    action: SidebarSweepAction,
-    event: PointerEvent,
-  ) => void;
+  onActionSweepStart?:
+    | ((
+        threadRef: ScopedThreadRef,
+        action: SidebarSweepAction,
+        event: PointerEvent,
+      ) => void)
+    | undefined;
   onUnsettle: (threadRef: ScopedThreadRef) => void;
   onSnooze: (threadRef: ScopedThreadRef, preset: Pick<SnoozePreset, "snoozedUntil">) => void;
   onUnsnooze: (threadRef: ScopedThreadRef) => void;
@@ -671,17 +673,23 @@ type SidebarThreadRowProps = {
   onProjectClick?: ((environmentId: EnvironmentId, projectId: ProjectId) => void) | undefined;
   isProjectScoped?: boolean | undefined;
   rowSlotId?: string | undefined;
+  isPrimarySlot?: boolean | undefined;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
+// props.renamingTitle always holds the live draft (even when cleared to empty)
+// so mid-rename slot migration preserves the exact user input.
 function ThreadRenameInput(props: {
-  title: string;
+  renamingTitle: string;
+  threadTitle: string;
   onTitleChange: (title: string) => void;
-  onCommit: () => void;
+  onCommit: (title: string) => void;
   onCancel: () => void;
 }) {
   // Enter and Escape blur the input as it unmounts; that blur must not commit again.
   const settledRef = useRef(false);
+  const [draftTitle, setDraftTitle] = useState(() => props.renamingTitle);
+  const migratedMidEditRef = useRef(props.renamingTitle !== props.threadTitle);
   const gt = useGT();
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     event.stopPropagation();
@@ -689,7 +697,7 @@ function ThreadRenameInput(props: {
     if (event.key === "Enter") {
       event.preventDefault();
       settledRef.current = true;
-      props.onCommit();
+      props.onCommit(draftTitle);
     } else if (event.key === "Escape") {
       event.preventDefault();
       settledRef.current = true;
@@ -699,14 +707,28 @@ function ThreadRenameInput(props: {
   return (
     <input
       autoFocus
-      value={props.title}
+      value={draftTitle}
       dir="auto"
       aria-label={gt("Thread title")}
-      onChange={(event) => props.onTitleChange(event.target.value)}
-      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => {
+        const next = event.target.value;
+        setDraftTitle(next);
+        props.onTitleChange(next);
+      }}
+      onFocus={(event) => {
+        if (migratedMidEditRef.current) {
+          const len = event.currentTarget.value.length;
+          event.currentTarget.setSelectionRange(len, len);
+          migratedMidEditRef.current = false;
+        } else {
+          event.currentTarget.select();
+        }
+      }}
       onKeyDown={handleKeyDown}
-      onBlur={() => {
-        if (!settledRef.current) props.onCommit();
+      onBlur={(event) => {
+        if (!settledRef.current && event.currentTarget.isConnected) {
+          props.onCommit(draftTitle);
+        }
       }}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
@@ -1007,7 +1029,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const handleActionPointerDown = (event: ReactPointerEvent) => {
     if (!event.isPrimary || event.button !== 0) return;
     event.stopPropagation();
-    onActionSweepStart(threadRef, variantAction, event.nativeEvent);
+    onActionSweepStart?.(threadRef, variantAction, event.nativeEvent);
   };
   const handleUnsettleClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1132,9 +1154,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
 
   const title = isRenaming ? (
     <ThreadRenameInput
-      title={renamingTitle}
+      renamingTitle={renamingTitle}
+      threadTitle={thread.title}
       onTitleChange={onRenameTitleChange}
-      onCommit={() => onCommitRename(threadRef, renamingTitle)}
+      onCommit={(finalTitle) => onCommitRename(threadRef, finalTitle)}
       onCancel={onCancelRename}
     />
   ) : (
@@ -1365,7 +1388,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     const inFolder = variant === "folder" || multiline;
     return (
       <li
-        data-thread-item={threadKey}
+        data-thread-item={props.rowSlotId ? undefined : threadKey}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
@@ -1385,7 +1408,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               data-sidebar-row={domRowId}
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
-              aria-current={accessibility.current}
+              aria-current={props.isPrimarySlot !== false ? accessibility.current : undefined}
               data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
@@ -1606,7 +1629,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
 
   return (
     <li
-      data-thread-item={threadKey}
+      data-thread-item={props.rowSlotId ? undefined : threadKey}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
@@ -1628,7 +1651,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             data-sidebar-row={domRowId}
             data-sidebar-parent={props.navigationParent}
             aria-label={accessibility.label}
-            aria-current={accessibility.current}
+            aria-current={props.isPrimarySlot !== false ? accessibility.current : undefined}
             data-testid="sidebar-row-card"
             aria-busy={isRegeneratingTitle || undefined}
             className={rowSurfaceClassName}
@@ -2166,8 +2189,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                   className={cn(
                     "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-px text-[10.5px] font-medium",
                     isLocal
-                      ? "bg-emerald-500/12 text-emerald-400"
-                      : "bg-sky-500/14 text-sky-400",
+                      ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                      : "bg-sky-500/14 text-sky-600 dark:text-sky-400",
                   )}
                   title={isLocal ? `运行于本机 (${envName ?? "local"})` : `运行于云端服务器 (${envName ?? "remote"})`}
                 >

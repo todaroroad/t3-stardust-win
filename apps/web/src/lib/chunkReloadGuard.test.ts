@@ -58,6 +58,11 @@ describe("isChunkLoadError", () => {
     ["Failed to fetch dynamically imported module: t3code://app/assets/a.js", true],
     ["error loading dynamically imported module: https://app.t3.codes/assets/a.js", true],
     ["Importing a module script failed.", true],
+    ["Unable to preload CSS for /assets/ChatView-abc123.css", true],
+    [
+      'Failed to load module script: Expected a JavaScript-or-Wasm module script but the server responded with a MIME type of "text/html".',
+      true,
+    ],
     ["Cannot read properties of undefined", false],
   ])("%s", (message, expected) => {
     expect(isChunkLoadError(new TypeError(message))).toBe(expected);

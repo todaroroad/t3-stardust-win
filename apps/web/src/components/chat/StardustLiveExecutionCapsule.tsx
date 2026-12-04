@@ -180,6 +180,25 @@ function groupConsecutiveEntries(entries: readonly CapsuleActionEntry[]): readon
   return groups;
 }
 
+const FLOATING_OVERLAY_ESCAPE_YIELD_SELECTOR = [
+  '[data-slot="dialog-popup"]:not([data-closed]):not([hidden])',
+  '[data-slot="alert-dialog-popup"]:not([data-closed]):not([hidden])',
+  '[data-slot="command-dialog-popup"]:not([data-closed]):not([hidden])',
+  '[data-slot="sheet-popup"][data-open]',
+  '[data-slot="popover-popup"][data-open]',
+  '[data-slot="menu-popup"][data-open]',
+  '[data-slot="select-popup"][data-open]',
+  '[data-slot="combobox-popup"][data-open]',
+  '[data-slot="autocomplete-popup"][data-open]',
+  "#t3-notif-popover.is-open",
+  '#t3-notif-popover[data-open="1"]',
+  "#t3-export-popover.is-open",
+  '#t3-export-popover[data-open="1"]',
+  "#t3-rail-ctx-menu.is-open",
+  '#t3-rail-ctx-menu[data-open="1"]',
+  '[aria-label="工作流快捷总览"]',
+].join(", ");
+
 function GroupKindIcon({
   kind,
   status,
@@ -188,22 +207,24 @@ function GroupKindIcon({
   readonly status: CapsuleActionEntry["status"];
 }) {
   if (status === "running") {
-    return <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-sky-400" />;
+    return (
+      <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-sky-600 dark:text-sky-400" />
+    );
   }
   if (status === "failed") {
     return <CircleDotIcon className="size-3.5 shrink-0 text-destructive" />;
   }
   switch (kind) {
     case "search":
-      return <FolderSearchIcon className="size-3.5 shrink-0 text-success" />;
+      return <FolderSearchIcon className="size-3.5 shrink-0 text-success-foreground" />;
     case "edit":
-      return <FileCode2Icon className="size-3.5 shrink-0 text-success" />;
+      return <FileCode2Icon className="size-3.5 shrink-0 text-success-foreground" />;
     case "web":
-      return <GlobeIcon className="size-3.5 shrink-0 text-success" />;
+      return <GlobeIcon className="size-3.5 shrink-0 text-success-foreground" />;
     case "subagent":
-      return <WorkflowIcon className="size-3.5 shrink-0 text-success" />;
+      return <WorkflowIcon className="size-3.5 shrink-0 text-success-foreground" />;
     default:
-      return <CheckCircle2Icon className="size-3.5 shrink-0 text-success" />;
+      return <CheckCircle2Icon className="size-3.5 shrink-0 text-success-foreground" />;
   }
 }
 
@@ -282,14 +303,10 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
       if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || e.defaultPrevented) {
         return;
       }
-      if (
-        document.querySelector(
-          '[data-slot="dialog-popup"], [data-slot="popover-popup"][data-open], [data-slot="menu-popup"][data-open], [data-slot="combobox-popup"][data-open]',
-        )
-      ) {
+      if (document.querySelector(FLOATING_OVERLAY_ESCAPE_YIELD_SELECTOR)) {
         return;
       }
-      e.stopPropagation();
+      e.preventDefault();
       setOpen(false);
     };
     const onPointerDown = (e: PointerEvent) => {
@@ -304,6 +321,11 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
       document.removeEventListener("pointerdown", onPointerDown);
     };
   }, [effectiveOpen]);
+
+  // Reset open state when composer collapses so expanding the composer later does not pop up a stale panel
+  if (composerCollapsed && open) {
+    setOpen(false);
+  }
 
   // Auto-collapse when switching threads
   const threadId = shell?.id ?? projection?.thread.id ?? null;
@@ -368,7 +390,7 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
                 {todoSteps.map((step, idx) => (
                   <div key={`${idx}:${step.step}`} className="flex items-center gap-2 px-1 py-0.5">
                     {step.status === "completed" ? (
-                      <CheckCircle2Icon className="size-3.5 shrink-0 text-success" />
+                      <CheckCircle2Icon className="size-3.5 shrink-0 text-success-foreground" />
                     ) : step.status === "running" ? (
                       <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-primary" />
                     ) : (
@@ -448,7 +470,7 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
               {isRunning ? (
                 <LoaderCircleIcon className="size-3.5 animate-spin text-primary" />
               ) : (
-                <CheckCircle2Icon className="size-3.5 text-success" />
+                <CheckCircle2Icon className="size-3.5 text-success-foreground" />
               )}
               <span>{isRunning ? "任务步骤执行中" : "本轮任务步骤已完成"}</span>
             </span>
@@ -471,7 +493,7 @@ export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionC
           {isRunning ? (
             <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-primary" />
           ) : (
-            <CheckCircle2Icon className="size-3.5 shrink-0 text-success" />
+            <CheckCircle2Icon className="size-3.5 shrink-0 text-success-foreground" />
           )}
           <span className="min-w-0 truncate font-medium text-foreground/92">
             {latestTitle || "实时执行动态"}

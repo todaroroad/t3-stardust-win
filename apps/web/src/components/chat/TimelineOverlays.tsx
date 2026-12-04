@@ -104,7 +104,11 @@ function AppleComposeOrbButton({
       onPointerDown={(event) => event.preventDefault()}
       onClick={(event) => {
         const pointerType =
-          event.nativeEvent instanceof PointerEvent ? event.nativeEvent.pointerType : undefined;
+          event.detail === 0
+            ? "keyboard"
+            : event.nativeEvent instanceof PointerEvent
+              ? event.nativeEvent.pointerType
+              : undefined;
         onExpand(pointerType);
       }}
       className={cn(

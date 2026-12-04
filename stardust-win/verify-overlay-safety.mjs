@@ -417,6 +417,105 @@ export async function runSafetyAudit() {
     }
   }
 
+  // 4) Syntax-check JS/MJS overlay & bundle patcher scripts and verify asset mirror parity
+  for (const jsRel of [
+    "stardust-win/assets/stardust-enhancer.js",
+    "stardust-win/patch-dist-bundle.mjs",
+    "stardust-win/apply-overlay.mjs",
+  ]) {
+    const full = path.join(repoRoot, jsRel);
+    if (!fs.existsSync(full)) {
+      errors.push(`[MISSING SCRIPT] ${jsRel}`);
+      continue;
+    }
+    try {
+      const jsTranspiler = new globalThis.Bun.Transpiler({ loader: "js", target: "browser" });
+      jsTranspiler.transformSync(fs.readFileSync(full, "utf8"));
+    } catch (err) {
+      errors.push(`[JS SYNTAX ERROR] ${jsRel}: ${err.message || err}`);
+    }
+  }
+
+  for (const [assetRel, destRel] of [
+    ["stardust-win/assets/MarkdownCarouselBlock.tsx", "apps/web/src/components/chat/MarkdownCarouselBlock.tsx"],
+    ["stardust-win/assets/SidebarDraftBlock.tsx", "apps/web/src/components/sidebar/SidebarDraftBlock.tsx"],
+    ["stardust-win/assets/stardustCategories.ts", "apps/web/src/components/sidebar/stardustCategories.ts"],
+    ["stardust-win/assets/StardustAllProjectsWorkbench.tsx", "apps/web/src/components/sidebar/StardustAllProjectsWorkbench.tsx"],
+    ["stardust-win/assets/StardustLiveExecutionCapsule.tsx", "apps/web/src/components/chat/StardustLiveExecutionCapsule.tsx"],
+    ["stardust-win/assets/StardustSidebarCategoryModals.tsx", "apps/web/src/components/sidebar/StardustSidebarCategoryModals.tsx"],
+    ["stardust-win/assets/StardustThreadArtifactsSection.tsx", "apps/web/src/components/chat/StardustThreadArtifactsSection.tsx"],
+    ["stardust-win/assets/StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThreadExport.tsx"],
+    ["stardust-win/assets/StardustWorkflowQuickHub.tsx", "apps/web/src/components/workflows/StardustWorkflowQuickHub.tsx"],
+  ]) {
+    const aFull = path.join(repoRoot, assetRel);
+    const dFull = path.join(repoRoot, destRel);
+    if (fs.existsSync(aFull) && fs.existsSync(dFull)) {
+      const aNorm = fs.readFileSync(aFull, "utf8").replace(/\r\n/g, "\n");
+      const dNorm = fs.readFileSync(dFull, "utf8").replace(/\r\n/g, "\n");
+      if (aNorm !== dNorm) {
+        errors.push(`[ASSET MIRROR DRIFT] ${assetRel} !== ${destRel}`);
+      }
+    }
+  }
+
+  const distClientDir = path.join(repoRoot, "apps/server/dist/client");
+  const distAssetsDir = path.join(distClientDir, "assets");
+  let distJsVerifiedCount = 0;
+  if (fs.existsSync(distAssetsDir)) {
+    const jsTranspiler = new Bun.Transpiler({ loader: "js" });
+    const distEnhancer = path.join(distAssetsDir, "stardust-enhancer.js");
+    let foundEffortSlider = false;
+    let foundTopbarQuota = false;
+    let foundMpHelpers = false;
+    for (const name of fs.readdirSync(distAssetsDir)) {
+      if (!name.endsWith(".js")) continue;
+      const chunkPath = path.join(distAssetsDir, name);
+      const chunkSrc = fs.readFileSync(chunkPath, "utf8");
+      try {
+        jsTranspiler.transformSync(chunkSrc);
+        distJsVerifiedCount++;
+      } catch (err) {
+        errors.push(`[DIST CHUNK SYNTAX ERROR] apps/server/dist/client/assets/${name}: ${err.message}`);
+      }
+      if (
+        chunkSrc.includes("/*__T3_EFFORT_SLIDER_START__*/") &&
+        chunkSrc.includes("function __T3EffortSlider(") &&
+        chunkSrc.includes("/*__T3_EFFORT_SLIDER_END__*/")
+      ) {
+        foundEffortSlider = true;
+        if (chunkSrc.includes("onStopsKeyDown")) {
+          errors.push(`[DIST CHUNK REGRESSION] ${name} still intercepts ArrowLeft/ArrowRight via onStopsKeyDown`);
+        }
+      }
+      if (
+        chunkSrc.includes("/*__T3_TOPBAR_QUOTA_START__*/") &&
+        chunkSrc.includes("function __T3TopbarQuotaPills(") &&
+        chunkSrc.includes("/*__T3_TOPBAR_QUOTA_END__*/")
+      ) {
+        foundTopbarQuota = true;
+      }
+      if (
+        chunkSrc.includes("/*__T3_MP_HELPERS_START__*/") &&
+        chunkSrc.includes("function __T3MpQuotaBadge(") &&
+        chunkSrc.includes("/*__T3_MP_HELPERS_END__*/")
+      ) {
+        foundMpHelpers = true;
+      }
+    }
+    if (!fs.existsSync(distEnhancer)) {
+      errors.push("[DIST PATCH MISSING] stardust-enhancer.js not found in apps/server/dist/client/assets");
+    }
+    if (!foundEffortSlider) {
+      errors.push("[DIST PATCH MISSING] Marked __T3EffortSlider helper not found in patched dist chunks");
+    }
+    if (!foundTopbarQuota) {
+      errors.push("[DIST PATCH MISSING] Marked __T3TopbarQuotaPills helper not found in patched dist chunks");
+    }
+    if (!foundMpHelpers) {
+      errors.push("[DIST PATCH MISSING] Marked __T3MpQuotaBadge helpers not found in patched dist chunks");
+    }
+  }
+
   if (errors.length > 0) {
     console.error(`\n❌ [verify-overlay-safety] Found ${errors.length} error(s):`);
     for (const e of errors) console.error(`  - ${e}`);
@@ -424,7 +523,7 @@ export async function runSafetyAudit() {
   }
 
   console.log(
-    `✅ [verify-overlay-safety] Passed 100%: ${TARGET_FILES.length} overlay files transpiled, imports verified, and 0 undeclared identifiers found.`,
+    `✅ [verify-overlay-safety] Passed 100%: ${TARGET_FILES.length} overlay files${distJsVerifiedCount > 0 ? ` + ${distJsVerifiedCount} dist JS bundles` : ""} transpiled, imports verified, and 0 undeclared identifiers found.`,
   );
 }
 

@@ -1,19 +1,17 @@
 // Deploys and desktop server swaps can invalidate lazy chunks; one reload fetches the fresh index.
 // Keyed by build and kept across boots: a chunk loaded after boot can fail on every visit.
 const CHUNK_RELOAD_GUARD_KEY = "t3code:chunk-load-reloaded";
-const CHUNK_RELOAD_COOLDOWN_BUCKET_MS = 30_000;
 
 export function reloadOnceForChunkLoadError(
   getStorage: () => Storage = () => window.sessionStorage,
   reload: () => void = () => window.location.reload(),
   build = import.meta.env.APP_VERSION,
 ): boolean {
-  const token = `${build}@${Math.floor(Date.now() / CHUNK_RELOAD_COOLDOWN_BUCKET_MS)}`;
   let alreadyReloaded: boolean;
   try {
     const storage = getStorage();
-    alreadyReloaded = storage.getItem(CHUNK_RELOAD_GUARD_KEY) === token;
-    if (!alreadyReloaded) storage.setItem(CHUNK_RELOAD_GUARD_KEY, token);
+    alreadyReloaded = storage.getItem(CHUNK_RELOAD_GUARD_KEY) === build;
+    if (!alreadyReloaded) storage.setItem(CHUNK_RELOAD_GUARD_KEY, build);
   } catch {
     // Without storage, the reload guard cannot prevent an infinite loop.
     return false;
@@ -29,7 +27,7 @@ const CHUNK_LOAD_ERROR_PREFIXES = [
   "error loading dynamically imported module", // Firefox
   "Importing a module script failed", // Safari
   "Unable to preload CSS", // Vite CSS chunk
-  "Expected a JavaScript-or-Wasm module script", // Stale HTML fallback MIME mismatch
+  "Failed to load module script:", // Chromium stale HTML fallback MIME mismatch
 ];
 
 export function isChunkLoadError(error: unknown): boolean {

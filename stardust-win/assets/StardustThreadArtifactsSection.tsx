@@ -309,16 +309,16 @@ function collectSessionArtifacts(
 function ArtifactKindGlyph({ kind }: { readonly kind: ArtifactKind }) {
   switch (kind) {
     case "image":
-      return <ImageIcon className="size-3.5 shrink-0 text-pink-400" />;
+      return <ImageIcon className="size-3.5 shrink-0 text-pink-600 dark:text-pink-400" />;
     case "video":
-      return <FilmIcon className="size-3.5 shrink-0 text-purple-400" />;
+      return <FilmIcon className="size-3.5 shrink-0 text-purple-600 dark:text-purple-400" />;
     case "page":
-      return <GlobeIcon className="size-3.5 shrink-0 text-sky-400" />;
+      return <GlobeIcon className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />;
     case "code":
-      return <FileCode2Icon className="size-3.5 shrink-0 text-emerald-400" />;
+      return <FileCode2Icon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />;
     case "document":
     default:
-      return <FileTextIcon className="size-3.5 shrink-0 text-amber-400" />;
+      return <FileTextIcon className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />;
   }
 }
 
@@ -494,7 +494,7 @@ export const StardustThreadArtifactsSection = memo(function StardustThreadArtifa
                 !expanded && "-rotate-90",
               )}
             />
-            <PackageIcon className="size-3.5 text-sky-400" />
+            <PackageIcon className="size-3.5 text-sky-600 dark:text-sky-400" />
             <span>产物</span>
             <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground/[0.08] px-1.5 text-[10.5px] font-semibold text-muted-foreground tabular-nums">
               {counts.all}
@@ -586,7 +586,7 @@ export const StardustThreadArtifactsSection = memo(function StardustThreadArtifa
                       className="group/art flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs transition-colors hover:bg-foreground/[0.06]"
                     >
                       {isExcelOrCsv ? (
-                        <FileSpreadsheetIcon className="size-3.5 shrink-0 text-emerald-400" />
+                        <FileSpreadsheetIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                       ) : (
                         <ArtifactKindGlyph kind={item.kind} />
                       )}
@@ -631,7 +631,7 @@ export const StardustThreadArtifactsSection = memo(function StardustThreadArtifa
                           className="hidden size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground group-hover/art:inline-flex pointer-coarse:inline-flex max-sm:inline-flex"
                         >
                           {copiedId === item.id ? (
-                            <CheckIcon className="size-3 text-emerald-400" />
+                            <CheckIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
                           ) : (
                             <CopyIcon className="size-3" />
                           )}

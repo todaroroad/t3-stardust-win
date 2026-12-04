@@ -45,6 +45,32 @@ function assertIncludes(haystack, needle, contextLabel) {
   }
 }
 
+function replaceExact(haystack, target, replacement, contextLabel) {
+  if (!haystack.includes(target)) {
+    throw new Error(
+      `[apply-overlay] Missing exact target in ${contextLabel}: ${target.slice(0, 140)}`,
+    );
+  }
+  return haystack.replace(target, replacement);
+}
+
+function replaceExactCount(haystack, target, replacement, expectedCount, contextLabel) {
+  let count = 0;
+  let searchFrom = 0;
+  while (true) {
+    const idx = haystack.indexOf(target, searchFrom);
+    if (idx < 0) break;
+    count++;
+    searchFrom = idx + target.length;
+  }
+  if (count !== expectedCount) {
+    throw new Error(
+      `[apply-overlay] Expected ${expectedCount} occurrence(s) in ${contextLabel}, found ${count}: ${target.slice(0, 120)}`,
+    );
+  }
+  return haystack.replaceAll(target, replacement);
+}
+
 // ---------------------------------------------------------------------------
 // 1. Stardust Thought Icon & Per-Thought Usage Badge
 // ---------------------------------------------------------------------------
@@ -2404,7 +2430,11 @@ function AppleComposeOrbButton({
       onPointerDown={(event) => event.preventDefault()}
       onClick={(event) => {
         const pointerType =
-          event.nativeEvent instanceof PointerEvent ? event.nativeEvent.pointerType : undefined;
+          event.detail === 0
+            ? "keyboard"
+            : event.nativeEvent instanceof PointerEvent
+              ? event.nativeEvent.pointerType
+              : undefined;
         onExpand(pointerType);
       }}
       className={cn(
@@ -6141,11 +6171,14 @@ import {
   assertIncludes(dwSrc, "MIN_MAIN_WINDOW_ZOOM_LEVEL", dwRel);
   assertIncludes(dwSrc, "!win32ForegroundApi.isKeyDown(0x11)", dwRel);
 
-  // 20c. apps/desktop/src/preload.ts -> Short monotonic memo cache on synchronous local bootstrap IPC
+  // 20c. apps/desktop/src/preload.ts -> Monotonic 15s memo cache on synchronous local bootstrap IPC
   const plRel = "apps/desktop/src/preload.ts";
   let plSrc = readText(plRel);
-  if (!plSrc.includes("const CACHE_TTL_MS = 1_500;")) {
-    assertIncludes(
+  if (plSrc.includes("const CACHE_TTL_MS = 1_500;")) {
+    plSrc = plSrc.replaceAll("const CACHE_TTL_MS = 1_500;", "const CACHE_TTL_MS = 15_000;");
+    writeText(plRel, plSrc);
+  } else if (!plSrc.includes("const CACHE_TTL_MS = 15_000;")) {
+    plSrc = replaceExact(
       plSrc,
       `  getLocalEnvironmentBootstraps: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
@@ -6160,24 +6193,8 @@ import {
     ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false,
   setLocalEnvironmentEnabled: (enabled) =>
     ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled),`,
-      plRel,
-    );
-    plSrc = plSrc.replace(
-      `  getLocalEnvironmentBootstraps: () => {
-    const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
-    if (!Array.isArray(result)) {
-      return [];
-    }
-    return result as ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>;
-  },
-  getLocalEnvironmentBearerToken: () =>
-    ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
-  getLocalEnvironmentEnabled: () =>
-    ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false,
-  setLocalEnvironmentEnabled: (enabled) =>
-    ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled),`,
       `  getLocalEnvironmentBootstraps: (() => {
-    const CACHE_TTL_MS = 1_500;
+    const CACHE_TTL_MS = 15_000;
     let cachedAt = -Infinity;
     let cachedValue: ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]> = [];
     return () => {
@@ -6196,7 +6213,7 @@ import {
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
   ...(() => {
-    const CACHE_TTL_MS = 1_500;
+    const CACHE_TTL_MS = 15_000;
     let cachedAt = -Infinity;
     let cachedEnabled = true;
     return {
@@ -6217,10 +6234,11 @@ import {
       },
     };
   })(),`,
+      plRel,
     );
     writeText(plRel, plSrc);
   }
-  assertIncludes(plSrc, "const CACHE_TTL_MS = 1_500;", plRel);
+  assertIncludes(plSrc, "const CACHE_TTL_MS = 15_000;", plRel);
 
   // 20d. apps/server/src/http.ts -> Return 404 (no-store) for missing /assets/* instead of SPA index.html
   const httpRel = "apps/server/src/http.ts";
@@ -6252,37 +6270,72 @@ import {
   }
   assertIncludes(httpSrc, 'url.value.pathname.startsWith("/assets/")', httpRel);
 
-  // 20e. apps/web/src/lib/chunkReloadGuard.ts -> 30s bucket token & Vite CSS/MIME preload prefixes
+  // 20e. apps/web/src/lib/chunkReloadGuard.ts -> Single reload per build + Vite CSS & Chromium module MIME prefixes
   const crgRel = "apps/web/src/lib/chunkReloadGuard.ts";
   let crgSrc = readText(crgRel);
-  if (!crgSrc.includes("CHUNK_RELOAD_COOLDOWN_BUCKET_MS")) {
-    crgSrc = crgSrc.replace(
-      'const CHUNK_RELOAD_GUARD_KEY = "t3code:chunk-load-reloaded";',
+  if (crgSrc.includes("CHUNK_RELOAD_COOLDOWN_BUCKET_MS")) {
+    crgSrc = replaceExact(
+      crgSrc,
       'const CHUNK_RELOAD_GUARD_KEY = "t3code:chunk-load-reloaded";\nconst CHUNK_RELOAD_COOLDOWN_BUCKET_MS = 30_000;',
+      'const CHUNK_RELOAD_GUARD_KEY = "t3code:chunk-load-reloaded";',
+      crgRel,
     );
-    crgSrc = crgSrc.replace(
-      `  let alreadyReloaded: boolean;
-  try {
-    const storage = getStorage();
-    alreadyReloaded = storage.getItem(CHUNK_RELOAD_GUARD_KEY) === build;
-    if (!alreadyReloaded) storage.setItem(CHUNK_RELOAD_GUARD_KEY, build);`,
+    crgSrc = replaceExact(
+      crgSrc,
       `  const token = \`\${build}@\${Math.floor(Date.now() / CHUNK_RELOAD_COOLDOWN_BUCKET_MS)}\`;
   let alreadyReloaded: boolean;
   try {
     const storage = getStorage();
     alreadyReloaded = storage.getItem(CHUNK_RELOAD_GUARD_KEY) === token;
     if (!alreadyReloaded) storage.setItem(CHUNK_RELOAD_GUARD_KEY, token);`,
+      `  let alreadyReloaded: boolean;
+  try {
+    const storage = getStorage();
+    alreadyReloaded = storage.getItem(CHUNK_RELOAD_GUARD_KEY) === build;
+    if (!alreadyReloaded) storage.setItem(CHUNK_RELOAD_GUARD_KEY, build);`,
+      crgRel,
     );
-    crgSrc = crgSrc.replace(
+    crgSrc = replaceExact(
+      crgSrc,
+      '  "Expected a JavaScript-or-Wasm module script", // Stale HTML fallback MIME mismatch',
+      '  "Failed to load module script:", // Chromium stale HTML fallback MIME mismatch',
+      crgRel,
+    );
+    writeText(crgRel, crgSrc);
+  } else if (!crgSrc.includes('"Failed to load module script:"')) {
+    crgSrc = replaceExact(
+      crgSrc,
       '  "Importing a module script failed", // Safari',
       `  "Importing a module script failed", // Safari
   "Unable to preload CSS", // Vite CSS chunk
-  "Expected a JavaScript-or-Wasm module script", // Stale HTML fallback MIME mismatch`,
+  "Failed to load module script:", // Chromium stale HTML fallback MIME mismatch`,
+      crgRel,
     );
     writeText(crgRel, crgSrc);
   }
-  assertIncludes(crgSrc, "CHUNK_RELOAD_COOLDOWN_BUCKET_MS", crgRel);
+  assertIncludes(crgSrc, "storage.getItem(CHUNK_RELOAD_GUARD_KEY) === build", crgRel);
   assertIncludes(crgSrc, '"Unable to preload CSS"', crgRel);
+  assertIncludes(crgSrc, '"Failed to load module script:"', crgRel);
+
+  const crgtRel = "apps/web/src/lib/chunkReloadGuard.test.ts";
+  if (fs.existsSync(path.join(repoRoot, crgtRel))) {
+    let crgtSrc = readText(crgtRel);
+    if (!crgtSrc.includes('"Unable to preload CSS for /assets/ChatView-abc123.css"')) {
+      crgtSrc = replaceExact(
+        crgtSrc,
+        '    ["Importing a module script failed.", true],',
+        `    ["Importing a module script failed.", true],
+    ["Unable to preload CSS for /assets/ChatView-abc123.css", true],
+    [
+      'Failed to load module script: Expected a JavaScript-or-Wasm module script but the server responded with a MIME type of "text/html".',
+      true,
+    ],`,
+        crgtRel,
+      );
+      writeText(crgtRel, crgtSrc);
+    }
+    assertIncludes(crgtSrc, '"Unable to preload CSS for /assets/ChatView-abc123.css"', crgtRel);
+  }
 
   // 20f. apps/web/src/components/ui/combobox.tsx -> no-drag on centered modal backdrop & positioner
   const cbRel = "apps/web/src/components/ui/combobox.tsx";
@@ -6311,11 +6364,14 @@ import {
   const cmmRel = "apps/web/src/components/chat/ChatMarkdownMedia.tsx";
   let cmmSrc = readText(cmmRel);
   if (!cmmSrc.includes("setInlineMediaPreviewEnabled(false)")) {
-    cmmSrc = cmmSrc.replace(
+    cmmSrc = replaceExact(
+      cmmSrc,
       'import { MediaVideoPlayer } from "../media/MediaVideoPlayer";',
       'import { MediaVideoPlayer } from "../media/MediaVideoPlayer";\nimport { setInlineMediaPreviewEnabled } from "../sidebar/stardustCategories";',
+      cmmRel,
     );
-    cmmSrc = cmmSrc.replace(
+    cmmSrc = replaceExact(
+      cmmSrc,
       `          title="收起工作区图片/视频直接预览（可在顶部栏「预览图」随时重新开启）"
           onClick={(event) => {
             event.preventDefault();
@@ -6327,16 +6383,26 @@ import {
               // ignore
             }
           }}`,
-      `          title="收起工作区图片/视频直接预览（可在底部「⋯」工具栏随时重新开启）"
+      `          title="收起工作区图片/视频直接预览（可在主对话底部「⋯」工具栏重新开启）"
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
             setInlineMediaPreviewEnabled(false);
           }}`,
+      cmmRel,
+    );
+    writeText(cmmRel, cmmSrc);
+  } else if (cmmSrc.includes('title="收起工作区图片/视频直接预览（可在底部「⋯」工具栏随时重新开启）"')) {
+    cmmSrc = replaceExact(
+      cmmSrc,
+      'title="收起工作区图片/视频直接预览（可在底部「⋯」工具栏随时重新开启）"',
+      'title="收起工作区图片/视频直接预览（可在主对话底部「⋯」工具栏重新开启）"',
+      cmmRel,
     );
     writeText(cmmRel, cmmSrc);
   }
   assertIncludes(cmmSrc, "setInlineMediaPreviewEnabled(false)", cmmRel);
+  assertIncludes(cmmSrc, "收起工作区图片/视频直接预览（可在主对话底部「⋯」工具栏重新开启）", cmmRel);
 
   // 20h. apps/web/src/components/ChatView.tsx -> Unconditional childThreadApprovals hook, 56px collapsed inset, scroll guards & z-35 capsule layer
   const cv20Rel = "apps/web/src/components/ChatView.tsx";
@@ -7383,7 +7449,8 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
                     const items: ReactNode[] = [`,
       `                    const items: ReactNode[] = [`,
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceExact(
+      sb20Src,
       `                        isProjectScoped={projectScopeKeys.length === 1}
                         onNavigateToThread={navigateToThread}
                         onThreadContextMenu={handleThreadContextMenu}`,
@@ -7393,8 +7460,10 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
                           renderThreadRow(t, "active", undefined, "pending")
                         }
                         onThreadContextMenu={handleThreadContextMenu}`,
+      sb20Rel,
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceExact(
+      sb20Src,
       `                        // Folders or custom categories draw active rows in their own place below.
                         if ((projectFolders !== null || stardustCustomCatsActive) && item.section === "active") continue;
                         if (isAllProjectsWorkbench && isPinnedSectionCollapsed && item.section === "pinned") continue;
@@ -7413,8 +7482,10 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
                             item.key !== rawKey ? "working" : undefined,
                           ),
                         );`,
+      sb20Rel,
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceExact(
+      sb20Src,
       `                              renderThreadRow(
                                 thread,
                                 "active",
@@ -7426,8 +7497,10 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
                                 sidebarFolderRowId(folder.group.projectKey),
                                 "folder",
                               ),`,
+      sb20Rel,
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceExact(
+      sb20Src,
       `                              <StardustAllProjectsRecentSection
                                 key="t3m-recent-10-section"
                                 allThreads={listedThreads}
@@ -7450,8 +7523,10 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
                             );
                           }
                           if (pinnedThreads.length > 0) {`,
+      sb20Rel,
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceExact(
+      sb20Src,
       `                              <StardustAllProjectsCategories
                                 key="t3m-categories-workbench"
                                 activeThreads={activeThreads}
@@ -7475,8 +7550,10 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
                                   )
                                 }
                               />,`,
+      sb20Rel,
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceExact(
+      sb20Src,
       `          if (
             t.pinnedAt != null ||
             (serverConfigs.has(t.environmentId) &&
@@ -7486,6 +7563,7 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
             serverConfigs.has(t.environmentId) &&
             (t.settledOverride === "settled" || effectiveSnoozed(t, { now: snoozeNow }))
           ) {`,
+      sb20Rel,
     );
     writeText(sb20Rel, sb20Src);
   }
@@ -7493,6 +7571,1380 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
   assertIncludes(sb20Src, "subfolderThreads: sortedSubfolder,", sb20Rel);
   assertIncludes(sb20Src, 'renderThreadRow(t, "active", undefined, "pending")', sb20Rel);
   assertIncludes(sb20Src, 'renderThreadRow(t, "active", undefined, "recent")', sb20Rel);
+}
+
+// ---------------------------------------------------------------------------
+// 21. v1.13.31 Review Hardening: LegendList Scroll Node, Multi-Slot Sweep/Rename/Reveal Isolation & Pinned Drag
+// ---------------------------------------------------------------------------
+{
+  // 21a. apps/web/src/components/chat/TimelineOverlays.tsx -> Keyboard-safe AppleComposeOrbButton activation
+  const ov21Rel = "apps/web/src/components/chat/TimelineOverlays.tsx";
+  let ov21Src = readText(ov21Rel);
+  if (!ov21Src.includes('event.detail === 0\n            ? "keyboard"')) {
+    ov21Src = replaceExact(
+      ov21Src,
+      `      onClick={(event) => {
+        const pointerType =
+          event.nativeEvent instanceof PointerEvent ? event.nativeEvent.pointerType : undefined;
+        onExpand(pointerType);
+      }}`,
+      `      onClick={(event) => {
+        const pointerType =
+          event.detail === 0
+            ? "keyboard"
+            : event.nativeEvent instanceof PointerEvent
+              ? event.nativeEvent.pointerType
+              : undefined;
+        onExpand(pointerType);
+      }}`,
+      ov21Rel,
+    );
+    writeText(ov21Rel, ov21Src);
+  }
+  assertIncludes(ov21Src, 'event.detail === 0\n            ? "keyboard"', ov21Rel);
+
+  // 21b. apps/web/src/components/ChatView.tsx -> Real LegendList scrollNode boundary & popup/focus guards
+  const cv21Rel = "apps/web/src/components/ChatView.tsx";
+  let cv21Src = readText(cv21Rel);
+  if (!cv21Src.includes("handleTimelineViewportAttach")) {
+    cv21Src = replaceExact(
+      cv21Src,
+      'import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";',
+      `import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";
+import type { TimelineViewport } from "./chat/timelineViewport";`,
+      cv21Rel,
+    );
+    cv21Src = replaceExact(
+      cv21Src,
+      "  const timelineTouchStartRef = useRef<{ x: number; y: number } | null>(null);",
+      `  const timelineTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const timelineScrollNodeRef = useRef<HTMLElement | null>(null);`,
+      cv21Rel,
+    );
+    cv21Src = replaceExact(
+      cv21Src,
+      `    timelineAnchorMessageId,
+    setTimelineAnchor,
+  });`,
+      `    timelineAnchorMessageId,
+    setTimelineAnchor,
+  });
+  const handleTimelineViewportAttach = useStableCallback((viewport: TimelineViewport) => {
+    timelineScrollNodeRef.current = viewport.scrollNode;
+    const detach = attachTimelineViewport(viewport);
+    return () => {
+      detach();
+      if (timelineScrollNodeRef.current === viewport.scrollNode) {
+        timelineScrollNodeRef.current = null;
+      }
+    };
+  });`,
+      cv21Rel,
+    );
+    cv21Src = replaceExact(
+      cv21Src,
+      `  const canTimelineCollapseWebComposer = (container: HTMLElement | null): boolean => {
+    if (!container) return false;
+    const viewport =
+      container.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]') ??
+      container.querySelector<HTMLElement>("[data-timeline-scroll-container]");
+    if (viewport && viewport.scrollHeight <= viewport.clientHeight + 8) {
+      return false;
+    }
+    return true;
+  };
+
+  const tryCollapseWebComposer = (container?: HTMLElement | null) => {`,
+      `  const canTimelineCollapseWebComposer = (scrollNode: HTMLElement | null): boolean =>
+    scrollNode !== null && scrollNode.scrollHeight > scrollNode.clientHeight + 8;
+
+  const tryCollapseWebComposer = (scrollNode?: HTMLElement | null) => {`,
+      cv21Rel,
+    );
+    cv21Src = replaceExact(
+      cv21Src,
+      `    if (timelineEntries.length === 0 && !hasStreamedTimelineRows) return;
+    if (container !== undefined && !canTimelineCollapseWebComposer(container)) return;
+    if (composerRef.current?.isModelPickerOpen()) return;
+    const activeEl = document.activeElement;
+    if (activeEl instanceof Node && composerOverlayElement?.contains(activeEl)) return;
+    if (
+      document.querySelector(
+        '[data-slot="dialog-popup"], [data-slot="popover-popup"][data-open], [data-slot="menu-popup"][data-open], [data-slot="combobox-popup"][data-open]',
+      )
+    ) {`,
+      `    if (timelineEntries.length === 0 && !hasStreamedTimelineRows) return;
+    if (!canTimelineCollapseWebComposer(scrollNode ?? timelineScrollNodeRef.current)) return;
+    if (composerRef.current?.isModelPickerOpen()) return;
+    const activeEl = document.activeElement;
+    if (activeEl instanceof Node && composerOverlayElement?.contains(activeEl)) return;
+    if (
+      document.querySelector(
+        '[data-slot="dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="sheet-popup"][data-open], [data-slot="popover-popup"][data-open], [data-slot="menu-popup"][data-open], [data-slot="select-popup"][data-open], [data-slot="combobox-popup"][data-open], [data-slot="autocomplete-popup"][data-open]',
+      )
+    ) {`,
+      cv21Rel,
+    );
+    cv21Src = replaceExact(
+      cv21Src,
+      `    if (pointerType === "mouse" || pointerType === "" || pointerType === undefined) {
+      scheduleComposerFocusStable();
+    }`,
+      `    if (pointerType === "mouse" || pointerType === "keyboard") {
+      scheduleComposerFocusStable();
+    }`,
+      cv21Rel,
+    );
+    cv21Src = replaceExact(
+      cv21Src,
+      `                      const start = timelineTouchStartRef.current;
+                      const touch = event.touches[0];
+                      if (!start || !touch) return;
+                      const dx = touch.clientX - start.x;
+                      const dy = start.y - touch.clientY;
+                      if (
+                        Math.abs(dy) >= 22 &&
+                        Math.abs(dy) > Math.abs(dx) * 1.25 &&
+                        isTimelineScrollTarget(event.target, event.currentTarget, dy)
+                      ) {
+                        timelineTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+                        tryCollapseWebComposer(event.currentTarget);
+                      }`,
+      `                      const start = timelineTouchStartRef.current;
+                      const touch = event.touches[0];
+                      const scrollNode = timelineScrollNodeRef.current;
+                      if (!start || !touch || !scrollNode) return;
+                      const dx = touch.clientX - start.x;
+                      const dy = start.y - touch.clientY;
+                      if (
+                        Math.abs(dy) >= 22 &&
+                        Math.abs(dy) > Math.abs(dx) * 1.25 &&
+                        isTimelineScrollTarget(event.target, scrollNode, dy)
+                      ) {
+                        timelineTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+                        tryCollapseWebComposer(scrollNode);
+                      }`,
+      cv21Rel,
+    );
+    cv21Src = replaceExact(
+      cv21Src,
+      `                      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+                      if (
+                        Math.abs(event.deltaY) >= 18 &&
+                        Math.abs(event.deltaY) > Math.abs(event.deltaX) &&
+                        isTimelineScrollTarget(
+                          event.target,
+                          event.currentTarget,
+                          event.deltaY,
+                          event,
+                        )
+                      ) {
+                        tryCollapseWebComposer(event.currentTarget);
+                      }`,
+      `                      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+                      const scrollNode = timelineScrollNodeRef.current;
+                      if (
+                        scrollNode !== null &&
+                        Math.abs(event.deltaY) >= 18 &&
+                        Math.abs(event.deltaY) > Math.abs(event.deltaX) &&
+                        isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event)
+                      ) {
+                        tryCollapseWebComposer(scrollNode);
+                      }`,
+      cv21Rel,
+    );
+    cv21Src = replaceExact(
+      cv21Src,
+      "                  onViewportAttach={attachTimelineViewport}",
+      "                  onViewportAttach={handleTimelineViewportAttach}",
+      cv21Rel,
+    );
+    writeText(cv21Rel, cv21Src);
+  }
+  assertIncludes(cv21Src, "handleTimelineViewportAttach", cv21Rel);
+  assertIncludes(cv21Src, "isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event)", cv21Rel);
+  assertIncludes(cv21Src, 'pointerType === "mouse" || pointerType === "keyboard"', cv21Rel);
+
+  // 21c. apps/web/src/components/sidebar/SidebarThreadRow.tsx -> Optional sweep, slot-migration rename draft, primary aria-current & light contrast
+  const str21Rel = "apps/web/src/components/sidebar/SidebarThreadRow.tsx";
+  let str21Src = readText(str21Rel);
+  if (!str21Src.includes("migratedMidEditRef")) {
+    str21Src = replaceExact(
+      str21Src,
+      `  onSettle: (threadRef: ScopedThreadRef) => void;
+  onActionSweepStart: (
+    threadRef: ScopedThreadRef,
+    action: SidebarSweepAction,
+    event: PointerEvent,
+  ) => void;`,
+      `  onSettle: (threadRef: ScopedThreadRef) => void;
+  onActionSweepStart?:
+    | ((
+        threadRef: ScopedThreadRef,
+        action: SidebarSweepAction,
+        event: PointerEvent,
+      ) => void)
+    | undefined;`,
+      str21Rel,
+    );
+    str21Src = replaceExact(
+      str21Src,
+      "  isProjectScoped?: boolean | undefined;\n  rowSlotId?: string | undefined;\n};",
+      "  isProjectScoped?: boolean | undefined;\n  rowSlotId?: string | undefined;\n  isPrimarySlot?: boolean | undefined;\n};",
+      str21Rel,
+    );
+    str21Src = replaceExact(
+      str21Src,
+      `// Mounted only while renaming, so each rename starts uncommitted.
+function ThreadRenameInput(props: {
+  title: string;
+  onTitleChange: (title: string) => void;
+  onCommit: () => void;
+  onCancel: () => void;
+}) {
+  // Enter and Escape blur the input as it unmounts; that blur must not commit again.
+  const settledRef = useRef(false);
+  const gt = useGT();
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    event.stopPropagation();
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      settledRef.current = true;
+      props.onCommit();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      settledRef.current = true;
+      props.onCancel();
+    }
+  };
+  return (
+    <input
+      autoFocus
+      value={props.title}
+      dir="auto"
+      aria-label={gt("Thread title")}
+      onChange={(event) => props.onTitleChange(event.target.value)}
+      onFocus={(event) => event.currentTarget.select()}
+      onKeyDown={handleKeyDown}
+      onBlur={() => {
+        if (!settledRef.current) props.onCommit();
+      }}`,
+      `// Mounted only while renaming, so each rename starts uncommitted.
+// props.renamingTitle always holds the live draft (even when cleared to empty)
+// so mid-rename slot migration preserves the exact user input.
+function ThreadRenameInput(props: {
+  renamingTitle: string;
+  threadTitle: string;
+  onTitleChange: (title: string) => void;
+  onCommit: (title: string) => void;
+  onCancel: () => void;
+}) {
+  // Enter and Escape blur the input as it unmounts; that blur must not commit again.
+  const settledRef = useRef(false);
+  const [draftTitle, setDraftTitle] = useState(() => props.renamingTitle);
+  const migratedMidEditRef = useRef(props.renamingTitle !== props.threadTitle);
+  const gt = useGT();
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    event.stopPropagation();
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      settledRef.current = true;
+      props.onCommit(draftTitle);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      settledRef.current = true;
+      props.onCancel();
+    }
+  };
+  return (
+    <input
+      autoFocus
+      value={draftTitle}
+      dir="auto"
+      aria-label={gt("Thread title")}
+      onChange={(event) => {
+        const next = event.target.value;
+        setDraftTitle(next);
+        props.onTitleChange(next);
+      }}
+      onFocus={(event) => {
+        if (migratedMidEditRef.current) {
+          const len = event.currentTarget.value.length;
+          event.currentTarget.setSelectionRange(len, len);
+          migratedMidEditRef.current = false;
+        } else {
+          event.currentTarget.select();
+        }
+      }}
+      onKeyDown={handleKeyDown}
+      onBlur={(event) => {
+        if (!settledRef.current && event.currentTarget.isConnected) {
+          props.onCommit(draftTitle);
+        }
+      }}`,
+      str21Rel,
+    );
+    str21Src = replaceExact(
+      str21Src,
+      "    onActionSweepStart(threadRef, variantAction, event.nativeEvent);",
+      "    onActionSweepStart?.(threadRef, variantAction, event.nativeEvent);",
+      str21Rel,
+    );
+    str21Src = replaceExact(
+      str21Src,
+      `  const title = isRenaming ? (
+    <ThreadRenameInput
+      title={renamingTitle}
+      onTitleChange={onRenameTitleChange}
+      onCommit={() => onCommitRename(threadRef, renamingTitle)}
+      onCancel={onCancelRename}
+    />`,
+      `  const title = isRenaming ? (
+    <ThreadRenameInput
+      renamingTitle={renamingTitle}
+      threadTitle={thread.title}
+      onTitleChange={onRenameTitleChange}
+      onCommit={(finalTitle) => onCommitRename(threadRef, finalTitle)}
+      onCancel={onCancelRename}
+    />`,
+      str21Rel,
+    );
+    str21Src = replaceExactCount(
+      str21Src,
+      "data-thread-item={threadKey}",
+      "data-thread-item={props.rowSlotId ? undefined : threadKey}",
+      2,
+      str21Rel,
+    );
+    str21Src = replaceExact(
+      str21Src,
+      `              aria-label={accessibility.label}
+              aria-current={accessibility.current}
+              data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}`,
+      `              aria-label={accessibility.label}
+              aria-current={props.isPrimarySlot !== false ? accessibility.current : undefined}
+              data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}`,
+      str21Rel,
+    );
+    str21Src = replaceExact(
+      str21Src,
+      `            aria-label={accessibility.label}
+            aria-current={accessibility.current}
+            data-testid="sidebar-row-card"`,
+      `            aria-label={accessibility.label}
+            aria-current={props.isPrimarySlot !== false ? accessibility.current : undefined}
+            data-testid="sidebar-row-card"`,
+      str21Rel,
+    );
+    str21Src = replaceExact(
+      str21Src,
+      `                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-px text-[10.5px] font-medium",
+                    isLocal
+                      ? "bg-emerald-500/12 text-emerald-400"
+                      : "bg-sky-500/14 text-sky-400",
+                  )}`,
+      `                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-px text-[10.5px] font-medium",
+                    isLocal
+                      ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                      : "bg-sky-500/14 text-sky-600 dark:text-sky-400",
+                  )}`,
+      str21Rel,
+    );
+    writeText(str21Rel, str21Src);
+  }
+  assertIncludes(str21Src, "migratedMidEditRef", str21Rel);
+  assertIncludes(str21Src, "onActionSweepStart?.(threadRef, variantAction, event.nativeEvent);", str21Rel);
+  assertIncludes(str21Src, "data-thread-item={props.rowSlotId ? undefined : threadKey}", str21Rel);
+  assertIncludes(
+    str21Src,
+    "aria-current={props.isPrimarySlot !== false ? accessibility.current : undefined}",
+    str21Rel,
+  );
+
+  // 21d. apps/web/src/components/Sidebar.tsx -> Visual slot ordering, pinned drag in all modes, mirror drag isolation & click reveal guard
+  const sb21Rel = "apps/web/src/components/Sidebar.tsx";
+  let sb21Src = readText(sb21Rel);
+  if (!sb21Src.includes("primaryRowIdByThreadKey")) {
+    sb21Src = replaceExact(
+      sb21Src,
+      `import {
+  acknowledgeHeldCompletedThread,
+  observeThreadCompletedHoldInRender,
+  openStardustThreadCategoryPicker,
+  useHeldCompletedThreadsVersion,
+  usePendingEditsCollapsed,
+  usePinnedSectionCollapsed,
+  useRecentSectionCollapsed,
+  useStardustCategorySettings,
+} from "./sidebar/stardustCategories";
+import {
+  StardustAllProjectsCategories,`,
+      `import {
+  acknowledgeHeldCompletedThread,
+  markSidebarCardClickNavigation,
+  observeThreadCompletedHoldInRender,
+  openStardustThreadCategoryPicker,
+  useCollapsedCategories,
+  useHeldCompletedThreadsVersion,
+  usePendingEditsCollapsed,
+  usePinnedSectionCollapsed,
+  useRecentSectionCollapsed,
+  useStardustCategorySettings,
+  useThreadCategoryOverrides,
+  wasRecentSidebarCardClick,
+} from "./sidebar/stardustCategories";
+import {
+  computeStardustRecentThreads,
+  computeVisibleStardustCategoryThreadEntries,
+  StardustAllProjectsCategories,`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      'import { activeThreadSortKey, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";',
+      `import {
+  activeThreadSortKey,
+  resolveThreadActivityTimestamp,
+  sortSettledThreads,
+} from "@t3tools/client-runtime/state/thread-sort";`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `import {
+  resolveListedAncestorThreadRef,
+  type OlderSettledScope,
+} from "@t3tools/client-runtime/state/threads";`,
+      `import {
+  isShownUnderParent,
+  resolveListedAncestorThreadRef,
+  type OlderSettledScope,
+} from "@t3tools/client-runtime/state/threads";`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      'import { type AnyRouter, useRouter } from "@tanstack/react-router";',
+      `import { type AnyRouter, useRouter } from "@tanstack/react-router";
+import { useShallow } from "zustand/react/shallow";`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `  readonly workingShelfEnabled: boolean;
+  readonly holdUnreadInWorkingShelf?: boolean | undefined;
+  readonly localLastVisitedAtById?: Readonly<Record<string, string>> | undefined;`,
+      `  readonly workingShelfEnabled: boolean;
+  readonly holdUnreadInWorkingShelf?: boolean | undefined;
+  readonly routeRowThreadKey?: string | null | undefined;
+  readonly localLastVisitedAtById?: Readonly<Record<string, string>> | undefined;`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `    workingShelfEnabled,
+    holdUnreadInWorkingShelf: true,
+    localLastVisitedAtById,`,
+      `    workingShelfEnabled,
+    holdUnreadInWorkingShelf: true,
+    routeRowThreadKey,
+    localLastVisitedAtById,`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `    const tKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const activelyWorking = isThreadWorking(thread);
+    const completedToken =`,
+      `    const tKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const activelyWorking = isThreadWorking(thread);
+    if (tKey === input.routeRowThreadKey && !activelyWorking) {
+      acknowledgeHeldCompletedThread(tKey, { fromRender: true });
+      return false;
+    }
+    const completedToken =`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `  const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
+  const contextDragKeyRef = useRef<string | null>(null);
+  const dragScrollRef = useRef<{ readonly viewport: Element; readonly top: number } | null>(null);`,
+      `  const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
+  const contextDragKeyRef = useRef<string | null>(null);
+  const isMirrorDragRef = useRef(false);
+  const dragScrollRef = useRef<{ readonly viewport: Element; readonly top: number } | null>(null);`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `    delegatedUnderParent,
+    findThread: (key) => threads.find((candidate) => threadShellKey(candidate) === key),
+  });
+  const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;`,
+      `    delegatedUnderParent,
+    findThread: (key) => threads.find((candidate) => threadShellKey(candidate) === key),
+  });
+  if (!revealWidensScope && wasRecentSidebarCardClick(routeRowThreadKey)) {
+    completeSidebarRouteReveal(routeReveal);
+  }
+  const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `    clearSelection();
+    setPersistedProjectScopeKeys([]);
+  }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
+  const revealActiveRow = useActiveRowReveal(routeReveal, routeRowThreadKey, routeKeyInPlace);`,
+      `    clearSelection();
+    setPersistedProjectScopeKeys([]);
+  }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears held unread-completed badge whenever the user opens a thread by any navigation mechanism
+  useEffect(() => {
+    if (routeRowThreadKey) {
+      acknowledgeHeldCompletedThread(routeRowThreadKey);
+    }
+  }, [routeRowThreadKey]);
+  const revealActiveRow = useActiveRowReveal(routeReveal, routeRowThreadKey, routeKeyInPlace);`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `  const stardustCatSettings = useStardustCategorySettings();
+  const isPendingEditsCollapsed = usePendingEditsCollapsed();
+  const isPinnedSectionCollapsed = usePinnedSectionCollapsed();
+  const isRecentSectionCollapsed = useRecentSectionCollapsed();
+  const isAllProjectsSidebarMode = projectScopeKeys.length === 0 && !isSearchingThreads;`,
+      `  const stardustCatSettings = useStardustCategorySettings();
+  const collapsedCategories = useCollapsedCategories();
+  const categoryOverrides = useThreadCategoryOverrides();
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
+  const existingDraftThreadKeys = useComposerDraftStore(
+    useShallow((store) => {
+      const keys: string[] = [];
+      for (const [key, draft] of Object.entries(store.draftsByThreadKey)) {
+        if (store.draftThreadsByThreadKey[key] !== undefined) continue;
+        if (composerDraftHasUserContent(draft)) {
+          keys.push(key);
+        }
+      }
+      return keys;
+    }),
+  );
+  const isAllProjectsSidebarMode = projectScopeKeys.length === 0 && !isSearchingThreads;
+  const isPendingEditsCollapsed = usePendingEditsCollapsed();
+  const isPinnedSectionCollapsed = usePinnedSectionCollapsed(
+    isAllProjectsSidebarMode ? "all" : "scoped",
+  );
+  const isRecentSectionCollapsed = useRecentSectionCollapsed();
+  const hidePinnedRows = !isSearchingThreads && isPinnedSectionCollapsed;`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `    renderedSettledThreads,
+    visibleSnoozedThreads,
+    visibleWorkingThreads,
+    orderedThreadKeys,
+    threadByKey,`,
+      `    renderedSettledThreads,
+    visibleSnoozedThreads,
+    visibleWorkingThreads,
+    orderedThreadKeys: canonicalOrderedThreadKeys,
+    threadByKey,`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `      stardustCatSettings.preset !== "project" &&
+      !boringSidebarEnabled,
+    workingAtTop: true,
+    hidePinnedRows: !isSearchingThreads && isPinnedSectionCollapsed,
+  });`,
+      `      stardustCatSettings.preset !== "project" &&
+      !boringSidebarEnabled,
+    workingAtTop: true,
+    hidePinnedRows,
+  });
+
+  const stardustCustomCatsActive =
+    isAllProjectsSidebarMode &&
+    stardustCatSettings.enabled &&
+    stardustCatSettings.preset !== "project" &&
+    projectFolders === null;
+
+  const {
+    visibleRowSlotIds,
+    primaryRowIdByThreadKey,
+    firstVisibleRowIdByThreadKey,
+    orderedThreadKeys,
+    sweepOrderedThreadKeys,
+  } = (() => {
+    const pinnedSet = new Set(pinnedKeys);
+    const visiblePendingThreads: EnvironmentThreadShell[] = [];
+    if (!isSearchingThreads && !isPendingEditsCollapsed && existingDraftThreadKeys.length > 0) {
+      const draftKeySet = new Set(existingDraftThreadKeys);
+      for (const thread of listedThreads) {
+        if (thread.deletedAt != null || thread.archivedAt !== null) continue;
+        if (
+          isShownUnderParent(
+            { environmentId: thread.environmentId, threadId: thread.id },
+            thread.lineage,
+            delegatedUnderParent,
+          )
+        ) {
+          continue;
+        }
+        if (
+          scopedProjectKeys !== null &&
+          !scopedProjectKeys.has(\`\${thread.environmentId}:\${thread.projectId}\`)
+        ) {
+          continue;
+        }
+        const key = threadShellKey(thread);
+        if (draftKeySet.has(key)) {
+          visiblePendingThreads.push(thread);
+        }
+      }
+      const activityMs = (t: EnvironmentThreadShell): number => {
+        const ts = resolveThreadActivityTimestamp(t) ?? t.updatedAt ?? t.createdAt;
+        const parsed = ts ? Date.parse(ts) : Number.NaN;
+        return Number.isFinite(parsed) ? parsed : 0;
+      };
+      visiblePendingThreads.sort(
+        (a, b) => activityMs(b) - activityMs(a) || threadShellKey(a).localeCompare(threadShellKey(b)),
+      );
+    }
+
+    const visibleRecentThreads =
+      isAllProjectsSidebarMode && !isRecentSectionCollapsed
+        ? computeStardustRecentThreads(listedThreads, localLastVisitedAtById)
+        : EMPTY_THREADS;
+
+    const visiblePinnedThreads = hidePinnedRows ? EMPTY_THREADS : pinnedThreads;
+
+    const visibleCategoryEntries = stardustCustomCatsActive
+      ? computeVisibleStardustCategoryThreadEntries({
+          activeThreads: subfolderThreads,
+          settings: stardustCatSettings,
+          overrides: categoryOverrides,
+          collapsedSet: collapsedCategories,
+          projectDisplayNameByKey,
+        })
+      : [];
+
+    const slotIds = new Set<string>();
+    const visualKeys: string[] = [];
+    const seenVisualKeys = new Set<string>();
+    const firstRowIdByKey = new Map<string, string>();
+    const recordVisualSlot = (threadKey: string, slotTag?: string) => {
+      const rowId = makeSidebarSlotId(slotTag, threadKey);
+      slotIds.add(rowId);
+      if (!seenVisualKeys.has(threadKey)) {
+        seenVisualKeys.add(threadKey);
+        visualKeys.push(threadKey);
+        firstRowIdByKey.set(threadKey, rowId);
+      }
+    };
+
+    // Visual screen order from top to bottom:
+    // 1. Pending edits (when expanded)
+    for (const t of visiblePendingThreads) {
+      recordVisualSlot(threadShellKey(t), "pending");
+    }
+    // 2. Working shelf (when expanded)
+    for (const t of visibleWorkingThreads) {
+      const k = threadShellKey(t);
+      recordVisualSlot(k, pinnedSet.has(k) ? "working" : undefined);
+    }
+    // 3. Recent 10 (in All Projects when expanded)
+    for (const t of visibleRecentThreads) {
+      recordVisualSlot(threadShellKey(t), "recent");
+    }
+    // 4. Pinned (when not collapsed)
+    for (const t of visiblePinnedThreads) {
+      recordVisualSlot(threadShellKey(t), undefined);
+    }
+    // 5. Middle active tier: Project folders / Custom categories / Base active rows
+    if (projectFolders !== null) {
+      for (const folder of projectFolders) {
+        for (const t of folder.threads) {
+          recordVisualSlot(threadShellKey(t), "folder");
+        }
+      }
+    } else if (stardustCustomCatsActive) {
+      for (const { categoryId, thread } of visibleCategoryEntries) {
+        recordVisualSlot(threadShellKey(thread), \`cat:\${categoryId}\`);
+      }
+    } else {
+      for (const t of activeThreads) {
+        recordVisualSlot(threadShellKey(t), undefined);
+      }
+    }
+    // 6. Snoozed shelf (visible rows)
+    for (const t of visibleSnoozedThreads) {
+      recordVisualSlot(threadShellKey(t), undefined);
+    }
+    // 7. Settled shelf (rendered rows)
+    for (const t of renderedSettledThreads) {
+      recordVisualSlot(threadShellKey(t), undefined);
+    }
+
+    // Deterministic primary slot priority for each visible threadKey:
+    // base visible row (\`pinned\`/\`working\`[unpinned]/\`active\`/\`snoozed\`/\`settled\`)
+    // -> visible \`folder\` -> visible expanded \`cat:*\` -> \`slot:working\`[pinned]
+    // -> visible expanded \`recent\` -> visible expanded \`pending\`
+    const primaryByKey = new Map<string, string>();
+    const assignPrimary = (threadKey: string, slotTag?: string) => {
+      if (primaryByKey.has(threadKey)) return;
+      const rowId = makeSidebarSlotId(slotTag, threadKey);
+      if (slotIds.has(rowId)) {
+        primaryByKey.set(threadKey, rowId);
+      }
+    };
+
+    for (const t of visiblePinnedThreads) assignPrimary(threadShellKey(t));
+    for (const t of visibleWorkingThreads) {
+      const k = threadShellKey(t);
+      if (!pinnedSet.has(k)) assignPrimary(k);
+    }
+    if (projectFolders === null && !stardustCustomCatsActive) {
+      for (const t of activeThreads) assignPrimary(threadShellKey(t));
+    }
+    for (const t of visibleSnoozedThreads) assignPrimary(threadShellKey(t));
+    for (const t of renderedSettledThreads) assignPrimary(threadShellKey(t));
+    if (projectFolders !== null) {
+      for (const folder of projectFolders) {
+        for (const t of folder.threads) assignPrimary(threadShellKey(t), "folder");
+      }
+    }
+    if (stardustCustomCatsActive) {
+      for (const { categoryId, thread } of visibleCategoryEntries) {
+        assignPrimary(threadShellKey(thread), \`cat:\${categoryId}\`);
+      }
+    }
+    for (const t of visibleWorkingThreads) {
+      const k = threadShellKey(t);
+      if (pinnedSet.has(k)) assignPrimary(k, "working");
+    }
+    for (const t of visibleRecentThreads) assignPrimary(threadShellKey(t), "recent");
+    for (const t of visiblePendingThreads) assignPrimary(threadShellKey(t), "pending");
+
+    // Contiguous section-scoped order for action sweeps on canonical base rows:
+    const sweepKeys: string[] = [];
+    const seenSweep = new Set<string>();
+    const pushSweep = (k: string) => {
+      if (!seenSweep.has(k)) {
+        seenSweep.add(k);
+        sweepKeys.push(k);
+      }
+    };
+    for (const t of visibleWorkingThreads) {
+      const k = threadShellKey(t);
+      if (!pinnedSet.has(k)) pushSweep(k);
+    }
+    for (const t of visiblePinnedThreads) pushSweep(threadShellKey(t));
+    if (projectFolders === null && !stardustCustomCatsActive) {
+      for (const t of activeThreads) pushSweep(threadShellKey(t));
+    }
+    for (const t of visibleSnoozedThreads) pushSweep(threadShellKey(t));
+    for (const t of renderedSettledThreads) pushSweep(threadShellKey(t));
+    for (const k of canonicalOrderedThreadKeys) pushSweep(k);
+
+    return {
+      visibleRowSlotIds: slotIds,
+      primaryRowIdByThreadKey: primaryByKey,
+      firstVisibleRowIdByThreadKey: firstRowIdByKey,
+      orderedThreadKeys: visualKeys,
+      sweepOrderedThreadKeys: sweepKeys,
+    };
+  })();`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      "  const orderedThreadKeysRef = useRef(orderedThreadKeys);\n  // Read changing maps/sets through refs so streamed events preserve row callbacks.",
+      "  const orderedThreadKeysRef = useRef(orderedThreadKeys);\n  const sweepOrderedThreadKeysRef = useRef(sweepOrderedThreadKeys);\n  // Read changing maps/sets through refs so streamed events preserve row callbacks.",
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `  const navigateToThread = (threadRef: ScopedThreadRef) => {
+    const navKey = scopedThreadKey(threadRef);
+    acknowledgeHeldCompletedThread(navKey);
+    useUiStateStore.getState().markThreadVisited(navKey, new Date().toISOString());`,
+      `  const navigateToThread = (
+    threadRef: ScopedThreadRef,
+    options?: { readonly fromSidebarCard?: boolean | undefined },
+  ) => {
+    const navKey = scopedThreadKey(threadRef);
+    acknowledgeHeldCompletedThread(navKey);
+    if (options?.fromSidebarCard !== false) {
+      const listedNavKey = scopedThreadKey(resolveListedAncestorThreadRef(threadRef, threads));
+      markSidebarCardClickNavigation(navKey);
+      if (listedNavKey !== navKey) {
+        markSidebarCardClickNavigation(listedNavKey);
+      }
+      routeReveal.observedKey = listedNavKey;
+      completeSidebarRouteReveal(routeReveal);
+    }
+    useUiStateStore.getState().markThreadVisited(navKey, new Date().toISOString());`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `    const query = threadSearch.query;
+    clearThreadSearch();
+    navigateToThread(ref);`,
+      `    const query = threadSearch.query;
+    clearThreadSearch();
+    void navigateToThread(ref, { fromSidebarCard: false });`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `    const nextThread = nextCardKey ? threadByKeyRef.current.get(nextCardKey) : null;
+    return nextThread
+      ? () => navigateToThread(scopeThreadRef(nextThread.environmentId, nextThread.id))`,
+      `    const nextThread = nextCardKey ? threadByKeyRef.current.get(nextCardKey) : null;
+    return nextThread
+      ? () =>
+          void navigateToThread(scopeThreadRef(nextThread.environmentId, nextThread.id), {
+            fromSidebarCard: false,
+          })`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `  // Folder rows only drag out to the composer; folders own their order, so nothing drops in the list.
+  const stardustCustomCatsDrag =
+    isAllProjectsSidebarMode &&
+    stardustCatSettings.enabled &&
+    stardustCatSettings.preset !== "project";
+  const disableListReorderDrag =
+    projectFolders !== null ||
+    stardustCustomCatsDrag ||
+    (!isSearchingThreads && isPinnedSectionCollapsed);`,
+      `  // Folder rows only drag out to the composer in official compact folder mode;
+  // in Stardust modes, \`置顶\`, \`待唤醒\` and \`已收尾\` remain draggable while subfolders/categories own \`active\`.
+  const stardustCustomCatsDrag =
+    isAllProjectsSidebarMode &&
+    stardustCatSettings.enabled &&
+    stardustCatSettings.preset !== "project";
+  const activeReplacedBySubfolders =
+    !boringSidebarEnabled && (projectFolders !== null || stardustCustomCatsDrag);
+  const disableListReorderDrag = boringSidebarEnabled;`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `  const finishThreadDrag = (started: boolean) => {
+    dragSensorRef.current = null;
+    contextDragKeyRef.current = null;
+    dragScrollRef.current = null;`,
+      `  const finishThreadDrag = (started: boolean) => {
+    dragSensorRef.current = null;
+    contextDragKeyRef.current = null;
+    isMirrorDragRef.current = false;
+    dragScrollRef.current = null;`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `  const moveThreadContextDrag = (point: { x: number; y: number }) => {
+    // Search results cannot reorder, so their context preview starts inside the list.
+    const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
+    setDragState((current) =>
+      current === null || current.contextDrag === contextDrag
+        ? current
+        : { ...current, contextDrag },
+    );
+    if (!contextDrag) {
+      endThreadContextDrag();
+      return false;
+    }`,
+      `  const moveThreadContextDrag = (point: { x: number; y: number }) => {
+    // Search results and mirror slots cannot reorder in place, so their context preview stays in contextDrag mode.
+    const outsideList = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
+    const contextDrag = isMirrorDragRef.current || outsideList;
+    setDragState((current) =>
+      current === null || current.contextDrag === contextDrag
+        ? current
+        : { ...current, contextDrag },
+    );
+    if (!outsideList) {
+      endThreadContextDrag();
+      return isMirrorDragRef.current;
+    }`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `  useLayoutEffect(() => {
+    projectGroupsRef.current = projectGroups;
+    orderedThreadKeysRef.current = orderedThreadKeys;`,
+      `  useLayoutEffect(() => {
+    projectGroupsRef.current = projectGroups;
+    orderedThreadKeysRef.current = orderedThreadKeys;
+    sweepOrderedThreadKeysRef.current = sweepOrderedThreadKeys;`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `        if (isSearchingThreads) {
+          clearThreadSearch();
+        }
+        void navigateToThread(scopeThreadRef(resolvedEnvId, threadId as ThreadId));`,
+      `        if (isSearchingThreads) {
+          clearThreadSearch();
+        }
+        void navigateToThread(scopeThreadRef(resolvedEnvId, threadId as ThreadId), {
+          fromSidebarCard: false,
+        });`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      "        sweptKeys = resolveSidebarSweepKeys(orderedThreadKeysRef.current, originKey, key, canApply);",
+      `        sweptKeys = resolveSidebarSweepKeys(
+          sweepOrderedThreadKeysRef.current,
+          originKey,
+          key,
+          canApply,
+        );`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `    if (rawActiveId !== activeKey) {
+      return;
+    }
+    const activeSection = sectionByThreadKey.get(activeKey);`,
+      `    if (rawActiveId !== activeKey) {
+      isMirrorDragRef.current = true;
+      setDragState({
+        activeKey,
+        activeSection: sectionByThreadKey.get(activeKey) ?? "working",
+        targetSection: null,
+        contextDrag: true,
+        occurredAt: new Date().toISOString(),
+        activationY: null,
+      });
+      return;
+    }
+    isMirrorDragRef.current = false;
+    const activeSection = sectionByThreadKey.get(activeKey);`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      "        header.getBoundingClientRect().top - listRect.top + SIDEBAR_DRAG_LABEL_HEIGHT * scale;",
+      `        header.getBoundingClientRect().top -
+        listRect.top +
+        (activeReplacedBySubfolders ? 0 : SIDEBAR_DRAG_LABEL_HEIGHT * scale);`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `    if (
+      !hasProjectFolders &&
+      pinnedThreads.length +
+        activeThreads.length +`,
+      `    if (
+      !hasProjectFolders &&
+      pinnedThreads.length +
+        subfolderThreads.length +
+        activeThreads.length +`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `    items.push({ kind: "marker", marker: "pinned-header" });
+    const pinnedRows = rowsOf(pinnedThreads, "pinned");
+    items.push(...pinnedRows);
+    items.push({ kind: "marker", marker: "pinned-divider" });
+    const activeRows = rowsOf(activeThreads, "active");
+    items.push({ kind: "marker", marker: "active-placeholder" });
+    items.push(...activeRows);`,
+      `    items.push({ kind: "marker", marker: "pinned-header" });
+    if (!hidePinnedRows) {
+      items.push(...rowsOf(pinnedThreads, "pinned"));
+    }
+    items.push({ kind: "marker", marker: "pinned-divider" });
+    items.push({ kind: "marker", marker: "active-placeholder" });
+    if (!activeReplacedBySubfolders) {
+      items.push(...rowsOf(activeThreads, "active"));
+    }`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `  useEffect(() => {
+    if (
+      dragState !== null &&
+      !sidebarListItems.some((item) => item.kind === "thread" && item.key === dragState.activeKey)
+    ) {
+      cancelThreadDrag();
+    }
+  }, [cancelThreadDrag, dragState, sidebarListItems]);`,
+      `  useEffect(() => {
+    if (
+      dragState !== null &&
+      (isMirrorDragRef.current
+        ? !threadByKey.has(dragState.activeKey)
+        : !sidebarListItems.some(
+            (item) => item.kind === "thread" && item.key === dragState.activeKey,
+          ))
+    ) {
+      cancelThreadDrag();
+    }
+  }, [cancelThreadDrag, dragState, sidebarListItems, threadByKey]);`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `  const sidebarSortingStrategy = createSidebarSortingStrategy({
+    items: sidebarListItems,
+    enabled: !isContextDrag,
+    boundaryLabelHeight: SIDEBAR_DRAG_LABEL_HEIGHT,
+    settledOrder: draggedSettledOrder,
+    ...(draggedActiveOrder === undefined ? {} : { activeOrder: draggedActiveOrder }),
+    settledExpanded: settledShelfExpanded,
+    settledVisibleCount,
+    routeThreadKey: routeRowThreadKey,
+    snoozedThreadCount: snoozedThreads.length,
+  });`,
+      `  const sidebarSortingStrategy = (() => {
+    if (isContextDrag) {
+      return createSidebarSortingStrategy({
+        items: sidebarListItems,
+        enabled: false,
+        settledOrder: draggedSettledOrder,
+        settledExpanded: settledShelfExpanded,
+      });
+    }
+    const pinnedHeaderIndex = sidebarListItems.findIndex(
+      (item) => item.kind === "marker" && item.marker === "pinned-header",
+    );
+    const subItems =
+      pinnedHeaderIndex > 0 ? sidebarListItems.slice(pinnedHeaderIndex) : sidebarListItems;
+    const innerStrategy = createSidebarSortingStrategy({
+      items: subItems,
+      enabled: true,
+      boundaryLabelHeight: activeReplacedBySubfolders ? 0 : SIDEBAR_DRAG_LABEL_HEIGHT,
+      settledOrder: draggedSettledOrder,
+      ...(draggedActiveOrder === undefined ? {} : { activeOrder: draggedActiveOrder }),
+      settledExpanded: settledShelfExpanded,
+      settledVisibleCount,
+      routeThreadKey: routeRowThreadKey,
+      snoozedThreadCount: snoozedThreads.length,
+    });
+    if (pinnedHeaderIndex <= 0) return innerStrategy;
+    const stationary = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
+    let cachedParentRects: Parameters<typeof innerStrategy>[0]["rects"] | null = null;
+    let cachedSlicedRects: Parameters<typeof innerStrategy>[0]["rects"] | null = null;
+    return (args: Parameters<typeof innerStrategy>[0]) => {
+      if (args.index < pinnedHeaderIndex || args.activeIndex < pinnedHeaderIndex) {
+        return stationary;
+      }
+      if (cachedParentRects !== args.rects || cachedSlicedRects === null) {
+        cachedParentRects = args.rects;
+        cachedSlicedRects = args.rects.slice(pinnedHeaderIndex);
+      }
+      return innerStrategy({
+        ...args,
+        rects: cachedSlicedRects,
+        activeIndex: args.activeIndex - pinnedHeaderIndex,
+        overIndex: args.overIndex >= pinnedHeaderIndex ? args.overIndex - pinnedHeaderIndex : -1,
+        index: args.index - pinnedHeaderIndex,
+      });
+    };
+  })();`,
+      sb21Rel,
+    );
+    sb21Src = replaceExactCount(
+      sb21Src,
+      "activeTimeOrdered: workingShelfEnabled,",
+      "activeTimeOrdered: workingShelfEnabled || activeReplacedBySubfolders,",
+      2,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      '<SparklesIcon className="size-3.5 text-amber-400" />',
+      '<SparklesIcon className="size-3.5 text-amber-600 dark:text-amber-400" />',
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `        if (targetDraftId !== undefined) navigateToDraft(targetDraftId);
+        else if (targetThread)
+          navigateToThread(scopeThreadRef(targetThread.environmentId, targetThread.id));`,
+      `        if (targetDraftId !== undefined) navigateToDraft(targetDraftId);
+        else if (targetThread)
+          void navigateToThread(scopeThreadRef(targetThread.environmentId, targetThread.id), {
+            fromSidebarCard: false,
+          });`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `                    const from = isContextDrag ? null : (dragState?.activeSection ?? null);
+                    const isAllProjectsWorkbench = projectScopeKeys.length === 0 && !isSearchingThreads;
+                    const hidePinnedRows = !isSearchingThreads && isPinnedSectionCollapsed;
+                    const stardustCustomCatsActive =
+                      isAllProjectsWorkbench &&
+                      stardustCatSettings.enabled &&
+                      stardustCatSettings.preset !== "project" &&
+                      projectFolders === null;
+                    const pinnedKeySet = new Set(pinnedKeys);
+                    const activeKeySet = new Set(activeKeys);
+                    const visibleWorkingKeySet = new Set(visibleWorkingThreads.map(threadShellKey));
+                    const visibleSnoozedKeySet = new Set(visibleSnoozedThreads.map(threadShellKey));
+                    const renderedSettledKeySet = new Set(renderedSettledThreads.map(threadShellKey));
+                    const visibleFolderKeySet =
+                      projectFolders === null
+                        ? null
+                        : new Set(projectFolders.flatMap((folder) => folder.threads.map(threadShellKey)));
+                    const subfolderKeySet = new Set(subfolderThreads.map(threadShellKey));`,
+      `                    const from = isContextDrag ? null : (dragState?.activeSection ?? null);
+                    const isAllProjectsWorkbench = isAllProjectsSidebarMode;
+                    const effectiveRenamingSlotId =
+                      renamingRowSlotId !== null && visibleRowSlotIds.has(renamingRowSlotId)
+                        ? renamingRowSlotId
+                        : null;`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `                      const hasVisibleBaseRow =
+                        (!hidePinnedRows && pinnedKeySet.has(threadKey)) ||
+                        (!pinnedKeySet.has(threadKey) && visibleWorkingKeySet.has(threadKey)) ||
+                        (projectFolders === null &&
+                          !stardustCustomCatsActive &&
+                          activeKeySet.has(threadKey)) ||
+                        visibleSnoozedKeySet.has(threadKey) ||
+                        renderedSettledKeySet.has(threadKey);
+                      const isPrimaryRow = hasVisibleBaseRow
+                        ? !isMirrorSlot
+                        : visibleFolderKeySet !== null && visibleFolderKeySet.has(threadKey)
+                          ? slotTag === "folder"
+                          : stardustCustomCatsActive && subfolderKeySet.has(threadKey)
+                            ? Boolean(slotTag?.startsWith("cat"))
+                            : hidePinnedRows &&
+                                pinnedKeySet.has(threadKey) &&
+                                visibleWorkingKeySet.has(threadKey)
+                              ? slotTag === "working"
+                              : !isRecentSectionCollapsed && isAllProjectsWorkbench
+                                ? slotTag === "recent"
+                                : slotTag === "pending";
+                      const isThisRowRenaming =
+                        renamingThreadKey === threadKey &&
+                        (renamingRowSlotId !== null ? renamingRowSlotId === rowId : isPrimaryRow);`,
+      `                      const isPrimaryRow = primaryRowIdByThreadKey.get(threadKey) === rowId;
+                      const isFirstVisibleRow =
+                        firstVisibleRowIdByThreadKey.get(threadKey) === rowId;
+                      const isThisRowRenaming =
+                        renamingThreadKey === threadKey &&
+                        (effectiveRenamingSlotId !== null
+                          ? effectiveRenamingSlotId === rowId
+                          : isPrimaryRow);`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `                          sortableId={rowId}
+                          rowSlotId={isMirrorSlot ? rowId : undefined}
+                          contextDrag={isContextDrag || isMirrorSlot}`,
+      `                          sortableId={rowId}
+                          rowSlotId={isMirrorSlot ? rowId : undefined}
+                          isPrimarySlot={isPrimaryRow}
+                          contextDrag={isContextDrag || isMirrorSlot}`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `                          revealRef={
+                            isPrimaryRow && routeRowThreadKey === threadKey
+                              ? revealActiveRow
+                              : undefined
+                          }
+                          isRouteThread={routeThreadKey === threadKey}
+                          readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
+                          jumpLabel={
+                            isPrimaryRow && showJumpHints
+                              ? (jumpLabelByKey.get(threadKey) ?? null)
+                              : null
+                          }`,
+      `                          revealRef={
+                            isPrimaryRow &&
+                            routeRowThreadKey === threadKey &&
+                            !wasRecentSidebarCardClick(threadKey)
+                              ? revealActiveRow
+                              : undefined
+                          }
+                          isRouteThread={routeThreadKey === threadKey}
+                          readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
+                          jumpLabel={
+                            isFirstVisibleRow && showJumpHints
+                              ? (jumpLabelByKey.get(threadKey) ?? null)
+                              : null
+                          }`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `                          onContextMenu={handleThreadContextMenu}
+                          onSettle={attemptSettle}
+                          onActionSweepStart={startActionSweep}`,
+      `                          onContextMenu={handleThreadContextMenu}
+                          onSettle={attemptSettle}
+                          onActionSweepStart={isMirrorSlot ? undefined : startActionSweep}`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `                      if (projectFolders !== null && item.marker === "active-placeholder") {
+                        for (const folder of projectFolders) {`,
+      `                      if (projectFolders !== null && item.marker === "active-placeholder") {
+                        items.push(
+                          <SidebarSectionPlaceholder
+                            key="active-placeholder"
+                            marker="active-placeholder"
+                            label={gt("Active", { $context: "sidebar section" })}
+                            showHint={false}
+                            isDropTarget={dragTargetSection === "active"}
+                          />,
+                        );
+                        for (const folder of projectFolders) {`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `                              <StardustAllProjectsPinnedHeader
+                                key="t3m-pinned-header"
+                                pinnedThreads={pinnedThreads}
+                                routeRowThreadKey={routeRowThreadKey}
+                              />,`,
+      `                              <StardustAllProjectsPinnedHeader
+                                key="t3m-pinned-header"
+                                pinnedThreads={pinnedThreads}
+                                routeRowThreadKey={routeRowThreadKey}
+                                scopeMode={isAllProjectsWorkbench ? "all" : "scoped"}
+                              />,`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `                            <SidebarDragBoundary
+                              key="pinned-header"
+                              marker="pinned-header"
+                              label={gt("Pinned", { $context: "sidebar section" })}
+                              visible={from !== null}
+                              isDropTarget={dragTargetSection === "pinned"}
+                            />,`,
+      `                            <SidebarDragBoundary
+                              key="pinned-header"
+                              marker="pinned-header"
+                              label={gt("Pinned", { $context: "sidebar section" })}
+                              visible={
+                                from !== null &&
+                                (!activeReplacedBySubfolders || pinnedThreads.length === 0)
+                              }
+                              isDropTarget={dragTargetSection === "pinned"}
+                            />,`,
+      sb21Rel,
+    );
+    sb21Src = replaceExact(
+      sb21Src,
+      `                        case "active-placeholder":
+                          if (stardustCustomCatsActive) {
+                            items.push(
+                              <StardustAllProjectsCategories
+                                key="t3m-categories-workbench"
+                                activeThreads={subfolderThreads}
+                                workingThreads={workingThreads}
+                                routeRowThreadKey={routeRowThreadKey}
+                                projectDisplayNameByKey={projectDisplayNameByKey}
+                                renderThreadRow={(t, catId) =>
+                                  renderThreadRow(
+                                    t,
+                                    "active",
+                                    undefined,
+                                    catId ? \`cat:\${catId}\` : "cat",
+                                  )
+                                }
+                              />,
+                            );
+                          }
+                          items.push(
+                            <SidebarSectionPlaceholder
+                              key="active-placeholder"
+                              marker="active-placeholder"
+                              label={gt("Active", { $context: "sidebar section" })}
+                              showHint={
+                                from !== null &&
+                                (activeThreads.length === 0 ||
+                                  (from === "active" &&
+                                    activeThreads.length === 1 &&
+                                    dragTargetSection !== null &&
+                                    dragTargetSection !== "active"))
+                              }
+                              isDropTarget={dragTargetSection === "active"}
+                            />,
+                          );
+                          break;`,
+      `                        case "active-placeholder":
+                          items.push(
+                            <SidebarSectionPlaceholder
+                              key="active-placeholder"
+                              marker="active-placeholder"
+                              label={gt("Active", { $context: "sidebar section" })}
+                              showHint={
+                                !activeReplacedBySubfolders &&
+                                from !== null &&
+                                (activeThreads.length === 0 ||
+                                  (from === "active" &&
+                                    activeThreads.length === 1 &&
+                                    dragTargetSection !== null &&
+                                    dragTargetSection !== "active"))
+                              }
+                              isDropTarget={dragTargetSection === "active"}
+                            />,
+                          );
+                          if (stardustCustomCatsActive) {
+                            items.push(
+                              <StardustAllProjectsCategories
+                                key="t3m-categories-workbench"
+                                activeThreads={subfolderThreads}
+                                workingThreads={workingThreads}
+                                routeRowThreadKey={routeRowThreadKey}
+                                projectDisplayNameByKey={projectDisplayNameByKey}
+                                renderThreadRow={(t, catId) =>
+                                  renderThreadRow(
+                                    t,
+                                    "active",
+                                    undefined,
+                                    catId ? \`cat:\${catId}\` : "cat",
+                                  )
+                                }
+                              />,
+                            );
+                          }
+                          break;`,
+      sb21Rel,
+    );
+    writeText(sb21Rel, sb21Src);
+  }
+  assertIncludes(sb21Src, "primaryRowIdByThreadKey", sb21Rel);
+  assertIncludes(sb21Src, "const disableListReorderDrag = boringSidebarEnabled;", sb21Rel);
+  assertIncludes(sb21Src, "onActionSweepStart={isMirrorSlot ? undefined : startActionSweep}", sb21Rel);
+  assertIncludes(sb21Src, 'scopeMode={isAllProjectsWorkbench ? "all" : "scoped"}', sb21Rel);
 }
 
 console.log(

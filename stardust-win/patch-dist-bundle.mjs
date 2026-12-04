@@ -178,9 +178,12 @@ function buildInjectedHeadBlock(defaultLang = "zh") {
   opacity: 0.62;
   font-size: 9.5px;
 }
-.t3-q-ok { color: #10b981; }
-.t3-q-warn { color: #f59e0b; }
-.t3-q-danger { color: #ef4444; }
+.t3-q-ok { color: #047857; }
+.t3-q-warn { color: #b45309; }
+.t3-q-danger { color: #dc2626; }
+.dark .t3-q-ok { color: #10b981; }
+.dark .t3-q-warn { color: #f59e0b; }
+.dark .t3-q-danger { color: #ef4444; }
 .t3-q-dot-ok { background: #10b981; }
 .t3-q-dot-warn { background: #f59e0b; }
 .t3-q-dot-danger { background: #ef4444; }
@@ -199,16 +202,31 @@ function buildInjectedHeadBlock(defaultLang = "zh") {
   border: 1px solid transparent;
 }
 .t3-mp-quota-ok {
+  color: #047857;
+  background: color-mix(in oklab, #10b981 16%, transparent);
+  border-color: color-mix(in oklab, #059669 38%, transparent);
+}
+.t3-mp-quota-warn {
+  color: #b45309;
+  background: color-mix(in oklab, #f59e0b 18%, transparent);
+  border-color: color-mix(in oklab, #d97706 40%, transparent);
+}
+.t3-mp-quota-danger {
+  color: #dc2626;
+  background: color-mix(in oklab, #ef4444 16%, transparent);
+  border-color: color-mix(in oklab, #dc2626 42%, transparent);
+}
+.dark .t3-mp-quota-ok {
   color: #10b981;
   background: color-mix(in oklab, #10b981 18%, transparent);
   border-color: color-mix(in oklab, #10b981 42%, transparent);
 }
-.t3-mp-quota-warn {
+.dark .t3-mp-quota-warn {
   color: #f59e0b;
   background: color-mix(in oklab, #f59e0b 20%, transparent);
   border-color: color-mix(in oklab, #f59e0b 45%, transparent);
 }
-.t3-mp-quota-danger {
+.dark .t3-mp-quota-danger {
   color: #ef4444;
   background: color-mix(in oklab, #ef4444 20%, transparent);
   border-color: color-mix(in oklab, #ef4444 48%, transparent);
@@ -256,16 +274,31 @@ function buildInjectedHeadBlock(defaultLang = "zh") {
   text-overflow: ellipsis;
 }
 .t3-burn-ok {
+  color: #047857;
+  background: color-mix(in oklab, #10b981 14%, transparent);
+  border-color: color-mix(in oklab, #059669 30%, transparent);
+}
+.t3-burn-warn {
+  color: #b45309;
+  background: color-mix(in oklab, #f59e0b 15%, transparent);
+  border-color: color-mix(in oklab, #d97706 34%, transparent);
+}
+.t3-burn-danger {
+  color: #dc2626;
+  background: color-mix(in oklab, #ef4444 15%, transparent);
+  border-color: color-mix(in oklab, #dc2626 38%, transparent);
+}
+.dark .t3-burn-ok {
   color: #10b981;
   background: color-mix(in oklab, #10b981 14%, transparent);
   border-color: color-mix(in oklab, #10b981 30%, transparent);
 }
-.t3-burn-warn {
+.dark .t3-burn-warn {
   color: #f59e0b;
   background: color-mix(in oklab, #f59e0b 15%, transparent);
   border-color: color-mix(in oklab, #f59e0b 34%, transparent);
 }
-.t3-burn-danger {
+.dark .t3-burn-danger {
   color: #ef4444;
   background: color-mix(in oklab, #ef4444 16%, transparent);
   border-color: color-mix(in oklab, #ef4444 38%, transparent);
@@ -1125,6 +1158,264 @@ var ${expVar}=__T3UsageRootWrapper;export{${expVar} as component};`,
   return out;
 }
 
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  "return",
+  "case",
+  "throw",
+  "typeof",
+  "void",
+  "delete",
+  "in",
+  "instanceof",
+  "new",
+  "yield",
+  "await",
+  "of",
+  "else",
+  "do",
+]);
+const CONTROL_PAREN_KEYWORDS = new Set(["if", "while", "for", "with", "catch"]);
+
+function findBalancedGroupEnd(str, openIdx, openChar = "{", closeChar = "}") {
+  if (openIdx < 0 || openIdx >= str.length || str[openIdx] !== openChar) return -1;
+  let depth = 0;
+  let i = openIdx;
+  const len = str.length;
+  let prevAllowsRegex = true;
+  let prevWasDot = false;
+  let pendingControlParen = false;
+
+  while (i < len) {
+    const ch = str[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === "/" && str[i + 1] === "/") {
+      i += 2;
+      while (i < len && str[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && str[i + 1] === "*") {
+      const closeComment = str.indexOf("*/", i + 2);
+      if (closeComment < 0) return -1;
+      i = closeComment + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      i++;
+      while (i < len && str[i] !== quote) {
+        if (str[i] === "\\") i++;
+        i++;
+      }
+      i++;
+      prevAllowsRegex = false;
+      prevWasDot = false;
+      pendingControlParen = false;
+      continue;
+    }
+    if (ch === "`") {
+      i++;
+      while (i < len && str[i] !== "`") {
+        if (str[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (str[i] === "$" && str[i + 1] === "{") {
+          const tplEnd = findBalancedGroupEnd(str, i + 1, "{", "}");
+          if (tplEnd < 0) return -1;
+          i = tplEnd + 1;
+          continue;
+        }
+        i++;
+      }
+      i++;
+      prevAllowsRegex = false;
+      prevWasDot = false;
+      pendingControlParen = false;
+      continue;
+    }
+    if (ch === "/" && prevAllowsRegex) {
+      i++;
+      let inClass = false;
+      while (i < len) {
+        const rc = str[i];
+        if (rc === "\\") {
+          i += 2;
+          continue;
+        }
+        if (rc === "[") inClass = true;
+        else if (rc === "]") inClass = false;
+        else if (rc === "/" && !inClass) {
+          i++;
+          while (i < len && /[A-Za-z]/.test(str[i])) i++;
+          break;
+        }
+        i++;
+      }
+      prevAllowsRegex = false;
+      prevWasDot = false;
+      pendingControlParen = false;
+      continue;
+    }
+    if (ch === "(" && pendingControlParen && openChar !== "(") {
+      const condClose = findBalancedGroupEnd(str, i, "(", ")");
+      if (condClose < 0) return -1;
+      i = condClose + 1;
+      prevAllowsRegex = true;
+      prevWasDot = false;
+      pendingControlParen = false;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      const start = i;
+      i++;
+      while (i < len && /[A-Za-z0-9_$]/.test(str[i])) i++;
+      const word = str.slice(start, i);
+      pendingControlParen = !prevWasDot && CONTROL_PAREN_KEYWORDS.has(word);
+      prevAllowsRegex = !prevWasDot && REGEX_PRECEDING_KEYWORDS.has(word);
+      prevWasDot = false;
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      i++;
+      while (i < len && /[0-9A-Za-z._]/.test(str[i])) i++;
+      prevAllowsRegex = false;
+      prevWasDot = false;
+      pendingControlParen = false;
+      continue;
+    }
+    if (ch === openChar) {
+      depth++;
+      prevAllowsRegex = true;
+      prevWasDot = false;
+      pendingControlParen = false;
+      i++;
+      continue;
+    }
+    if (ch === closeChar) {
+      depth--;
+      if (depth === 0) return i;
+      prevAllowsRegex = false;
+      prevWasDot = false;
+      pendingControlParen = false;
+      i++;
+      continue;
+    }
+    if ((ch === "+" && str[i + 1] === "+") || (ch === "-" && str[i + 1] === "-")) {
+      prevAllowsRegex = false;
+      prevWasDot = false;
+      pendingControlParen = false;
+      i += 2;
+      continue;
+    }
+    prevWasDot = ch === ".";
+    pendingControlParen = false;
+    prevAllowsRegex = "({[=:,;!&|?+-*/%~^<>".includes(ch);
+    i++;
+  }
+  return -1;
+}
+
+function stripNamedFunctionDecl(code, fnName) {
+  const needle = `function ${fnName}(`;
+  let out = code;
+  let searchFrom = 0;
+  while (true) {
+    const idx = out.indexOf(needle, searchFrom);
+    if (idx < 0) break;
+    const parenOpen = idx + `function ${fnName}`.length;
+    const parenClose = findBalancedGroupEnd(out, parenOpen, "(", ")");
+    if (parenClose < 0) {
+      searchFrom = idx + needle.length;
+      continue;
+    }
+    let braceOpen = parenClose + 1;
+    while (braceOpen < out.length && /\s/.test(out[braceOpen])) braceOpen++;
+    const braceClose = findBalancedGroupEnd(out, braceOpen, "{", "}");
+    if (braceClose < 0) {
+      searchFrom = idx + needle.length;
+      continue;
+    }
+    const cutStart = idx > 0 && out[idx - 1] === "\n" ? idx - 1 : idx;
+    const cutEnd = braceClose + 1 < out.length && out[braceClose + 1] === "\n" ? braceClose + 2 : braceClose + 1;
+    out = out.slice(0, cutStart) + (cutStart > 0 && cutEnd < out.length ? "\n" : "") + out.slice(cutEnd);
+    searchFrom = cutStart;
+  }
+  return out;
+}
+
+function upsertMarkedHelperBlock(code, startMarker, endMarker, helperBody, legacyFnNames = []) {
+  const wrapped = `${startMarker}\n${helperBody}\n${endMarker}`;
+  const startIdx = code.indexOf(startMarker);
+  if (startIdx >= 0) {
+    const endIdx = code.indexOf(endMarker, startIdx);
+    if (endIdx < 0) {
+      throw new Error(
+        `[patch-dist-bundle] Corrupted helper boundary: found ${startMarker} without matching ${endMarker}.`,
+      );
+    }
+    return code.slice(0, startIdx) + wrapped + code.slice(endIdx + endMarker.length);
+  }
+  let cleaned = code;
+  for (const fnName of legacyFnNames) {
+    cleaned = stripNamedFunctionDecl(cleaned, fnName);
+  }
+  const sourceMapMatch = cleaned.match(/\n\/\/# sourceMappingURL=[^\n]*\s*$/);
+  if (sourceMapMatch && sourceMapMatch.index != null) {
+    return (
+      cleaned.slice(0, sourceMapMatch.index).replace(/\s+$/, "") +
+      `\n${wrapped}` +
+      cleaned.slice(sourceMapMatch.index)
+    );
+  }
+  return cleaned.replace(/\s+$/, "") + `\n${wrapped}\n`;
+}
+
+function injectProviderMiniIcons(src) {
+  const anchorRe = /"data-provider-accent-color":([A-Za-z0-9_$]+)\.accentColor/g;
+  const edits = [];
+  let match;
+  while ((match = anchorRe.exec(src)) !== null) {
+    const entryVar = match[1];
+    const escapedEntry = entryVar.replace(/\$/g, "\\$");
+    const windowSlice = src.slice(match.index, match.index + 1800);
+    const childHeadRe = new RegExp(
+      `children:\\(0,([A-Za-z0-9_$]+)\\.jsx\\)\\(([A-Za-z0-9_$]+),\\{driverKind:${escapedEntry}\\.driverKind,`,
+    );
+    const headMatch = windowSlice.match(childHeadRe);
+    if (!headMatch || headMatch.index == null) continue;
+    const jNs = headMatch[1];
+    const iconComp = headMatch[2];
+    const childStartIdx = match.index + headMatch.index;
+    const propsOpenIdx = childStartIdx + headMatch[0].indexOf("{driverKind:");
+    const propsCloseIdx = findBalancedGroupEnd(src, propsOpenIdx, "{", "}");
+    if (propsCloseIdx < 0 || src[propsCloseIdx + 1] !== ")") continue;
+    const iconProps = src.slice(propsOpenIdx, propsCloseIdx + 1);
+    const childEndIdx = propsCloseIdx + 2;
+    const replacement =
+      `children:(0,${jNs}.jsxs)(${jNs}.Fragment,{children:[` +
+      `(0,${jNs}.jsx)(${iconComp},${iconProps}),` +
+      `(0,${jNs}.jsx)(__T3MpProviderMini,{entry:${entryVar}})]})`;
+    edits.push({ start: childStartIdx, end: childEndIdx, replacement });
+  }
+  if (edits.length === 0) {
+    throw new Error(
+      "[patch-dist-bundle] patchModelPickerBundle: 0 matches for ProviderInstanceIcon (__T3MpProviderMini) injection.",
+    );
+  }
+  let out = src;
+  for (let i = edits.length - 1; i >= 0; i--) {
+    const ed = edits[i];
+    out = out.slice(0, ed.start) + ed.replacement + out.slice(ed.end);
+  }
+  return out;
+}
+
+const MP_HELPERS_START = "/*__T3_MP_HELPERS_START__*/";
+const MP_HELPERS_END = "/*__T3_MP_HELPERS_END__*/";
+
 function patchModelPickerBundle(src) {
   let out = src;
 
@@ -1135,68 +1426,68 @@ function patchModelPickerBundle(src) {
   const jsxMatch = out.match(
     /\(0,([A-Za-z0-9_$]+)\.jsxs\)\([\x60"']div[\x60"'],\{className:[\x60"']flex shrink-0 items-center gap-1\.5[\x60"'],children:\[/,
   );
-  if (!reactMatch || !jsxMatch || !entriesMatch) return out;
+  if (!reactMatch || !jsxMatch || !entriesMatch) {
+    throw new Error(
+      `[patch-dist-bundle] patchModelPickerBundle failed to locate core identifiers (entries=${Boolean(entriesMatch)}, react=${Boolean(reactMatch)}, jsx=${Boolean(jsxMatch)}).`,
+    );
+  }
 
   const entriesVar = entriesMatch[1];
   const reactNs = reactMatch[1];
   const jsxNs = jsxMatch[1];
 
   if (!out.includes("quotaEntry:")) {
+    let quotaPropCount = 0;
     out = out.replace(
       /(\(0,[A-Za-z0-9_$]+\.jsx\)\([A-Za-z0-9_$]+,\{index:[A-Za-z0-9_$]+,slug:([A-Za-z0-9_$]+)\.slug,name:\2\.name,subProvider:\2\.subProvider,instanceId:\2\.instanceId,)/,
-      "$1quotaEntry:" + entriesVar + "?.find(__x=>__x.instanceId===$2.instanceId)??null,",
+      (_, prefix, itemVar) => {
+        quotaPropCount++;
+        return `${prefix}quotaEntry:${entriesVar}?.find(__x=>__x.instanceId===${itemVar}.instanceId)??null,`;
+      },
     );
+    if (quotaPropCount === 0) {
+      throw new Error(
+        "[patch-dist-bundle] patchModelPickerBundle: 0 matches for ModelListRow quotaEntry prop injection.",
+      );
+    }
   }
 
   if (!out.includes("(__T3MpQuotaBadge,")) {
+    let badgeCount = 0;
     out = out.replace(
       /let ([A-Za-z0-9_$]+);([A-Za-z0-9_$]+)\[(\d+)\]!==([A-Za-z0-9_$]+)\|\|\2\[(\d+)\]!==([A-Za-z0-9_$]+)\?\(\1=\(0,([A-Za-z0-9_$]+)\.jsxs\)\([\x60"']div[\x60"'],\{className:[\x60"']flex shrink-0 items-center gap-1\.5[\x60"'],children:\[\4,\6\]\}\),\2\[\3\]=\4,\2\[\5\]=\6,\2\[(\d+)\]=\1\):\1=\2\[\8\];/,
-      (_, teV, _tM, _s1, rV, _s2, zV, jNs) =>
-        "let " +
-        teV +
-        ";" +
-        teV +
-        "=(0," +
-        jNs +
-        '.jsxs)("div",{className:"flex shrink-0 items-center gap-1.5",children:[(0,' +
-        jNs +
-        ".jsx)(__T3MpQuotaBadge,{entry:e.quotaEntry,modelSlug:e.slug})," +
-        rV +
-        "," +
-        zV +
-        "]});",
+      (_, teV, _tM, _s1, rV, _s2, zV, jNs) => {
+        badgeCount++;
+        return (
+          "let " +
+          teV +
+          ";" +
+          teV +
+          "=(0," +
+          jNs +
+          '.jsxs)("div",{className:"flex shrink-0 items-center gap-1.5",children:[(0,' +
+          jNs +
+          ".jsx)(__T3MpQuotaBadge,{entry:e.quotaEntry,modelSlug:e.slug})," +
+          rV +
+          "," +
+          zV +
+          "]});"
+        );
+      },
     );
+    if (badgeCount === 0) {
+      throw new Error(
+        "[patch-dist-bundle] patchModelPickerBundle: 0 matches for __T3MpQuotaBadge row injection.",
+      );
+    }
   }
 
   if (!out.includes("(__T3MpProviderMini,")) {
-    out = out.replace(
-      /(?:let |,)([A-Za-z0-9_$]+)=([A-Za-z0-9_$]+)\?([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+)(?:,[A-Za-z0-9_$]+)*\):([A-Za-z0-9_$]+)\?[A-Za-z0-9_$]+\.getDisabledInstanceTooltip\?\.\(\4\)\?\?\4\.displayName:\4\.displayName,([A-Za-z0-9_$]+)=\(0,([A-Za-z0-9_$]+)\.jsx\)\(([A-Za-z0-9_$]+),\{[\s\S]{0,1200}?children:\(0,\7\.jsx\)\(([A-Za-z0-9_$]+),(\{driverKind:\4\.driverKind,(?:[^{}]|\{[^{}]*\})*\})\)\}\)/g,
-      (full, _pVar, _nVar, _weFn, tVar, _iVar, _mVar, jNs, _btnComp, iconComp, iconProps) => {
-        const origTail = "children:(0," + jNs + ".jsx)(" + iconComp + "," + iconProps + ")})";
-        const nextTail =
-          "children:(0," +
-          jNs +
-          ".jsxs)(" +
-          jNs +
-          ".Fragment,{children:[(0," +
-          jNs +
-          ".jsx)(" +
-          iconComp +
-          "," +
-          iconProps +
-          "),(0," +
-          jNs +
-          ".jsx)(__T3MpProviderMini,{entry:" +
-          tVar +
-          "})]})})";
-        return full.endsWith(origTail) ? full.slice(0, -origTail.length) + nextTail : full;
-      },
-    );
+    out = injectProviderMiniIcons(out);
   }
 
-  out = out.replace(/\n?function __T3MpQuotaBadge\([\s\S]*$/, "");
-  out +=
-    "\nfunction __T3MpQuotaBadge({entry,modelSlug}){const[,setTick]=(0," +
+  const mpHelpersBody =
+    "function __T3MpQuotaBadge({entry,modelSlug}){const[,setTick]=(0," +
     reactNs +
     ".useState)(0);(0," +
     reactNs +
@@ -1204,7 +1495,12 @@ function patchModelPickerBundle(src) {
     jsxNs +
     '.jsx)("span",{className:"t3-mp-quota-badge t3-mp-quota-"+q.tone,"data-quota-ui-managed":"true",title:q.tooltip,children:(zh?"剩 ":"")+q.remaining+"%"})}\nfunction __T3MpProviderMini({entry}){const q=globalThis.__t3QuotaUi?.getProviderQuota?.(entry,null,Date.now());if(!q)return null;return(0,' +
     jsxNs +
-    '.jsx)("span",{className:"t3-mp-provider-pill t3-q-"+q.tone,"data-quota-ui-managed":"true",title:q.tooltip,children:q.remaining})}\n';
+    '.jsx)("span",{className:"t3-mp-provider-pill t3-q-"+q.tone,"data-quota-ui-managed":"true",title:q.tooltip,children:q.remaining})}';
+
+  out = upsertMarkedHelperBlock(out, MP_HELPERS_START, MP_HELPERS_END, mpHelpersBody, [
+    "__T3MpQuotaBadge",
+    "__T3MpProviderMini",
+  ]);
   return out;
 }
 
@@ -1217,7 +1513,9 @@ function patchChatBundle(src) {
     /(\(0,([A-Za-z0-9_$]+)\.jsx\)\(([A-Za-z0-9_$]+),\{activeThreadEnvironmentId:[A-Za-z0-9_$]+\.environmentId,activeThreadId:[A-Za-z0-9_$]+\.id,[\s\S]{0,520}?rightPanelOpen:([A-Za-z0-9_$]+),[\s\S]{0,220}?\}\))(?:\s*,\s*\(0,[A-Za-z0-9_$]+\.jsx\)\(__T3TopbarQuotaPills,\{[^\n]*?\}\))?\s*\]\}\)/,
   );
   if (!reactMatch || !topbarCallMatch) {
-    return out;
+    throw new Error(
+      "[patch-dist-bundle] patchChatBundle: failed to locate ChatHeader or React memo anchor for __T3TopbarQuotaPills.",
+    );
   }
 
   const reactNs = reactMatch[1];
@@ -1231,6 +1529,11 @@ function patchChatBundle(src) {
     /([A-Za-z0-9_$]+)\(\{to:[\x60"']\/projects\/\$projectKey[\x60"'],params:/,
   );
   const providersVar = providersMatch ? providersMatch[1] : null;
+  if (!providersVar) {
+    throw new Error(
+      "[patch-dist-bundle] patchChatBundle: failed to locate providerStatuses variable in ChatView scope.",
+    );
+  }
   const navVar = navMatch ? navMatch[1] : null;
 
   // 1. Topbar Quota Pills
@@ -1269,7 +1572,7 @@ function patchChatBundle(src) {
     jsxNs +
     '.jsx)("span",{className:"t3-topbar-pill-reset",children:"· "+p.resetShort}):null]},p.id))})}';
 
-  if (providersVar && !out.includes("(__T3TopbarQuotaPills,")) {
+  if (!out.includes("(__T3TopbarQuotaPills,")) {
     const openUsageExpr = navVar
       ? '()=>{try{const __k="t3code:usage-page-preferences:v1";const __cur=JSON.parse(window.localStorage.getItem(__k)||"{}");window.localStorage.setItem(__k,JSON.stringify({windowDays:30,...__cur,metric:"limits"}));}catch{} ' +
         navVar +
@@ -1291,8 +1594,13 @@ function patchChatBundle(src) {
     );
   }
   if (out.includes("(__T3TopbarQuotaPills,")) {
-    out = out.replace(/\n?function __T3TopbarQuotaPills\([^\n]*\n?/, "");
-    out += "\n" + topbarComp + "\n";
+    out = upsertMarkedHelperBlock(
+      out,
+      "/*__T3_TOPBAR_QUOTA_START__*/",
+      "/*__T3_TOPBAR_QUOTA_END__*/",
+      topbarComp,
+      ["__T3TopbarQuotaPills"],
+    );
   }
 
   // 2. Cosmic Warp-Drive Canvas Reasoning Effort Slider
@@ -1319,7 +1627,7 @@ function patchChatBundle(src) {
     reactNs +
     '.useEffect)(()=>{if(optimisticId!==null&&selectedId===optimisticId){setOptimisticId(null);return}if(optimisticId===null)return;const t=setTimeout(()=>setOptimisticId(null),1200);return()=>clearTimeout(t)},[optimisticId,selectedId]);const count=options.length;if(count<2)return null;const effSelectedId=optimisticId!==null?optimisticId:selectedId;const curIdx=Math.max(0,options.findIndex(o=>o.id===effSelectedId));const activeIdx=dragIdx!==null?dragIdx:curIdx;const activeOpt=options[activeIdx]||options[0];const ratio=count>1?activeIdx/(count-1):0;const tierColor=ratio<=0.05?"#38bdf8":ratio<=0.42?"#34d399":ratio<=0.74?"#fbbf24":"#a855f7";const zh=globalThis.__t3QuotaUi?globalThis.__t3QuotaUi.isZh():!0;const shortLbl=o=>{const id=String(o.id||o.label||"").toLowerCase();if(!zh)return o.label;if(id==="none"||id==="off")return"关";if(id==="minimal")return"极低";if(id==="low")return"低";if(id==="medium")return"中";if(id==="high")return"高";if(id==="xhigh")return"超高";if(id==="max"||id==="ultra")return"Max";return o.label};const subTitle=()=>{if(zh){if(ratio<=0.05)return"轻载快响 · 极速响应";if(ratio<=0.42)return"均衡巡航 · 日常开发";if(ratio<=0.74)return"高能推进 · 深度推理";return"深空曲速巡航 · 满载任务"}if(ratio<=0.05)return"Light cruise · fast response";if(ratio<=0.42)return"Balanced cruise · daily coding";if(ratio<=0.74)return"High thrust · deep reasoning";return"Deep-space warp · full power"};const wake=(ms=2000)=>{wakeUntilRef.current=Math.max(wakeUntilRef.current,Date.now()+ms)};(0,' +
     reactNs +
-    '.useEffect)(()=>{wake(2000);const cvs=canvasRef.current;if(!cvs)return;const ctx=cvs.getContext("2d");if(!ctx)return;if(!starsRef.current){const arr=[];for(let i=0;i<26;i++)arr.push({x:Math.random(),y:Math.random(),r:0.5+Math.random()*1.1,s:0.12+Math.random()*0.45,a:0.25+Math.random()*0.65});starsRef.current=arr}let alive=!0;const draw=ts=>{if(!alive)return;const dpr=Math.min(2,window.devicePixelRatio||1);const w=cvs.clientWidth||180,h=cvs.clientHeight||38;if(cvs.width!==Math.round(w*dpr)||cvs.height!==Math.round(h*dpr)){cvs.width=Math.round(w*dpr);cvs.height=Math.round(h*dpr)}ctx.save();ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);const isDark=document.documentElement.classList.contains("dark");const bg=ctx.createLinearGradient(0,0,w,0);bg.addColorStop(0,isDark?"rgba(56,189,248,0.06)":"rgba(14,165,233,0.07)");bg.addColorStop(0.55,"rgba(99,102,241,0.08)");bg.addColorStop(1,isDark?"rgba(168,85,247,0.12)":"rgba(168,85,247,0.11)");ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);const cy=h/2,padL=18,padR=20,span=Math.max(20,w-padL-padR),tx=padL+span*ratio;const t=ts*0.001;const speed=0.4+ratio*2.2;for(const st of starsRef.current){const sx=((st.x-t*st.s*speed*0.18)%1+1)%1*w;const sy=st.y*h;ctx.fillStyle=isDark?"rgba(220,235,255,"+(st.a*0.85).toFixed(2)+")":"rgba(51,65,85,"+(st.a*0.32).toFixed(2)+")";ctx.beginPath();ctx.arc(sx,sy,st.r,0,Math.PI*2);ctx.fill()}const orbG=ctx.createRadialGradient(padL-2,cy,1,padL-2,cy,12);orbG.addColorStop(0,"#e0f2fe");orbG.addColorStop(0.35,"#38bdf8");orbG.addColorStop(1,"rgba(56,189,248,0)");ctx.fillStyle=orbG;ctx.beginPath();ctx.arc(padL-2,cy,12,0,Math.PI*2);ctx.fill();const beamW=Math.max(10,tx-padL+4);const outer=ctx.createLinearGradient(padL,cy,tx,cy);outer.addColorStop(0,isDark?"rgba(56,189,248,0.18)":"rgba(14,165,233,0.26)");outer.addColorStop(0.45,ratio>0.7?(isDark?"rgba(168,85,247,0.58)":"rgba(147,51,234,0.62)"):ratio>0.4?(isDark?"rgba(245,158,11,0.52)":"rgba(217,119,6,0.58)"):(isDark?"rgba(52,211,153,0.48)":"rgba(16,185,129,0.56)"));outer.addColorStop(1,ratio>0.7?"rgba(236,72,153,0.85)":"rgba(56,189,248,0.84)");ctx.fillStyle=outer;ctx.beginPath();ctx.roundRect(padL-2,cy-7.5,beamW,15,8);ctx.fill();const core=ctx.createLinearGradient(padL,cy,tx,cy);core.addColorStop(0,"rgba(186,230,253,0.55)");core.addColorStop(0.6,"rgba(255,255,255,0.88)");core.addColorStop(1,"#ffffff");ctx.fillStyle=core;ctx.beginPath();ctx.roundRect(padL,cy-2.4,beamW,4.8,3);ctx.fill();const streakCount=3+Math.round(ratio*4);ctx.lineWidth=1.1;for(let i=0;i<streakCount;i++){const phase=((t*speed*0.9+i/streakCount)%1);const lx=padL+phase*beamW;const len=10+ratio*16;const ly=cy+Math.sin(i*2.3+t*3)*5.2;ctx.strokeStyle="rgba(255,255,255,"+(0.28+0.45*(1-phase)).toFixed(2)+")";ctx.beginPath();ctx.moveTo(lx,ly);ctx.lineTo(Math.min(tx,lx+len),ly);ctx.stroke()}const cw=22,ch=15,cx=Math.max(padL,Math.min(w-padR,tx));const capG=ctx.createLinearGradient(cx,cy-ch/2,cx,cy+ch/2);capG.addColorStop(0,"#f8fafc");capG.addColorStop(0.45,"#94a3b8");capG.addColorStop(0.7,"#334155");capG.addColorStop(1,"#cbd5e1");ctx.fillStyle=capG;ctx.beginPath();ctx.roundRect(cx-cw/2,cy-ch/2,cw,ch,ch/2);ctx.fill();ctx.strokeStyle="rgba(255,255,255,0.8)";ctx.lineWidth=1;ctx.stroke();ctx.fillStyle="rgba(255,255,255,0.65)";ctx.beginPath();ctx.roundRect(cx-cw/2+3,cy-ch/2+2,cw-6,3.2,2);ctx.fill();ctx.restore();if(Date.now()<wakeUntilRef.current){rafRef.current=requestAnimationFrame(draw)}else{rafRef.current=0}};const themeObs=typeof MutationObserver==="function"?new MutationObserver(()=>{wake(600);if(!rafRef.current)rafRef.current=requestAnimationFrame(draw)}):null;if(themeObs)themeObs.observe(document.documentElement,{attributes:!0,attributeFilter:["class","style","data-theme-id"]});rafRef.current=requestAnimationFrame(draw);return()=>{alive=!1;if(themeObs)themeObs.disconnect();if(rafRef.current)cancelAnimationFrame(rafRef.current)}},[ratio,dragIdx,effSelectedId]);const idxFromX=clientX=>{const el=boxRef.current;if(!el)return curIdx;const rect=el.getBoundingClientRect();const r=Math.max(0,Math.min(1,(clientX-rect.left-18)/Math.max(1,rect.width-38)));return Math.round(r*(count-1))};const commit=idx=>{wake(2000);const opt=options[idx];if(opt&&!disabled){if(opt.id!==selectedId){setOptimisticId(opt.id);onPick(opt.id)}else{setOptimisticId(null)}}};const onPointerDown=ev=>{if(disabled)return;ev.preventDefault();wake(2500);try{ev.currentTarget.setPointerCapture(ev.pointerId)}catch{}const idx=idxFromX(ev.clientX);setDragIdx(idx);commit(idx)};const onPointerMove=ev=>{if(dragIdx===null||disabled)return;wake(2000);const idx=idxFromX(ev.clientX);if(idx!==dragIdx){setDragIdx(idx);commit(idx)}};const onPointerUp=ev=>{if(dragIdx===null)return;const idx=idxFromX(ev.clientX);commit(idx);setDragIdx(null);try{ev.currentTarget.releasePointerCapture(ev.pointerId)}catch{}};const onStopsKeyDown=ev=>{if(disabled)return;if(ev.key!=="ArrowLeft"&&ev.key!=="ArrowRight")return;ev.preventDefault();ev.stopPropagation();const nextIdx=ev.key==="ArrowLeft"?Math.max(0,activeIdx-1):Math.min(count-1,activeIdx+1);commit(nextIdx);const btns=ev.currentTarget.querySelectorAll(\'button[role="radio"]\');if(btns[nextIdx]&&!btns[nextIdx].disabled)btns[nextIdx].focus()};return(0,' +
+    '.useEffect)(()=>{wake(2000);const cvs=canvasRef.current;if(!cvs)return;const ctx=cvs.getContext("2d");if(!ctx)return;if(!starsRef.current){const arr=[];for(let i=0;i<26;i++)arr.push({x:Math.random(),y:Math.random(),r:0.5+Math.random()*1.1,s:0.12+Math.random()*0.45,a:0.25+Math.random()*0.65});starsRef.current=arr}let alive=!0;const draw=ts=>{if(!alive)return;const dpr=Math.min(2,window.devicePixelRatio||1);const w=cvs.clientWidth||180,h=cvs.clientHeight||38;if(cvs.width!==Math.round(w*dpr)||cvs.height!==Math.round(h*dpr)){cvs.width=Math.round(w*dpr);cvs.height=Math.round(h*dpr)}ctx.save();ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);const isDark=document.documentElement.classList.contains("dark");const bg=ctx.createLinearGradient(0,0,w,0);bg.addColorStop(0,isDark?"rgba(56,189,248,0.06)":"rgba(2,132,199,0.08)");bg.addColorStop(0.55,isDark?"rgba(99,102,241,0.08)":"rgba(79,70,229,0.07)");bg.addColorStop(1,isDark?"rgba(168,85,247,0.12)":"rgba(147,51,234,0.10)");ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);const cy=h/2,padL=18,padR=20,span=Math.max(20,w-padL-padR),tx=padL+span*ratio;const t=ts*0.001;const speed=0.4+ratio*2.2;for(const st of starsRef.current){const sx=((st.x-t*st.s*speed*0.18)%1+1)%1*w;const sy=st.y*h;ctx.fillStyle=isDark?"rgba(220,235,255,"+(st.a*0.85).toFixed(2)+")":"rgba(71,85,105,"+(st.a*0.36).toFixed(2)+")";ctx.beginPath();ctx.arc(sx,sy,st.r,0,Math.PI*2);ctx.fill()}const orbG=ctx.createRadialGradient(padL-2,cy,1,padL-2,cy,12);orbG.addColorStop(0,isDark?"#e0f2fe":"rgba(2,132,199,0.52)");orbG.addColorStop(0.35,isDark?"#38bdf8":"rgba(14,165,233,0.26)");orbG.addColorStop(1,"rgba(56,189,248,0)");ctx.fillStyle=orbG;ctx.beginPath();ctx.arc(padL-2,cy,12,0,Math.PI*2);ctx.fill();const beamW=Math.max(10,tx-padL+4);const outer=ctx.createLinearGradient(padL,cy,tx,cy);outer.addColorStop(0,isDark?"rgba(56,189,248,0.18)":"rgba(2,132,199,0.16)");outer.addColorStop(0.45,ratio>0.7?(isDark?"rgba(168,85,247,0.58)":"rgba(147,51,234,0.34)"):ratio>0.4?(isDark?"rgba(245,158,11,0.52)":"rgba(217,119,6,0.32)"):(isDark?"rgba(52,211,153,0.48)":"rgba(5,150,105,0.30)"));outer.addColorStop(1,ratio>0.7?(isDark?"rgba(236,72,153,0.85)":"rgba(192,38,211,0.50)"):(isDark?"rgba(56,189,248,0.84)":"rgba(2,132,199,0.50)"));ctx.fillStyle=outer;ctx.beginPath();ctx.roundRect(padL-2,cy-7.5,beamW,15,8);ctx.fill();const core=ctx.createLinearGradient(padL,cy,tx,cy);if(isDark){core.addColorStop(0,"rgba(186,230,253,0.55)");core.addColorStop(0.6,"rgba(255,255,255,0.88)");core.addColorStop(1,"#ffffff")}else{core.addColorStop(0,"rgba(14,165,233,0.22)");core.addColorStop(0.6,ratio>0.7?"rgba(147,51,234,0.55)":ratio>0.4?"rgba(217,119,6,0.52)":"rgba(13,148,136,0.50)");core.addColorStop(1,ratio>0.7?"rgba(126,34,206,0.78)":ratio>0.4?"rgba(180,83,9,0.75)":"rgba(2,132,199,0.78)")}ctx.fillStyle=core;ctx.beginPath();ctx.roundRect(padL,cy-2.4,beamW,4.8,3);ctx.fill();const streakCount=3+Math.round(ratio*4);ctx.lineWidth=1.1;for(let i=0;i<streakCount;i++){const phase=((t*speed*0.9+i/streakCount)%1);const lx=padL+phase*beamW;const len=10+ratio*16;const ly=cy+Math.sin(i*2.3+t*3)*5.2;ctx.strokeStyle=isDark?"rgba(255,255,255,"+(0.28+0.45*(1-phase)).toFixed(2)+")":(ratio>0.7?"rgba(126,34,206,":"rgba(3,105,161,")+(0.16+0.28*(1-phase)).toFixed(2)+")";ctx.beginPath();ctx.moveTo(lx,ly);ctx.lineTo(Math.min(tx,lx+len),ly);ctx.stroke()}const cw=22,ch=15,cx=Math.max(padL,Math.min(w-padR,tx));const capG=ctx.createLinearGradient(cx,cy-ch/2,cx,cy+ch/2);if(isDark){capG.addColorStop(0,"#f8fafc");capG.addColorStop(0.45,"#94a3b8");capG.addColorStop(0.7,"#334155");capG.addColorStop(1,"#cbd5e1")}else{capG.addColorStop(0,"#ffffff");capG.addColorStop(0.48,"#f1f5f9");capG.addColorStop(0.78,"#cbd5e1");capG.addColorStop(1,"#e2e8f0")}ctx.fillStyle=capG;ctx.beginPath();ctx.roundRect(cx-cw/2,cy-ch/2,cw,ch,ch/2);ctx.fill();ctx.strokeStyle=isDark?"rgba(255,255,255,0.8)":"rgba(15,23,42,0.22)";ctx.lineWidth=1;ctx.stroke();ctx.fillStyle=isDark?"rgba(255,255,255,0.65)":"rgba(14,165,233,0.18)";ctx.beginPath();ctx.roundRect(cx-cw/2+3,cy-ch/2+2,cw-6,3.2,2);ctx.fill();ctx.restore();if(Date.now()<wakeUntilRef.current){rafRef.current=requestAnimationFrame(draw)}else{rafRef.current=0}};const themeObs=typeof MutationObserver==="function"?new MutationObserver(()=>{wake(600);if(!rafRef.current)rafRef.current=requestAnimationFrame(draw)}):null;if(themeObs)themeObs.observe(document.documentElement,{attributes:!0,attributeFilter:["class","style","data-theme-id"]});rafRef.current=requestAnimationFrame(draw);return()=>{alive=!1;if(themeObs)themeObs.disconnect();if(rafRef.current)cancelAnimationFrame(rafRef.current)}},[ratio,dragIdx,effSelectedId]);const idxFromX=clientX=>{const el=boxRef.current;if(!el)return curIdx;const rect=el.getBoundingClientRect();const r=Math.max(0,Math.min(1,(clientX-rect.left-18)/Math.max(1,rect.width-38)));return Math.round(r*(count-1))};const commit=idx=>{wake(2000);const opt=options[idx];if(opt&&!disabled){if(opt.id!==selectedId){setOptimisticId(opt.id);onPick(opt.id)}else{setOptimisticId(null)}}};const onPointerDown=ev=>{if(disabled)return;ev.preventDefault();wake(2500);try{ev.currentTarget.setPointerCapture(ev.pointerId)}catch{}const idx=idxFromX(ev.clientX);setDragIdx(idx);commit(idx)};const onPointerMove=ev=>{if(dragIdx===null||disabled)return;wake(2000);const idx=idxFromX(ev.clientX);if(idx!==dragIdx){setDragIdx(idx);commit(idx)}};const onPointerUp=ev=>{if(dragIdx===null)return;const idx=idxFromX(ev.clientX);commit(idx);setDragIdx(null);try{ev.currentTarget.releasePointerCapture(ev.pointerId)}catch{}};return(0,' +
     jsxNs +
     '.jsxs)("div",{className:"t3-cosmic-wrap",style:{"--t3-ef-c":tierColor},"data-quota-ui-managed":"true",onMouseEnter:()=>wake(2000),children:[(0,' +
     jsxNs +
@@ -1341,7 +1649,7 @@ function patchChatBundle(src) {
     jsxNs +
     '.jsx)("canvas",{ref:canvasRef,className:"t3-cosmic-canvas"})}),(0,' +
     jsxNs +
-    '.jsx)("div",{className:"t3-cosmic-stops",style:{gridTemplateColumns:"repeat("+count+", minmax(0, 1fr))"},onKeyDown:onStopsKeyDown,children:options.map((o,idx)=>(0,' +
+    '.jsx)("div",{className:"t3-cosmic-stops",style:{gridTemplateColumns:"repeat("+count+", minmax(0, 1fr))"},children:options.map((o,idx)=>(0,' +
     jsxNs +
     '.jsx)("button",{type:"button",role:"radio","aria-checked":idx===activeIdx,disabled,"data-effort-row":!0,"data-effort-level":o.label,tabIndex:idx===activeIdx?0:-1,className:"t3-cosmic-stop",title:o.description||o.label,onClick:()=>commit(idx),children:shortLbl(o)},o.id))})]})}';
 
@@ -1372,10 +1680,18 @@ function patchChatBundle(src) {
       );
     }
   }
-  if (out.includes("(__T3EffortSlider,")) {
-    out = out.replace(/\n?function __T3EffortSlider\([^\n]*\n?/, "");
-    out += "\n" + cosmicSliderFn + "\n";
+  if (!out.includes("(__T3EffortSlider,")) {
+    throw new Error(
+      "[patch-dist-bundle] Failed to locate EffortRows radio map in ChatView/ThreadRouteView bundle (__T3EffortSlider).",
+    );
   }
+  out = upsertMarkedHelperBlock(
+    out,
+    "/*__T3_EFFORT_SLIDER_START__*/",
+    "/*__T3_EFFORT_SLIDER_END__*/",
+    cosmicSliderFn,
+    ["__T3EffortSlider"],
+  );
 
   // 3. Session Stats Bar ("StardustSessionStatsBar.tsx") is mounted natively in ChatView.tsx,
   //    so legacy "__T3TelemetryPill" injection is intentionally omitted here.
@@ -1417,14 +1733,17 @@ modifiedFiles.push("client/assets/stardust-enhancer.js");
 // 2. Patch index.html (Quota UI head block + stardust-enhancer.js script)
 {
   const indexHtmlPath = path.join(clientDir, "index.html");
-  let html = fs.readFileSync(indexHtmlPath, "utf8");
-  html = html.replace(/<!-- T3_QUOTA_UI_START -->[\s\S]*?<!-- T3_QUOTA_UI_END -->\n?/g, "");
-  html = html.replace(/<!-- T3_STARDUST_ENHANCER_START -->[\s\S]*?<!-- T3_STARDUST_ENHANCER_END -->\n?/g, "");
-  html = html.replace("</head>", `${buildInjectedHeadBlock("zh")}\n  </head>`);
+  const origHtml = fs.readFileSync(indexHtmlPath, "utf8");
+  let html = origHtml;
+  html = html.replace(/[ \t]*<!-- T3_QUOTA_UI_START -->[\s\S]*?<!-- T3_QUOTA_UI_END -->\r?\n?/g, "");
+  html = html.replace(/[ \t]*<!-- T3_STARDUST_ENHANCER_START -->[\s\S]*?<!-- T3_STARDUST_ENHANCER_END -->\r?\n?/g, "");
+  html = html.replace(/([ \t]*)<\/head>/, `$1${buildInjectedHeadBlock("zh")}\n$1</head>`);
   const enhancerTag = `<!-- T3_STARDUST_ENHANCER_START -->\n    <script defer src="/assets/stardust-enhancer.js"></script>\n    <!-- T3_STARDUST_ENHANCER_END -->`;
-  html = html.replace("</body>", `${enhancerTag}\n  </body>`);
-  fs.writeFileSync(indexHtmlPath, html, "utf8");
-  modifiedFiles.push("client/index.html");
+  html = html.replace(/([ \t]*)<\/body>/, `$1${enhancerTag}\n$1</body>`);
+  if (html !== origHtml) {
+    fs.writeFileSync(indexHtmlPath, html, "utf8");
+    modifiedFiles.push("client/index.html");
+  }
 }
 
 // 3. Detect formatUsd export key & patch client JS bundles
@@ -1439,6 +1758,9 @@ for (const file of assetFiles) {
     if (expMatch) formatUsdExportKey = expMatch[1];
   }
 }
+
+let patchedModelPickerCount = 0;
+let patchedChatBundleCount = 0;
 
 for (const file of assetFiles) {
   const fullPath = path.join(clientAssetsDir, file);
@@ -1472,6 +1794,7 @@ for (const file of assetFiles) {
     }
     if (updated.includes("data-model-picker-sidebar") && updated.includes("Search models...")) {
       updated = patchModelPickerBundle(updated);
+      patchedModelPickerCount++;
     }
     if (
       updated.includes("activeThreadEnvironmentId") &&
@@ -1479,6 +1802,7 @@ for (const file of assetFiles) {
       updated.includes("changeSelect(")
     ) {
       updated = patchChatBundle(updated);
+      patchedChatBundleCount++;
     }
   }
 
@@ -1487,6 +1811,13 @@ for (const file of assetFiles) {
     verifyJsFileSyntax(fullPath);
     modifiedFiles.push(`client/assets/${file}`);
   }
+}
+
+if (patchedModelPickerCount === 0) {
+  throw new Error("[patch-dist-bundle] 0 ProviderModelPicker chunks matched in client/assets.");
+}
+if (patchedChatBundleCount === 0) {
+  throw new Error("[patch-dist-bundle] 0 ChatView/ThreadRouteView chunks matched in client/assets.");
 }
 
 // 4. Patch server MJS chunks (custom Claude API endpoint visibility)
