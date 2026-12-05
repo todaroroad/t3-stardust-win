@@ -6,6 +6,7 @@ import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { SessionPhase } from "../../types";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { shouldSuppressMobileAutoFocus } from "../../lib/mobileAutoFocus";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -174,9 +175,13 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       const nextPrompt = rewind.prompt;
       promptRef.current = nextPrompt;
       composerRef.current?.resetCursorState({ prompt: nextPrompt, cursor: nextPrompt.length });
-      requestAnimationFrame(() => {
-        if (currentRouteThreadKeyRef.current === routeThreadKey) composerRef.current?.focusAtEnd();
-      });
+      if (!shouldSuppressMobileAutoFocus()) {
+        requestAnimationFrame(() => {
+          if (currentRouteThreadKeyRef.current === routeThreadKey && !shouldSuppressMobileAutoFocus()) {
+            composerRef.current?.focusAtEnd();
+          }
+        });
+      }
     }
   };
   const onRevertToTurnCountStable = useStableCallback(onRevertToTurnCount);

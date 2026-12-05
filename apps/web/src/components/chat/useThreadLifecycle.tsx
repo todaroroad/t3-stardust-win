@@ -15,6 +15,7 @@ import {
   makeThreadErrorSetter,
 } from "../ChatView.logic";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { shouldSuppressMobileAutoFocus } from "../../lib/mobileAutoFocus";
 import { useDeadlinePassed, useNowAfter } from "../../hooks/useDeadline";
 import type { usePendingThreadRequests } from "./usePendingThreadRequests";
 import {
@@ -414,9 +415,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     }
     gitStatusQuery.refresh();
     finishRestore();
-    if (currentRouteThreadKeyRef.current === routeThreadKey) {
+    if (currentRouteThreadKeyRef.current === routeThreadKey && !shouldSuppressMobileAutoFocus()) {
       window.requestAnimationFrame(() => {
-        if (currentRouteThreadKeyRef.current === routeThreadKey) composerRef.current?.focusAtEnd();
+        if (currentRouteThreadKeyRef.current === routeThreadKey && !shouldSuppressMobileAutoFocus()) {
+          composerRef.current?.focusAtEnd();
+        }
       });
     }
   };

@@ -1,6 +1,7 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
+import { isKeyboardRaisingElement, shouldSuppressMobileAutoFocus } from "./mobileAutoFocus";
 
 const AREA_SELECTOR = "[data-workspace-area]";
 const FOCUS_BOUNDARY_SELECTOR =
@@ -136,7 +137,13 @@ export function createWorkspaceFocusController(doc: Document) {
   };
   doc.addEventListener("focusin", remember);
 
-  const focusArea = (area: HTMLElement, restore = true, nested = true) => {
+  const focusArea = (
+    area: HTMLElement,
+    restore = true,
+    nested = true,
+    allowKeyboardRaising = true,
+  ) => {
+    if (!allowKeyboardRaising && area.dataset.workspaceArea === "composer") return false;
     const key = area.dataset.workspaceFocusKey ?? area.dataset.workspaceArea!;
     const previous = restore ? lastFocused.get(key) : undefined;
     const usable = (element: HTMLElement) =>
@@ -196,6 +203,13 @@ export function createWorkspaceFocusController(doc: Document) {
     ]);
     for (const target of targets) {
       if (!target) continue;
+      if (
+        !allowKeyboardRaising &&
+        (isKeyboardRaisingElement(target) ||
+          target.closest('[data-workspace-area="composer"]') !== null)
+      ) {
+        continue;
+      }
       target.focus({ preventScroll: true });
       const root = target.getRootNode();
       const active = root instanceof ShadowRoot ? root.activeElement : doc.activeElement;
@@ -208,13 +222,21 @@ export function createWorkspaceFocusController(doc: Document) {
     }
     return false;
   };
-  const focus = (name: string, restore = true, selector?: string) => {
+  const focus = (
+    name: string,
+    restore = true,
+    selector?: string,
+    allowKeyboardRaising = !shouldSuppressMobileAutoFocus(),
+  ) => {
+    if (!allowKeyboardRaising && name === "composer") return false;
     const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
       isWorkspaceElementVisible,
     );
     const area =
       name === "content"
-        ? (areas.find((element) => element.dataset.workspaceArea === "composer") ??
+        ? ((allowKeyboardRaising
+            ? areas.find((element) => element.dataset.workspaceArea === "composer")
+            : undefined) ??
           areas.find(
             (element) =>
               element.dataset.workspaceArea === "pull-requests" || element.matches("main"),
@@ -231,10 +253,11 @@ export function createWorkspaceFocusController(doc: Document) {
     if (selector) {
       const target = area.querySelector<HTMLElement>(selector);
       if (!target || !isWorkspaceElementVisible(target)) return false;
+      if (!allowKeyboardRaising && isKeyboardRaisingElement(target)) return false;
       target.focus({ preventScroll: true });
       return doc.activeElement === target;
     }
-    return focusArea(area, restore);
+    return focusArea(area, restore, true, allowKeyboardRaising);
   };
   const move = (direction: 1 | -1, fromArea?: string, closingPalette = false) => {
     // HTML context menus close on blur, unlike modal dialogs and Base UI popups.
@@ -289,6 +312,7 @@ export function createWorkspaceFocusController(doc: Document) {
   // Focus that drops to the body because its element was hidden, made inert, disabled, or removed
   // returns to a remounted control, else its area, or the composer for a finished timeline prompt.
   const recover = (event: FocusEvent) => {
+    if (shouldSuppressMobileAutoFocus()) return;
     const lost = event.target;
     if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
     const areaName = workspaceArea(lost)?.dataset.workspaceArea;
@@ -296,6 +320,7 @@ export function createWorkspaceFocusController(doc: Document) {
     const label = lost.getAttribute("aria-label");
     requestAnimationFrame(() => {
       if (
+        shouldSuppressMobileAutoFocus() ||
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.
@@ -398,7 +423,11 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
       if (previous.userActionRevisionByThreadKey[threadKey] === revision) continue;
       const next = state.byThreadKey[threadKey];
       const before = previous.byThreadKey[threadKey];
-      if (next?.isOpen && (!before?.isOpen || next.activeSurfaceId !== before.activeSurfaceId))
+      if (
+        next?.isOpen &&
+        (!before?.isOpen || next.activeSurfaceId !== before.activeSurfaceId) &&
+        !shouldSuppressMobileAutoFocus()
+      )
         requestWorkspaceFocus({ area: "panel" });
     }
   });
@@ -426,6 +455,7 @@ export function requestWorkspaceFocus(target: WorkspaceFocusTarget) {
 }
 
 export function requestWorkspaceContentFocus() {
+  if (shouldSuppressMobileAutoFocus()) return;
   // Resolve after the layout commits: closing a maximized panel makes the
   // composer available again, while hiding a sidebar may leave only the panel.
   requestWorkspaceFocus({ area: "content" });

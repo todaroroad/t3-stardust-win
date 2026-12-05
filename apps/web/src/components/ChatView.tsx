@@ -12,6 +12,7 @@ import {
   draftSupportedRuntimeModes,
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { useSuppressMobileAutoFocus } from "../lib/mobileAutoFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
@@ -785,8 +786,8 @@ export default function ChatView(props: ChatViewProps) {
   }, [isWorkspaceFileDragActive]);
   const prefersPlanSidebarSheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
   const isMobileViewport = useMediaQuery("max-sm");
-  // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
-  const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+  // Focusing the composer without a tap raises the on-screen keyboard on mobile/touch web.
+  const suppressMobileAutoFocus = useSuppressMobileAutoFocus();
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
   const threadPanelPopoverAnchorRef = useRef<HTMLElement | null>(null);
   const [terminalUiLaunchContext, setTerminalUiLaunchContext] =
@@ -2348,9 +2349,9 @@ export default function ChatView(props: ChatViewProps) {
   useFocusComposerOnThreadOpen(
     activeThreadRef,
     workspaceLayoutElement,
-    !embedded,
+    !embedded && !suppressMobileAutoFocus,
     terminalUiState.terminalOpen,
-    isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
+    suppressMobileAutoFocus ? ignoreComposerFocus : focusComposerStable,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer
@@ -2360,7 +2361,7 @@ export default function ChatView(props: ChatViewProps) {
       !activeThread?.id ||
       terminalUiState.terminalOpen ||
       isMobileViewport ||
-      isCoarsePointer
+      suppressMobileAutoFocus
     ) {
       return;
     }
@@ -2390,7 +2391,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThread?.id,
     embedded,
     focusComposerStable,
-    isCoarsePointer,
+    suppressMobileAutoFocus,
     isMobileViewport,
     terminalUiState.terminalOpen,
   ]);
@@ -2771,7 +2772,7 @@ export default function ChatView(props: ChatViewProps) {
   const composerSendHeld = useComposerSendHeld(composerDraftTargetKey);
   const cancelHeldSendStable = useStableCallback(() => {
     cancelHeldComposerSend(composerDraftTargetKey);
-    focusComposerStable();
+    if (!suppressMobileAutoFocus) focusComposerStable();
   });
   const toggleKeepFullHistory = () => {
     cancelHeldComposerSend(composerDraftTargetKey);
@@ -2996,7 +2997,7 @@ export default function ChatView(props: ChatViewProps) {
     branchToolbarRef,
     closeThreadFind: () => {
       closeThreadFind();
-      focusComposerStable();
+      if (!suppressMobileAutoFocus) focusComposerStable();
     },
     commands: {
       ...terminalShortcuts,
@@ -3755,7 +3756,7 @@ export default function ChatView(props: ChatViewProps) {
             onDragLeave={workspaceFileDropHandlers.onDragLeave}
             onDrop={workspaceFileDropHandlers.onDrop}
           >
-            <ThreadFind onClose={focusComposerStable} />
+            <ThreadFind onClose={suppressMobileAutoFocus ? ignoreComposerFocus : focusComposerStable} />
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
             <ChatBannerLane
               environmentId={activeThread.environmentId}

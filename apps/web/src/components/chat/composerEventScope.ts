@@ -1,5 +1,5 @@
 import { useComposerHandleContext } from "../../composerHandleContext";
-import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useSuppressMobileAutoFocus } from "../../lib/mobileAutoFocus";
 
 const COMPOSER_FLOATING_LAYER_SELECTOR = [
   '[data-composer-drawer-layer="true"]',
@@ -12,13 +12,13 @@ export const composerFloatingLayerProps = {
 
 export function useComposerMenuProps() {
   const composerRef = useComposerHandleContext();
-  const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+  const suppressMobileAutoFocus = useSuppressMobileAutoFocus();
 
   return {
     ...composerFloatingLayerProps,
-    // Focusing the editor on a touch device opens the on-screen keyboard, so the menu keeps its own focus return.
+    // Focusing the editor on a touch/mobile browser opens the on-screen keyboard, so the menu keeps its own focus return.
     finalFocus:
-      composerRef && !isCoarsePointer
+      composerRef && !suppressMobileAutoFocus
         ? () => {
             const activeElement = document.activeElement;
             if (activeElement !== document.body && !isInsideComposerFloatingLayer(activeElement)) {

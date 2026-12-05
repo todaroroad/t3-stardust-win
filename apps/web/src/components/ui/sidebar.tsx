@@ -303,6 +303,7 @@ function Sidebar({
   resizable?: boolean | SidebarResizableOptions;
 }) {
   const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
+  const mobileSheetPopupRef = React.useRef<HTMLDivElement | null>(null);
   const gt = useGT();
   // Not usePanelAnimationSettings: its navigation suppression would snap the sheet shut mid-exit when an item navigates.
   const panelAnimationDurationMs = useClientSettings(
@@ -355,7 +356,27 @@ function Sidebar({
         >
           {/* Children stay mounted while closed so their window shortcuts, like thread jumps, keep working. */}
           <SheetPopup
+            ref={mobileSheetPopupRef}
             keepMounted
+            initialFocus={mobileSheetPopupRef}
+            finalFocus={(closeType) => {
+              if (closeType !== "keyboard") return false;
+              // Never bounce focus back into the composer or any text input when closing the mobile sheet.
+              const triggers = Array.from(
+                document.querySelectorAll<HTMLElement>(
+                  '[data-sidebar="trigger"], [data-bottom-sidebar-trigger="true"]',
+                ),
+              );
+              const visibleTrigger = triggers.find((el) => {
+                if (el.closest('[data-slot="sidebar"][data-mobile="true"]')) return false;
+                if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+                const style = window.getComputedStyle(el);
+                if (style.display === "none" || style.visibility === "hidden") return false;
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+              });
+              return visibleTrigger ?? false;
+            }}
             {...(panelAnimationsActive ? {} : { transitionDurationMs: 0 })}
             className={cn(
               "w-(--sidebar-width) max-w-none bg-sidebar surface-grain p-0 text-sidebar-foreground",

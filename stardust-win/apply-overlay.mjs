@@ -9500,6 +9500,621 @@ import { useShallow } from "zustand/react/shallow";`,
   assertIncludes(sb22Src, "onThreadActivate={handleThreadActivate}", sb22Rel);
 }
 
+// ===========================================================================
+// 23. Mobile web anti-auto-keyboard: never raise soft keyboard on page/thread
+//     open, sidebar close, focus recovery, or picker actions until the user
+//     explicitly taps the composer input box.
+// ===========================================================================
+copyAsset("mobileAutoFocus.ts", "apps/web/src/lib/mobileAutoFocus.ts");
+
+// 23a. apps/web/src/components/ChatView.tsx
+{
+  const cv23Rel = "apps/web/src/components/ChatView.tsx";
+  let cv23Src = readText(cv23Rel);
+  if (!cv23Src.includes("useSuppressMobileAutoFocus")) {
+    cv23Src = replaceExact(
+      cv23Src,
+      `import { workspaceAreaProps } from "../lib/workspaceFocus";`,
+      `import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { useSuppressMobileAutoFocus } from "../lib/mobileAutoFocus";`,
+      cv23Rel,
+    );
+    cv23Src = replaceExact(
+      cv23Src,
+      `  const isMobileViewport = useMediaQuery("max-sm");
+  // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
+  const isCoarsePointer = useMediaQuery({ pointer: "coarse" });`,
+      `  const isMobileViewport = useMediaQuery("max-sm");
+  // Focusing the composer without a tap raises the on-screen keyboard on mobile/touch web.
+  const suppressMobileAutoFocus = useSuppressMobileAutoFocus();`,
+      cv23Rel,
+    );
+    cv23Src = replaceExact(
+      cv23Src,
+      `  useFocusComposerOnThreadOpen(
+    activeThreadRef,
+    workspaceLayoutElement,
+    !embedded,
+    terminalUiState.terminalOpen,
+    isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer
+  useEffect(() => {
+    if (
+      embedded ||
+      !activeThread?.id ||
+      terminalUiState.terminalOpen ||
+      isMobileViewport ||
+      isCoarsePointer
+    ) {
+      return;
+    }
+    let frame: number | null = null;
+    const onWindowFocus = () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      // Wait an extra frame after window focus so the composer treats focus as an expansion request.
+      frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(() => {
+          frame = null;
+          if (document.querySelector("[data-mcp-app-fullscreen]") !== null) return;
+          if (
+            !isInSideChatPane(document.activeElement) &&
+            shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection())
+          ) {
+            focusComposerStable();
+          }
+        });
+      });
+    };
+    window.addEventListener("focus", onWindowFocus);
+    return () => {
+      window.removeEventListener("focus", onWindowFocus);
+      if (frame !== null) window.cancelAnimationFrame(frame);
+    };
+  }, [
+    activeThread?.id,
+    embedded,
+    focusComposerStable,
+    isCoarsePointer,
+    isMobileViewport,
+    terminalUiState.terminalOpen,
+  ]);`,
+      `  useFocusComposerOnThreadOpen(
+    activeThreadRef,
+    workspaceLayoutElement,
+    !embedded && !suppressMobileAutoFocus,
+    terminalUiState.terminalOpen,
+    suppressMobileAutoFocus ? ignoreComposerFocus : focusComposerStable,
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer
+  useEffect(() => {
+    if (
+      embedded ||
+      !activeThread?.id ||
+      terminalUiState.terminalOpen ||
+      isMobileViewport ||
+      suppressMobileAutoFocus
+    ) {
+      return;
+    }
+    let frame: number | null = null;
+    const onWindowFocus = () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      // Wait an extra frame after window focus so the composer treats focus as an expansion request.
+      frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(() => {
+          frame = null;
+          if (document.querySelector("[data-mcp-app-fullscreen]") !== null) return;
+          if (
+            !isInSideChatPane(document.activeElement) &&
+            shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection())
+          ) {
+            focusComposerStable();
+          }
+        });
+      });
+    };
+    window.addEventListener("focus", onWindowFocus);
+    return () => {
+      window.removeEventListener("focus", onWindowFocus);
+      if (frame !== null) window.cancelAnimationFrame(frame);
+    };
+  }, [
+    activeThread?.id,
+    embedded,
+    focusComposerStable,
+    suppressMobileAutoFocus,
+    isMobileViewport,
+    terminalUiState.terminalOpen,
+  ]);`,
+      cv23Rel,
+    );
+    cv23Src = replaceExact(
+      cv23Src,
+      `  const cancelHeldSendStable = useStableCallback(() => {
+    cancelHeldComposerSend(composerDraftTargetKey);
+    focusComposerStable();
+  });`,
+      `  const cancelHeldSendStable = useStableCallback(() => {
+    cancelHeldComposerSend(composerDraftTargetKey);
+    if (!suppressMobileAutoFocus) focusComposerStable();
+  });`,
+      cv23Rel,
+    );
+    cv23Src = replaceExact(
+      cv23Src,
+      `    closeThreadFind: () => {
+      closeThreadFind();
+      focusComposerStable();
+    },`,
+      `    closeThreadFind: () => {
+      closeThreadFind();
+      if (!suppressMobileAutoFocus) focusComposerStable();
+    },`,
+      cv23Rel,
+    );
+    cv23Src = replaceExact(
+      cv23Src,
+      `            <ThreadFind onClose={focusComposerStable} />`,
+      `            <ThreadFind onClose={suppressMobileAutoFocus ? ignoreComposerFocus : focusComposerStable} />`,
+      cv23Rel,
+    );
+    writeText(cv23Rel, cv23Src);
+  }
+  assertIncludes(cv23Src, "!embedded && !suppressMobileAutoFocus,", cv23Rel);
+  assertIncludes(
+    cv23Src,
+    "<ThreadFind onClose={suppressMobileAutoFocus ? ignoreComposerFocus : focusComposerStable} />",
+    cv23Rel,
+  );
+}
+
+// 23b. apps/web/src/components/chat/useComposerFocus.ts
+{
+  const cf23Rel = "apps/web/src/components/chat/useComposerFocus.ts";
+  let cf23Src = readText(cf23Rel);
+  if (!cf23Src.includes("shouldSuppressMobileAutoFocus")) {
+    cf23Src = replaceExact(
+      cf23Src,
+      `import type { ComposerHandleRef } from "../../composerHandleContext";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { isModelPickerOpen } from "../../modelPickerVisibility";
+
+// Kept out of ChatView: a compiler-memoized closure there pins its render's scope, which pins the
+// previous render's, so every thread copy ChatView showed stayed alive until it unmounted.
+export function useComposerFocus(composerRef: ComposerHandleRef) {
+  const focusComposer = useStableCallback(() => {
+    composerRef.current?.focusAtEnd();
+  });
+  const scheduleComposerFocus = useStableCallback(() => {
+    window.requestAnimationFrame(() => {
+      // The model picker stays open through its own changes, so it keeps focus.
+      if (!isModelPickerOpen()) focusComposer();
+    });
+  });
+  return { focusComposer, scheduleComposerFocus };
+}`,
+      `import type { ComposerHandleRef } from "../../composerHandleContext";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { shouldSuppressMobileAutoFocus } from "../../lib/mobileAutoFocus";
+import { isModelPickerOpen } from "../../modelPickerVisibility";
+
+// Kept out of ChatView: a compiler-memoized closure there pins its render's scope, which pins the
+// previous render's, so every thread copy ChatView showed stayed alive until it unmounted.
+export function useComposerFocus(composerRef: ComposerHandleRef) {
+  const focusComposer = useStableCallback(() => {
+    composerRef.current?.focusAtEnd();
+  });
+  const scheduleComposerFocus = useStableCallback(() => {
+    if (shouldSuppressMobileAutoFocus()) return;
+    window.requestAnimationFrame(() => {
+      // The model picker stays open through its own changes, so it keeps focus.
+      if (!isModelPickerOpen() && !shouldSuppressMobileAutoFocus()) focusComposer();
+    });
+  });
+  return { focusComposer, scheduleComposerFocus };
+}`,
+      cf23Rel,
+    );
+    writeText(cf23Rel, cf23Src);
+  }
+  assertIncludes(cf23Src, "if (shouldSuppressMobileAutoFocus()) return;", cf23Rel);
+}
+
+// 23c. apps/web/src/lib/workspaceFocus.ts
+{
+  const wf23Rel = "apps/web/src/lib/workspaceFocus.ts";
+  let wf23Src = readText(wf23Rel);
+  if (!wf23Src.includes("shouldSuppressMobileAutoFocus")) {
+    wf23Src = replaceExact(
+      wf23Src,
+      `import { useRightPanelStore } from "../rightPanelStore";`,
+      `import { useRightPanelStore } from "../rightPanelStore";
+import { isKeyboardRaisingElement, shouldSuppressMobileAutoFocus } from "./mobileAutoFocus";`,
+      wf23Rel,
+    );
+    wf23Src = replaceExact(
+      wf23Src,
+      `  const focusArea = (area: HTMLElement, restore = true, nested = true) => {`,
+      `  const focusArea = (
+    area: HTMLElement,
+    restore = true,
+    nested = true,
+    allowKeyboardRaising = true,
+  ) => {
+    if (!allowKeyboardRaising && area.dataset.workspaceArea === "composer") return false;`,
+      wf23Rel,
+    );
+    wf23Src = replaceExact(
+      wf23Src,
+      `    for (const target of targets) {
+      if (!target) continue;
+      target.focus({ preventScroll: true });`,
+      `    for (const target of targets) {
+      if (!target) continue;
+      if (
+        !allowKeyboardRaising &&
+        (isKeyboardRaisingElement(target) ||
+          target.closest('[data-workspace-area="composer"]') !== null)
+      ) {
+        continue;
+      }
+      target.focus({ preventScroll: true });`,
+      wf23Rel,
+    );
+    wf23Src = replaceExact(
+      wf23Src,
+      `  const focus = (name: string, restore = true, selector?: string) => {
+    const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
+      isWorkspaceElementVisible,
+    );
+    const area =
+      name === "content"
+        ? (areas.find((element) => element.dataset.workspaceArea === "composer") ??
+          areas.find(
+            (element) =>
+              element.dataset.workspaceArea === "pull-requests" || element.matches("main"),
+          ) ??
+          areas.find((element) => element.dataset.workspaceArea === "conversation") ??
+          areas.find((element) => element.dataset.workspaceArea === "panel"))
+        : areas.find((element) => element.dataset.workspaceArea === name);
+    if (!area) return false;
+    const surface = area.querySelector("[data-right-panel-surface-content]");
+    // A lazy surface's Suspense fallback is empty. Wait for its content instead
+    // of claiming focus on the tab strip before the useful controls mount.
+    if (surface && !surface.hasChildNodes()) return false;
+    if (!selector && surface?.contains(doc.activeElement)) return true;
+    if (selector) {
+      const target = area.querySelector<HTMLElement>(selector);
+      if (!target || !isWorkspaceElementVisible(target)) return false;
+      target.focus({ preventScroll: true });
+      return doc.activeElement === target;
+    }
+    return focusArea(area, restore);
+  };`,
+      `  const focus = (
+    name: string,
+    restore = true,
+    selector?: string,
+    allowKeyboardRaising = !shouldSuppressMobileAutoFocus(),
+  ) => {
+    if (!allowKeyboardRaising && name === "composer") return false;
+    const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
+      isWorkspaceElementVisible,
+    );
+    const area =
+      name === "content"
+        ? ((allowKeyboardRaising
+            ? areas.find((element) => element.dataset.workspaceArea === "composer")
+            : undefined) ??
+          areas.find(
+            (element) =>
+              element.dataset.workspaceArea === "pull-requests" || element.matches("main"),
+          ) ??
+          areas.find((element) => element.dataset.workspaceArea === "conversation") ??
+          areas.find((element) => element.dataset.workspaceArea === "panel"))
+        : areas.find((element) => element.dataset.workspaceArea === name);
+    if (!area) return false;
+    const surface = area.querySelector("[data-right-panel-surface-content]");
+    // A lazy surface's Suspense fallback is empty. Wait for its content instead
+    // of claiming focus on the tab strip before the useful controls mount.
+    if (surface && !surface.hasChildNodes()) return false;
+    if (!selector && surface?.contains(doc.activeElement)) return true;
+    if (selector) {
+      const target = area.querySelector<HTMLElement>(selector);
+      if (!target || !isWorkspaceElementVisible(target)) return false;
+      if (!allowKeyboardRaising && isKeyboardRaisingElement(target)) return false;
+      target.focus({ preventScroll: true });
+      return doc.activeElement === target;
+    }
+    return focusArea(area, restore, true, allowKeyboardRaising);
+  };`,
+      wf23Rel,
+    );
+    wf23Src = replaceExact(
+      wf23Src,
+      `  const recover = (event: FocusEvent) => {
+    const lost = event.target;
+    if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
+    const areaName = workspaceArea(lost)?.dataset.workspaceArea;
+    const recoveryArea = areaName === "conversation" ? "composer" : areaName;
+    const label = lost.getAttribute("aria-label");
+    requestAnimationFrame(() => {
+      if (
+        doc.activeElement !== doc.body ||`,
+      `  const recover = (event: FocusEvent) => {
+    if (shouldSuppressMobileAutoFocus()) return;
+    const lost = event.target;
+    if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
+    const areaName = workspaceArea(lost)?.dataset.workspaceArea;
+    const recoveryArea = areaName === "conversation" ? "composer" : areaName;
+    const label = lost.getAttribute("aria-label");
+    requestAnimationFrame(() => {
+      if (
+        shouldSuppressMobileAutoFocus() ||
+        doc.activeElement !== doc.body ||`,
+      wf23Rel,
+    );
+    wf23Src = replaceExact(
+      wf23Src,
+      `      if (next?.isOpen && (!before?.isOpen || next.activeSurfaceId !== before.activeSurfaceId))
+        requestWorkspaceFocus({ area: "panel" });`,
+      `      if (
+        next?.isOpen &&
+        (!before?.isOpen || next.activeSurfaceId !== before.activeSurfaceId) &&
+        !shouldSuppressMobileAutoFocus()
+      )
+        requestWorkspaceFocus({ area: "panel" });`,
+      wf23Rel,
+    );
+    wf23Src = replaceExact(
+      wf23Src,
+      `export function requestWorkspaceContentFocus() {
+  // Resolve after the layout commits: closing a maximized panel makes the
+  // composer available again, while hiding a sidebar may leave only the panel.
+  requestWorkspaceFocus({ area: "content" });
+}`,
+      `export function requestWorkspaceContentFocus() {
+  if (shouldSuppressMobileAutoFocus()) return;
+  // Resolve after the layout commits: closing a maximized panel makes the
+  // composer available again, while hiding a sidebar may leave only the panel.
+  requestWorkspaceFocus({ area: "content" });
+}`,
+      wf23Rel,
+    );
+    writeText(wf23Rel, wf23Src);
+  }
+  assertIncludes(wf23Src, "isKeyboardRaisingElement", wf23Rel);
+  assertIncludes(wf23Src, "if (shouldSuppressMobileAutoFocus()) return;", wf23Rel);
+}
+
+// 23d. apps/web/src/components/ui/sidebar.tsx
+{
+  const uis23Rel = "apps/web/src/components/ui/sidebar.tsx";
+  let uis23Src = readText(uis23Rel);
+  if (!uis23Src.includes("mobileSheetPopupRef")) {
+    uis23Src = replaceExact(
+      uis23Src,
+      `  const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
+  const gt = useGT();`,
+      `  const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
+  const mobileSheetPopupRef = React.useRef<HTMLDivElement | null>(null);
+  const gt = useGT();`,
+      uis23Rel,
+    );
+    uis23Src = replaceExact(
+      uis23Src,
+      `          {/* Children stay mounted while closed so their window shortcuts, like thread jumps, keep working. */}
+          <SheetPopup
+            keepMounted
+            {...(panelAnimationsActive ? {} : { transitionDurationMs: 0 })}`,
+      `          {/* Children stay mounted while closed so their window shortcuts, like thread jumps, keep working. */}
+          <SheetPopup
+            ref={mobileSheetPopupRef}
+            keepMounted
+            initialFocus={mobileSheetPopupRef}
+            finalFocus={(closeType) => {
+              if (closeType !== "keyboard") return false;
+              // Never bounce focus back into the composer or any text input when closing the mobile sheet.
+              const triggers = Array.from(
+                document.querySelectorAll<HTMLElement>(
+                  '[data-sidebar="trigger"], [data-bottom-sidebar-trigger="true"]',
+                ),
+              );
+              const visibleTrigger = triggers.find((el) => {
+                if (el.closest('[data-slot="sidebar"][data-mobile="true"]')) return false;
+                if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+                const style = window.getComputedStyle(el);
+                if (style.display === "none" || style.visibility === "hidden") return false;
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+              });
+              return visibleTrigger ?? false;
+            }}
+            {...(panelAnimationsActive ? {} : { transitionDurationMs: 0 })}`,
+      uis23Rel,
+    );
+    writeText(uis23Rel, uis23Src);
+  }
+  assertIncludes(uis23Src, "initialFocus={mobileSheetPopupRef}", uis23Rel);
+  assertIncludes(uis23Src, "return visibleTrigger ?? false;", uis23Rel);
+}
+
+// 23e. apps/web/src/components/chat/composerEventScope.ts
+{
+  const ces23Rel = "apps/web/src/components/chat/composerEventScope.ts";
+  let ces23Src = readText(ces23Rel);
+  if (!ces23Src.includes("useSuppressMobileAutoFocus")) {
+    ces23Src = replaceExact(
+      ces23Src,
+      `import { useComposerHandleContext } from "../../composerHandleContext";
+import { useMediaQuery } from "../../hooks/useMediaQuery";`,
+      `import { useComposerHandleContext } from "../../composerHandleContext";
+import { useSuppressMobileAutoFocus } from "../../lib/mobileAutoFocus";`,
+      ces23Rel,
+    );
+    ces23Src = replaceExact(
+      ces23Src,
+      `export function useComposerMenuProps() {
+  const composerRef = useComposerHandleContext();
+  const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+
+  return {
+    ...composerFloatingLayerProps,
+    // Focusing the editor on a touch device opens the on-screen keyboard, so the menu keeps its own focus return.
+    finalFocus:
+      composerRef && !isCoarsePointer
+        ? () => {`,
+      `export function useComposerMenuProps() {
+  const composerRef = useComposerHandleContext();
+  const suppressMobileAutoFocus = useSuppressMobileAutoFocus();
+
+  return {
+    ...composerFloatingLayerProps,
+    // Focusing the editor on a touch/mobile browser opens the on-screen keyboard, so the menu keeps its own focus return.
+    finalFocus:
+      composerRef && !suppressMobileAutoFocus
+        ? () => {`,
+      ces23Rel,
+    );
+    writeText(ces23Rel, ces23Src);
+  }
+  assertIncludes(ces23Src, "composerRef && !suppressMobileAutoFocus", ces23Rel);
+}
+
+// 23f. apps/web/src/components/chat/ProviderModelPicker.tsx
+{
+  const pmp23Rel = "apps/web/src/components/chat/ProviderModelPicker.tsx";
+  let pmp23Src = readText(pmp23Rel);
+  if (!pmp23Src.includes("useSuppressMobileAutoFocus")) {
+    pmp23Src = replaceExact(
+      pmp23Src,
+      `import { useMediaQuery } from "../../hooks/useMediaQuery";`,
+      `import { useSuppressMobileAutoFocus } from "../../lib/mobileAutoFocus";`,
+      pmp23Rel,
+    );
+    pmp23Src = replaceExact(
+      pmp23Src,
+      `  // Touch opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
+  const isCoarsePointer = useMediaQuery({ pointer: "coarse" });`,
+      `  // Touch/mobile opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
+  const suppressMobileAutoFocus = useSuppressMobileAutoFocus();`,
+      pmp23Rel,
+    );
+    pmp23Src = replaceExact(
+      pmp23Src,
+      `        initialFocus={isCoarsePointer ? popupRef : searchInputRef}`,
+      `        initialFocus={suppressMobileAutoFocus ? popupRef : searchInputRef}`,
+      pmp23Rel,
+    );
+    writeText(pmp23Rel, pmp23Src);
+  }
+  assertIncludes(pmp23Src, "initialFocus={suppressMobileAutoFocus ? popupRef : searchInputRef}", pmp23Rel);
+}
+
+// 23g. apps/web/src/components/chat/ModelPickerContent.tsx
+{
+  const mpc23Rel = "apps/web/src/components/chat/ModelPickerContent.tsx";
+  let mpc23Src = readText(mpc23Rel);
+  if (!mpc23Src.includes("shouldSuppressMobileAutoFocus")) {
+    mpc23Src = replaceExact(
+      mpc23Src,
+      `import { useLegendListRef } from "~/hooks/useLegendListRef";`,
+      `import { useLegendListRef } from "~/hooks/useLegendListRef";
+import { shouldSuppressMobileAutoFocus } from "../../lib/mobileAutoFocus";`,
+      mpc23Rel,
+    );
+    mpc23Src = replaceExact(
+      mpc23Src,
+      `  const handleSelectInstance = (instanceId: ProviderInstanceId | "favorites") => {
+    setSelectedInstanceId(instanceId);
+    // Focusing the search on touch raises the on-screen keyboard on every provider tap.
+    if (window.matchMedia("(pointer: coarse)").matches) return;
+    window.requestAnimationFrame(() => {
+      focusSearchInput();
+    });
+  };`,
+      `  const handleSelectInstance = (instanceId: ProviderInstanceId | "favorites") => {
+    setSelectedInstanceId(instanceId);
+    // Focusing the search on mobile/touch raises the on-screen keyboard on every provider tap.
+    if (shouldSuppressMobileAutoFocus()) return;
+    window.requestAnimationFrame(() => {
+      focusSearchInput();
+    });
+  };`,
+      mpc23Rel,
+    );
+    writeText(mpc23Rel, mpc23Src);
+  }
+  assertIncludes(mpc23Src, "if (shouldSuppressMobileAutoFocus()) return;", mpc23Rel);
+}
+
+// 23h. apps/web/src/components/chat/useThreadLifecycle.tsx
+{
+  const tl23Rel = "apps/web/src/components/chat/useThreadLifecycle.tsx";
+  let tl23Src = readText(tl23Rel);
+  if (!tl23Src.includes("shouldSuppressMobileAutoFocus")) {
+    tl23Src = replaceExact(
+      tl23Src,
+      `import { useStableCallback } from "../../hooks/useStableCallback";`,
+      `import { useStableCallback } from "../../hooks/useStableCallback";
+import { shouldSuppressMobileAutoFocus } from "../../lib/mobileAutoFocus";`,
+      tl23Rel,
+    );
+    tl23Src = replaceExact(
+      tl23Src,
+      `    if (currentRouteThreadKeyRef.current === routeThreadKey) {
+      window.requestAnimationFrame(() => {
+        if (currentRouteThreadKeyRef.current === routeThreadKey) composerRef.current?.focusAtEnd();
+      });
+    }`,
+      `    if (currentRouteThreadKeyRef.current === routeThreadKey && !shouldSuppressMobileAutoFocus()) {
+      window.requestAnimationFrame(() => {
+        if (currentRouteThreadKeyRef.current === routeThreadKey && !shouldSuppressMobileAutoFocus()) {
+          composerRef.current?.focusAtEnd();
+        }
+      });
+    }`,
+      tl23Rel,
+    );
+    writeText(tl23Rel, tl23Src);
+  }
+  assertIncludes(tl23Src, "shouldSuppressMobileAutoFocus", tl23Rel);
+}
+
+// 23i. apps/web/src/components/chat/useTimelineRewind.ts
+{
+  const tr23Rel = "apps/web/src/components/chat/useTimelineRewind.ts";
+  let tr23Src = readText(tr23Rel);
+  if (!tr23Src.includes("shouldSuppressMobileAutoFocus")) {
+    tr23Src = replaceExact(
+      tr23Src,
+      `import { useStableCallback } from "../../hooks/useStableCallback";`,
+      `import { useStableCallback } from "../../hooks/useStableCallback";
+import { shouldSuppressMobileAutoFocus } from "../../lib/mobileAutoFocus";`,
+      tr23Rel,
+    );
+    tr23Src = replaceExact(
+      tr23Src,
+      `      requestAnimationFrame(() => {
+        if (currentRouteThreadKeyRef.current === routeThreadKey) composerRef.current?.focusAtEnd();
+      });`,
+      `      if (!shouldSuppressMobileAutoFocus()) {
+        requestAnimationFrame(() => {
+          if (currentRouteThreadKeyRef.current === routeThreadKey && !shouldSuppressMobileAutoFocus()) {
+            composerRef.current?.focusAtEnd();
+          }
+        });
+      }`,
+      tr23Rel,
+    );
+    writeText(tr23Rel, tr23Src);
+  }
+  assertIncludes(tr23Src, "shouldSuppressMobileAutoFocus", tr23Rel);
+}
+
 console.log(
   `[apply-overlay] Successfully applied & verified ${DISPLAY_BRAND_NAME} overlay on pure official base (${TARGET_REPO}).`,
 );

@@ -44,7 +44,15 @@ const TARGET_FILES = [
   "apps/server/src/http.ts",
   "apps/web/src/versionSkew.ts",
   "apps/web/src/lib/chunkReloadGuard.ts",
+  "apps/web/src/lib/mobileAutoFocus.ts",
+  "apps/web/src/lib/workspaceFocus.ts",
   "apps/web/src/lib/stardustSemanticIcons.ts",
+  "apps/web/src/components/chat/useComposerFocus.ts",
+  "apps/web/src/components/chat/composerEventScope.ts",
+  "apps/web/src/components/chat/ProviderModelPicker.tsx",
+  "apps/web/src/components/chat/ModelPickerContent.tsx",
+  "apps/web/src/components/chat/useThreadLifecycle.tsx",
+  "apps/web/src/components/chat/useTimelineRewind.ts",
   "apps/web/src/components/sidebar/stardustCategories.ts",
   "apps/web/src/components/sidebar/routeReveal.ts",
   "apps/web/src/components/sidebar/StardustSidebarCategoryModals.tsx",
@@ -213,6 +221,7 @@ const KNOWN_GLOBALS = new Set([
   "SVGElement",
   "Node",
   "NodeList",
+  "ShadowRoot",
   "DOMRect",
   "DOMParser",
   "MutationObserver",
@@ -423,6 +432,7 @@ export async function runSafetyAudit() {
     "stardust-win/assets/stardust-enhancer.js",
     "stardust-win/patch-dist-bundle.mjs",
     "stardust-win/apply-overlay.mjs",
+    "stardust-win/verify-overlay-safety.mjs",
   ]) {
     const full = path.join(repoRoot, jsRel);
     if (!fs.existsSync(full)) {
@@ -438,6 +448,7 @@ export async function runSafetyAudit() {
   }
 
   for (const [assetRel, destRel] of [
+    ["stardust-win/assets/mobileAutoFocus.ts", "apps/web/src/lib/mobileAutoFocus.ts"],
     ["stardust-win/assets/MarkdownCarouselBlock.tsx", "apps/web/src/components/chat/MarkdownCarouselBlock.tsx"],
     ["stardust-win/assets/SidebarDraftBlock.tsx", "apps/web/src/components/sidebar/SidebarDraftBlock.tsx"],
     ["stardust-win/assets/stardustCategories.ts", "apps/web/src/components/sidebar/stardustCategories.ts"],

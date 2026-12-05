@@ -1,5 +1,6 @@
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
+import { shouldSuppressMobileAutoFocus } from "../../lib/mobileAutoFocus";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type ProviderInstanceId,
@@ -497,8 +498,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const handleSelectInstance = (instanceId: ProviderInstanceId | "favorites") => {
     setSelectedInstanceId(instanceId);
-    // Focusing the search on touch raises the on-screen keyboard on every provider tap.
-    if (window.matchMedia("(pointer: coarse)").matches) return;
+    // Focusing the search on mobile/touch raises the on-screen keyboard on every provider tap.
+    if (shouldSuppressMobileAutoFocus()) return;
     window.requestAnimationFrame(() => {
       focusSearchInput();
     });
