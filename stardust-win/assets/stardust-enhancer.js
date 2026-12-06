@@ -4696,8 +4696,9 @@
       }
       const effectiveRoutePath = getEffectiveRoutePath();
       if (isModalRoutePath(effectiveRoutePath)) {
-        unmountRailCleanly();
-        return;
+        // Usage and Settings render inside AppRouteModal over the still-visible sidebar;
+        // close floating rail popovers, but keep #t3-project-rail mounted to avoid layout jump/flash.
+        closeAllFloatingPopovers();
       }
       const ctx = findSidebarState();
       if (!ctx) {
