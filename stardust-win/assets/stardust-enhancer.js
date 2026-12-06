@@ -396,6 +396,25 @@
       );
     }
 
+    const BLOCKING_MODAL_OVERLAY_SELECTOR = [
+      '[data-slot="dialog-popup"]:not([data-closed]):not([hidden])',
+      '[data-slot="alert-dialog-popup"]:not([data-closed]):not([hidden])',
+      '[data-slot="command-dialog-popup"]:not([data-closed]):not([hidden])',
+      '[data-project-scope-popup="true"]:not([data-closed]):not([hidden])',
+    ].join(', ');
+
+    const MODAL_AUTO_CLOSE_SELECTOR = [
+      BLOCKING_MODAL_OVERLAY_SELECTOR,
+      '[data-slot="combobox-popup"][data-open]',
+    ].join(', ');
+
+    function isBlockingModalOpen() {
+      return Boolean(
+        isModalRoutePath(getEffectiveRoutePath()) ||
+          document.querySelector(BLOCKING_MODAL_OVERLAY_SELECTOR)
+      );
+    }
+
     function setFloatingOpenState(el, isOpen) {
       if (!el) return;
       el.setAttribute('data-open', isOpen ? '1' : '0');
@@ -1554,6 +1573,10 @@
     function openUtilityContextMenu(mouseEvent, cfg, tierValues, isAtTop) {
       mouseEvent.preventDefault();
       mouseEvent.stopPropagation();
+      if (isBlockingModalOpen()) {
+        closeAllFloatingPopovers();
+        return;
+      }
       hideRailTooltip();
       closeNotifPopover();
       closeExportPopover();
@@ -1968,6 +1991,10 @@
     function openRailContextMenu(mouseEvent, item, tierItems, allCombinedValues) {
       mouseEvent.preventDefault();
       mouseEvent.stopPropagation();
+      if (isBlockingModalOpen()) {
+        closeAllFloatingPopovers();
+        return;
+      }
       hideRailTooltip();
       closeNotifPopover();
       closeExportPopover();
@@ -2228,6 +2255,10 @@
     }
 
     function toggleNotifPopover(anchorBtn) {
+      if (isBlockingModalOpen()) {
+        closeAllFloatingPopovers();
+        return;
+      }
       closeExportPopover();
       closeWorkflowQuickHubFromRail();
       closeRailContextMenu();
@@ -2451,6 +2482,10 @@
     }
 
     function toggleExportPopover(anchorBtn) {
+      if (isBlockingModalOpen()) {
+        closeAllFloatingPopovers();
+        return;
+      }
       closeNotifPopover();
       closeWorkflowQuickHubFromRail();
       closeRailContextMenu();
@@ -4037,6 +4072,7 @@
         const dragMeta = btn.__t3Cfg?.dragMeta;
         if (
           !dragMeta ||
+          isBlockingModalOpen() ||
           e.pointerType === 'touch' ||
           e.button !== 0 ||
           e.ctrlKey ||
@@ -4137,16 +4173,26 @@
           window.removeEventListener('blur', onWindowBlur);
         };
 
-        const onWindowBlur = () => {
+        const cancelDrag = (reRender = false) => {
           if (activeRailDrag !== drag) return;
           detachListeners();
           const wasStarted = drag.started;
+          try {
+            if (btn.hasPointerCapture?.(drag.pointerId)) {
+              btn.releasePointerCapture(drag.pointerId);
+            }
+          } catch {}
           cleanupRailDragVisuals();
           if (wasStarted || pendingRailRenderAfterDrag) {
             pendingRailRenderAfterDrag = false;
             invalidateRailSignatures();
-            renderProjectRail();
+            if (reRender) renderProjectRail();
           }
+        };
+        drag.cancel = cancelDrag;
+
+        const onWindowBlur = () => {
+          cancelDrag(true);
         };
 
         const onEnd = (ev) => {
@@ -4204,6 +4250,10 @@
     }
 
     function showRailTooltip(btn) {
+      if (isBlockingModalOpen()) {
+        hideRailTooltip();
+        return;
+      }
       const title = btn.getAttribute('data-tip-title');
       if (!title) return;
       activeTooltipBtn = btn;
@@ -4598,7 +4648,6 @@
     }
 
     function buildRawRailInputSignature({
-      effectiveRoutePath,
       selectedSet,
       projectItems,
       projects,
@@ -4649,8 +4698,6 @@
       }
 
       return (
-        effectiveRoutePath +
-        '|' +
         scopeSig +
         '|' +
         railOrdSig +
@@ -4691,11 +4738,16 @@
 
     function renderProjectRail() {
       if (activeRailDrag) {
-        pendingRailRenderAfterDrag = true;
-        return;
+        if (isBlockingModalOpen()) {
+          if (typeof activeRailDrag.cancel === 'function') activeRailDrag.cancel(false);
+          else cleanupRailDragVisuals();
+        } else {
+          pendingRailRenderAfterDrag = true;
+          return;
+        }
       }
       const effectiveRoutePath = getEffectiveRoutePath();
-      if (isModalRoutePath(effectiveRoutePath)) {
+      if (isModalRoutePath(effectiveRoutePath) && anyFloatingPopoverOpen()) {
         // Usage and Settings render inside AppRouteModal over the still-visible sidebar;
         // close floating rail popovers, but keep #t3-project-rail mounted to avoid layout jump/flash.
         closeAllFloatingPopovers();
@@ -4714,8 +4766,9 @@
         return;
       }
       if (
-        (isMobileSidebar && !sidebar.hasAttribute('data-open')) ||
-        (!isMobileSidebar && sidebar.getAttribute('data-state') === 'collapsed')
+        ((isMobileSidebar && !sidebar.hasAttribute('data-open')) ||
+          (!isMobileSidebar && sidebar.getAttribute('data-state') === 'collapsed')) &&
+        anyFloatingPopoverOpen()
       ) {
         closeAllFloatingPopovers();
       }
@@ -4755,7 +4808,6 @@
       const exportEnabled = isThreadExportEnabled();
 
       const rawRailInputSig = buildRawRailInputSignature({
-        effectiveRoutePath,
         selectedSet,
         projectItems,
         projects,
@@ -5217,6 +5269,10 @@
           badgeCount: wfSummary.activeCount,
           badgeRunning: wfSummary.activeCount > 0,
           onClick: (_e, btnEl) => {
+            if (isBlockingModalOpen()) {
+              closeAllFloatingPopovers();
+              return;
+            }
             closeNotifPopover();
             closeExportPopover();
             closeRailContextMenu();
@@ -5244,15 +5300,11 @@
       patchRailZone(scrollBox, scrollSpecs);
     }
 
-    const MODAL_AUTO_CLOSE_SELECTOR = [
-      '[data-slot="dialog-popup"]:not([data-closed]):not([hidden])',
-      '[data-slot="alert-dialog-popup"]:not([data-closed]):not([hidden])',
-      '[data-slot="command-dialog-popup"]:not([data-closed]):not([hidden])',
-      '[data-project-scope-popup="true"]:not([data-closed]):not([hidden])',
-      '[data-slot="combobox-popup"][data-open]',
-    ].join(', ');
-
     function dismissPopoversIfModalOrRouteCovered() {
+      if (activeRailDrag && isBlockingModalOpen()) {
+        if (typeof activeRailDrag.cancel === 'function') activeRailDrag.cancel(false);
+        else cleanupRailDragVisuals();
+      }
       if (!anyFloatingPopoverOpen()) return;
       const path = getEffectiveRoutePath();
       if (isModalRoutePath(path) || document.querySelector(MODAL_AUTO_CLOSE_SELECTOR)) {
@@ -5649,7 +5701,8 @@
       document.removeEventListener('keydown', onDocKeyDown);
       if (rafId) cancelAnimationFrame(rafId);
       closeAllFloatingPopovers();
-      cleanupRailDragVisuals();
+      if (typeof activeRailDrag?.cancel === 'function') activeRailDrag.cancel(false);
+      else cleanupRailDragVisuals();
     };
   };
 
