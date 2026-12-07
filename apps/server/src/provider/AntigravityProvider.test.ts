@@ -31,6 +31,7 @@ import type { ServerProvider } from "@t3tools/contracts";
 import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
+  type ObservedAntigravityThinkingLevel,
 } from "./AntigravityProvider.ts";
 import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
 
@@ -140,9 +141,13 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly rememberedThinkingLevels?: ReadonlyMap<string, ObservedAntigravityThinkingLevel>;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
+  const savedThinkingLevels = yield* Ref.make<
+    ReadonlyArray<ReadonlyMap<string, ObservedAntigravityThinkingLevel>>
+  >([]);
   const initialProbe = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
   const probeCalls = yield* Ref.make(0);
   const safetyCalls = yield* Ref.make(0);
@@ -159,6 +164,11 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
       rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
+      ...(options.rememberedThinkingLevels
+        ? { rememberedThinkingLevels: options.rememberedThinkingLevels }
+        : {}),
+      rememberThinkingLevels: (levels) =>
+        Ref.update(savedThinkingLevels, (saved) => [...saved, levels]),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
         Effect.flatten,
@@ -194,6 +204,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     initialize,
     nextPublish,
     savedRuntimeModes,
+    savedThinkingLevels,
   };
 });
 
@@ -647,7 +658,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           currentValue: "high",
         });
         expect(carbon?.isDefault).toBeUndefined();
-        expect(carbon?.capabilities?.optionDescriptors).toEqual([]);
+        expect(carbon?.capabilities?.optionDescriptors?.[0]).toMatchObject({
+          id: "thought_level",
+          currentValue: "high",
+          options: [{ id: "low" }, { id: "medium" }, { id: "high" }],
+        });
 
         // Updating an observed model's choices keeps its recorded default while still offered,
         // and falls back if the agent removes that default.
@@ -753,6 +768,118 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(
           updatedAfterFresh.models.find((model) => model.slug === "carbon")?.aliases,
         ).toContain(ANTIGRAVITY_DEFAULT_MODEL);
+      }),
+  );
+
+  it.effect(
+    "self-heals unprobed non-default models and remembers observed thinking levels across restarts",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        const thinking = (
+          currentValue: string,
+          levels: ReadonlyArray<string> = ["low", "medium", "high"],
+        ) =>
+          ({
+            id: "thought_level",
+            name: "Thinking Level",
+            category: "thought_level",
+            type: "select",
+            currentValue,
+            options: levels.map((value) => ({ value, name: value })),
+          }) satisfies EffectAcpSchema.SessionConfigOption;
+        const catalogModels = {
+          ...modelConfig,
+          currentValue: "gemini-4-neon",
+          options: [
+            { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+            { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+            { value: "claude-opus-5-5", name: "Claude Opus 5.5" },
+          ],
+        } satisfies EffectAcpSchema.SessionConfigOption;
+
+        yield* harness.provider.onSessionStarted(
+          {
+            ...started,
+            sessionSetupResult: {
+              sessionId: "session-unprobed",
+              configOptions: [
+                catalogModels,
+                thinking("high", ["low", "medium", "high", "xhigh"]),
+              ],
+            },
+          },
+          "/workspace",
+        );
+        const initialSnapshot = yield* harness.provider.snapshot.getSnapshot;
+        expect(
+          initialSnapshot.models.find((model) => model.slug === "gemini-4-carbon")?.capabilities,
+        ).toBeNull();
+        expect(
+          initialSnapshot.models.find((model) => model.slug === "claude-opus-5-5")?.capabilities,
+        ).toBeNull();
+
+        // Live-switching to Claude Opus 5.5 at "low" learns its options with Claude's safe "medium" fallback.
+        yield* harness.provider.onConfigOptionsUpdated([
+          { ...catalogModels, currentValue: "claude-opus-5-5" },
+          thinking("low", ["low", "medium", "high"]),
+        ]);
+        const afterClaudeSwitch = yield* harness.provider.snapshot.getSnapshot;
+        expect(
+          afterClaudeSwitch.models.find((model) => model.slug === "claude-opus-5-5")?.capabilities
+            ?.optionDescriptors?.[0],
+        ).toMatchObject({
+          id: "thought_level",
+          currentValue: "medium",
+          options: [{ id: "low" }, { id: "medium" }, { id: "high" }],
+        });
+
+        // Resuming a Carbon session after restart fills in Carbon's levels when the disk cache lacked them.
+        const savedLevels = (yield* Ref.get(harness.savedThinkingLevels)).at(-1);
+        expect(savedLevels?.get("claude-opus-5-5")).toMatchObject({
+          authoritative: false,
+        });
+        const restarted = yield* makeHarness({
+          ...(savedLevels ? { rememberedThinkingLevels: savedLevels } : {}),
+        });
+        yield* restarted.initialize;
+        yield* restarted.provider.onSessionStarted(
+          {
+            ...started,
+            sessionSetupResult: {
+              sessionId: "session-resumed-carbon",
+              configOptions: [
+                { ...catalogModels, currentValue: "gemini-4-carbon" },
+                thinking("low", ["low", "medium", "high"]),
+              ],
+            },
+          },
+          "/workspace",
+          { resumed: true },
+        );
+        const healed = mergeProviderSnapshot(
+          initialSnapshot,
+          yield* restarted.provider.snapshot.getSnapshot,
+        );
+        expect(
+          healed.models.find((model) => model.slug === "gemini-4-carbon")?.capabilities
+            ?.optionDescriptors?.[0],
+        ).toMatchObject({
+          id: "thought_level",
+          currentValue: "high",
+          options: [{ id: "low" }, { id: "medium" }, { id: "high" }],
+        });
+        expect(
+          healed.models.find((model) => model.slug === "claude-opus-5-5")?.capabilities
+            ?.optionDescriptors?.[0],
+        ).toMatchObject({
+          id: "thought_level",
+          currentValue: "medium",
+        });
+
+        yield* restarted.provider.onSignedOut;
+        expect((yield* Ref.get(restarted.savedThinkingLevels)).at(-1)?.size).toBe(0);
       }),
   );
 

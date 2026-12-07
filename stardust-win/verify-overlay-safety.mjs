@@ -31,6 +31,7 @@ const TARGET_FILES = [
   "apps/server/src/provider/AntigravityProvider.ts",
   "apps/server/src/provider/antigravityAuthSupport.ts",
   "apps/server/src/provider/Drivers/AntigravityDriver.ts",
+  "apps/server/src/provider/ProviderRegistry.ts",
   "apps/server/src/provider/ClaudeProvider.ts",
   "apps/server/src/telemetry/AnalyticsService.ts",
   "apps/server/src/textGeneration/AntigravityTextGeneration.ts",

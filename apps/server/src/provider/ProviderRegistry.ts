@@ -169,6 +169,31 @@ const makeManualProviderMaintenanceCapabilities = (provider: ProviderDriverKind)
 const hasModelCapabilities = (model: ServerProvider["models"][number]): boolean =>
   (model.capabilities?.optionDescriptors?.length ?? 0) > 0;
 
+const needsAntigravityModelCapabilitiesProbe = (provider: ServerProvider): boolean => {
+  if (
+    provider.driver !== ProviderDriverKind.make("antigravity") ||
+    !provider.enabled ||
+    !provider.installed ||
+    provider.auth.status !== "authenticated"
+  ) {
+    return false;
+  }
+  const builtInModels = provider.models.filter((model) => !model.isCustom);
+  if (builtInModels.length <= 1) {
+    return false;
+  }
+  if (builtInModels.some((model) => model.capabilities === null)) {
+    return true;
+  }
+  const anyHasCapabilities = builtInModels.some(hasModelCapabilities);
+  const nonDefaultModels = builtInModels.filter((model) => model.isDefault !== true);
+  return (
+    anyHasCapabilities &&
+    nonDefaultModels.length > 0 &&
+    !nonDefaultModels.some(hasModelCapabilities)
+  );
+};
+
 const MAX_WORKSPACE_SNAPSHOTS_PER_PROVIDER = 16;
 
 function dropProviderWorkspaceSnapshot(provider: ServerProvider, cwd: string): ServerProvider {
@@ -306,7 +331,11 @@ const mergeProviderModels = (
     if (!previousModel) {
       return model;
     }
-    const retainCapabilities = !hasModelCapabilities(model) && hasModelCapabilities(previousModel);
+    const retainCapabilities =
+      (!hasModelCapabilities(model) &&
+        (hasModelCapabilities(previousModel) ||
+          (model.capabilities === null && previousModel.capabilities !== null))) ||
+      (preserveDefault && hasModelCapabilities(previousModel));
     const retainDefault = preserveDefault && previousModel.isDefault === true;
     if (!retainCapabilities && !retainDefault) {
       return model;
@@ -697,6 +726,67 @@ export const layer = Layer.effect(
         );
       }
     });
+    const antigravityAutoProbes = yield* Queue.unbounded<{
+      readonly instanceId: ProviderInstanceId;
+      readonly slugsKey: string;
+    }>();
+    const antigravityAutoProbedKeys = new Set<string>();
+    const antigravityAutoProbeCooldownUntil = new Map<string, number>();
+    const antigravityAutoProbeQueued = new Set<ProviderInstanceId>();
+    const ANTIGRAVITY_AUTO_PROBE_RETRY_COOLDOWN_MS = 5 * 60_000;
+    const enqueueAntigravityModelProbes = (
+      providers: ReadonlyArray<ServerProvider>,
+    ): Effect.Effect<void> =>
+      DateTime.now.pipe(
+        Effect.flatMap((now) => {
+          const nowMs = DateTime.toEpochMillis(now);
+          const pending: Array<{
+            readonly instanceId: ProviderInstanceId;
+            readonly slugsKey: string;
+          }> = [];
+          for (const candidate of providers) {
+            if (candidate.driver !== ProviderDriverKind.make("antigravity")) {
+              continue;
+            }
+            if (!candidate.enabled || candidate.auth.status === "unauthenticated") {
+              const prefix = `${candidate.instanceId}:`;
+              for (const key of antigravityAutoProbedKeys) {
+                if (key.startsWith(prefix)) {
+                  antigravityAutoProbedKeys.delete(key);
+                }
+              }
+              for (const key of antigravityAutoProbeCooldownUntil.keys()) {
+                if (key.startsWith(prefix)) {
+                  antigravityAutoProbeCooldownUntil.delete(key);
+                }
+              }
+              continue;
+            }
+            if (
+              !needsAntigravityModelCapabilitiesProbe(candidate) ||
+              antigravityAutoProbeQueued.has(candidate.instanceId)
+            ) {
+              continue;
+            }
+            const slugsKey = `${candidate.instanceId}:${candidate.models
+              .filter((model) => !model.isCustom)
+              .map((model) => model.slug)
+              .toSorted()
+              .join(",")}`;
+            const cooldownUntil = antigravityAutoProbeCooldownUntil.get(slugsKey) ?? 0;
+            if (antigravityAutoProbedKeys.has(slugsKey) || nowMs < cooldownUntil) {
+              continue;
+            }
+            antigravityAutoProbeQueued.add(candidate.instanceId);
+            pending.push({ instanceId: candidate.instanceId, slugsKey });
+          }
+          return pending.length === 0
+            ? Effect.void
+            : Effect.forEach(pending, (item) => Queue.offer(antigravityAutoProbes, item), {
+                discard: true,
+              });
+        }),
+      );
     const syncProvider = Effect.fn("syncProvider")(function* (
       provider: ServerProvider,
       options?: {
@@ -720,6 +810,7 @@ export const layer = Layer.effect(
       }
       const providers = yield* upsertProviders([provider], options);
       yield* refreshCompatibility;
+      yield* enqueueAntigravityModelProbes(providers);
       return providers;
     });
 
@@ -1381,6 +1472,55 @@ export const layer = Layer.effect(
         Effect.ignoreCause({ log: true }),
       ),
     ).pipe(Effect.forkScoped);
+    yield* Stream.runForEach(
+      Stream.fromQueue(antigravityAutoProbes),
+      ({ instanceId, slugsKey }) =>
+        instanceRegistry.getInstance(instanceId).pipe(
+          Effect.flatMap((instance) => {
+            if (!instance?.refreshModels) {
+              return Effect.void;
+            }
+            return instance.refreshModels().pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  antigravityAutoProbedKeys.add(slugsKey);
+                  antigravityAutoProbeCooldownUntil.delete(slugsKey);
+                }),
+              ),
+              Effect.andThen(
+                Effect.gen(function* () {
+                  if (!(yield* isCurrentInstance(instance))) {
+                    return;
+                  }
+                  const source = buildSnapshotSource(instance);
+                  const snapshot = yield* source.getSnapshot;
+                  yield* correlateSnapshotWithSource(source, snapshot).pipe(
+                    Effect.flatMap(syncProvider),
+                  );
+                }),
+              ),
+              Effect.tapError(() =>
+                DateTime.now.pipe(
+                  Effect.tap((failedAt) =>
+                    Effect.sync(() => {
+                      antigravityAutoProbeCooldownUntil.set(
+                        slugsKey,
+                        DateTime.toEpochMillis(failedAt) + ANTIGRAVITY_AUTO_PROBE_RETRY_COOLDOWN_MS,
+                      );
+                    }),
+                  ),
+                ),
+              ),
+            );
+          }),
+          Effect.ignoreCause({ log: true }),
+          Effect.ensuring(
+            Effect.sync(() => {
+              antigravityAutoProbeQueued.delete(instanceId);
+            }),
+          ),
+        ),
+    ).pipe(Effect.forkScoped);
 
     const runtimeModeLimits = Effect.fn("ProviderRegistry.runtimeModeLimits")(function* (input: {
       readonly instanceId: ProviderInstanceId;
@@ -1421,6 +1561,7 @@ export const layer = Layer.effect(
     });
 
     const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
+      yield* enqueueAntigravityModelProbes(yield* Ref.get(providersRef));
       const { updatedAt } = yield* manifestService.refreshOnDemand;
       // The first pass can be one that started before the fetch, so allow one more.
       for (let pass = 0; pass < 2; pass++) {

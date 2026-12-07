@@ -72,7 +72,10 @@ import {
 } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
-import { makeAntigravityProvider } from "../AntigravityProvider.ts";
+import {
+  makeAntigravityProvider,
+  type ObservedAntigravityThinkingLevel,
+} from "../AntigravityProvider.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
@@ -95,6 +98,65 @@ const RememberedRuntimeModes = Schema.fromJsonString(
 );
 const decodeRememberedRuntimeModes = Schema.decodeUnknownOption(RememberedRuntimeModes);
 const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);
+const RememberedSelectOption = Schema.Struct({
+  value: Schema.String,
+  name: Schema.String,
+  description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+const RememberedThinkingConfig = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  category: Schema.Literal("thought_level"),
+  type: Schema.Literal("select"),
+  currentValue: Schema.String,
+  options: Schema.Array(RememberedSelectOption),
+});
+const RememberedThinkingEntry = Schema.Struct({
+  config: Schema.NullOr(RememberedThinkingConfig),
+  authoritative: Schema.Boolean,
+});
+const RememberedThinkingLevels = Schema.fromJsonString(
+  Schema.Struct({
+    authMethod: Schema.String,
+    levels: Schema.Record(Schema.String, RememberedThinkingEntry),
+  }),
+);
+const decodeRememberedThinkingLevels = Schema.decodeUnknownOption(RememberedThinkingLevels);
+const encodeRememberedThinkingLevels = Schema.encodeSync(RememberedThinkingLevels);
+
+function serializeThinkingLevels(
+  authMethod: string,
+  levels: ReadonlyMap<string, ObservedAntigravityThinkingLevel>,
+): string {
+  const serialized: Record<string, typeof RememberedThinkingEntry.Type> = {};
+  for (const [slug, entry] of levels) {
+    serialized[slug] = {
+      authoritative: entry.authoritative,
+      config:
+        entry.config === null
+          ? null
+          : {
+              id: entry.config.id,
+              name: entry.config.name,
+              ...(entry.config.description !== undefined
+                ? { description: entry.config.description }
+                : {}),
+              category: "thought_level",
+              type: "select",
+              currentValue: entry.config.currentValue,
+              options: entry.config.options
+                .flatMap((item) => ("value" in item ? [item] : item.options))
+                .map((option) => ({
+                  value: option.value,
+                  name: option.name,
+                  ...(option.description !== undefined ? { description: option.description } : {}),
+                })),
+            },
+    };
+  }
+  return encodeRememberedThinkingLevels({ authMethod, levels: serialized });
+}
 const REFRESH_FAILED =
   "Could not refresh Antigravity models. The previous model list is unchanged.";
 const PYTHON_SOCKS_REQUIRED = "python-socks is required to use a SOCKS proxy";
@@ -192,6 +254,20 @@ export const AntigravityDriver: ProviderDriver<
         decodeRememberedRuntimeModes(contents).pipe(
           Option.filter((saved) => saved.authMethod === auth.authMethod),
           Option.map((saved) => saved.modes),
+          Option.getOrUndefined,
+        ),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const thinkingLevelsPath = path.join(profileDirectory, "t3-thinking-levels.json");
+    const rememberedThinkingLevels = yield* fileSystem.readFileString(thinkingLevelsPath).pipe(
+      Effect.map((contents) =>
+        decodeRememberedThinkingLevels(contents).pipe(
+          Option.filter((saved) => saved.authMethod === auth.authMethod),
+          Option.map(
+            (saved): ReadonlyMap<string, ObservedAntigravityThinkingLevel> =>
+              new Map(Object.entries(saved.levels)),
+          ),
           Option.getOrUndefined,
         ),
       ),
@@ -613,6 +689,16 @@ export const AntigravityDriver: ProviderDriver<
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
+        ),
+      ...(rememberedThinkingLevels ? { rememberedThinkingLevels } : {}),
+      rememberThinkingLevels: (levels) =>
+        writeFileStringAtomically({
+          filePath: thinkingLevelsPath,
+          contents: serializeThinkingLevels(auth.authMethod, levels),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.catch(() => Effect.logWarning("Could not save Antigravity thinking levels.")),
         ),
       supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),

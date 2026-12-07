@@ -2699,6 +2699,195 @@ it.layer(
     );
 
     it.effect(
+      "auto-probes Antigravity model capabilities once when non-default models lack probed levels",
+      () =>
+        Effect.gen(function* () {
+          const driver = ProviderDriverKind.make("antigravity");
+          const instanceId = ProviderInstanceId.make("antigravity_antigravity_2");
+          const neonCapabilities = createModelCapabilities({
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                label: "Thinking Level",
+                type: "select",
+                options: [
+                  { id: "low", label: "Low" },
+                  { id: "medium", label: "Medium" },
+                  { id: "high", label: "High" },
+                  { id: "xhigh", label: "Extra" },
+                ],
+                currentValue: "high",
+                role: "reasoning",
+              },
+            ],
+          });
+          const carbonCapabilities = createModelCapabilities({
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                label: "Thinking Level",
+                type: "select",
+                options: [
+                  { id: "low", label: "Low" },
+                  { id: "medium", label: "Medium" },
+                  { id: "high", label: "High" },
+                ],
+                currentValue: "high",
+                role: "reasoning",
+              },
+            ],
+          });
+          const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
+          const snapshotRef = yield* Ref.make<ServerProvider>({
+            instanceId,
+            driver,
+            status: "ready",
+            enabled: true,
+            installed: true,
+            auth: { status: "authenticated", type: "oauth-personal" },
+            checkedAt: "2026-12-07T00:00:00.000Z",
+            version: "1.5.23",
+            models: [
+              {
+                slug: "gemini-4-neon",
+                name: "Gemini 4 Neon",
+                isCustom: false,
+                isDefault: true,
+                capabilities: neonCapabilities,
+              },
+              {
+                slug: "gemini-4-carbon",
+                name: "Gemini 4 Carbon",
+                isCustom: false,
+                // Legacy unprobed cache where non-default models all had empty optionDescriptors.
+                capabilities: emptyCapabilities,
+              },
+              {
+                slug: "gemini-pro-orchestrator",
+                name: "Orchestrator (Carbon)",
+                isCustom: false,
+                capabilities: emptyCapabilities,
+              },
+            ],
+            slashCommands: [],
+            skills: [],
+          });
+          const refreshModelsCalls = yield* Ref.make(0);
+          const instance = {
+            instanceId,
+            driverKind: driver,
+            continuationIdentity: {
+              driverKind: driver,
+              continuationKey: `${driver}:instance:${instanceId}`,
+            },
+            displayName: "Antigravity_2",
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: driver,
+                    packageName: null,
+                  }),
+                ),
+              getSnapshot: Ref.get(snapshotRef),
+              refresh: Ref.get(snapshotRef),
+              streamChanges: Stream.empty,
+              applyUsageLimits: () => Effect.void,
+            },
+            refreshModels: () =>
+              Ref.updateAndGet(refreshModelsCalls, (count) => count + 1).pipe(
+                Effect.tap(() =>
+                  Ref.update(snapshotRef, (current) => ({
+                    ...current,
+                    models: [
+                      current.models[0]!,
+                      { ...current.models[1]!, capabilities: carbonCapabilities },
+                      // Orchestrator genuinely has no reasoning levels even after catalog probe.
+                      { ...current.models[2]!, capabilities: emptyCapabilities },
+                    ],
+                  })),
+                ),
+                Effect.asVoid,
+              ),
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          } satisfies ProviderInstance;
+          const layerInstanceRegistry = Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            {
+              getInstance: (id) => Effect.succeed(id === instanceId ? instance : undefined),
+              listInstances: Effect.succeed([instance]),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.empty,
+              subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+            },
+          );
+          const layerModelManifest = Layer.succeed(ModelManifest.ModelManifest, {
+            current: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+            refresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+            forceRefresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+            refreshOnDemand: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+            refreshInBackground: Effect.void,
+          });
+          const layerLatestVersions = Layer.effect(
+            ProviderLatestVersions.ProviderLatestVersions,
+            ProviderLatestVersions.make([]),
+          );
+
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            let providers = yield* registry.getProviders;
+            if (
+              (providers
+                .find((candidate) => candidate.instanceId === instanceId)
+                ?.models.find((m) => m.slug === "gemini-4-carbon")?.capabilities?.optionDescriptors
+                ?.length ?? 0) === 0
+            ) {
+              providers = yield* registry.streamChanges.pipe(
+                Stream.filter(
+                  (next) =>
+                    (next
+                      .find((candidate) => candidate.instanceId === instanceId)
+                      ?.models.find((m) => m.slug === "gemini-4-carbon")?.capabilities
+                      ?.optionDescriptors?.length ?? 0) > 0,
+                ),
+                Stream.runHead,
+                Effect.flatMap((head) =>
+                  Option.isSome(head) ? Effect.succeed(head.value) : registry.getProviders,
+                ),
+              );
+            }
+            const antigravity = providers.find((candidate) => candidate.instanceId === instanceId);
+            assert.strictEqual(
+              antigravity?.models.find((m) => m.slug === "gemini-4-carbon")?.capabilities
+                ?.optionDescriptors?.length,
+              1,
+            );
+            // Opening the model picker afterwards must NOT re-probe Orchestrator models that genuinely have [].
+            yield* registry.refreshModelCatalog;
+            yield* Effect.yieldNow;
+            assert.strictEqual(yield* Ref.get(refreshModelsCalls), 1);
+          }).pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provideMerge(layerInstanceRegistry),
+                Layer.provideMerge(layerModelManifest),
+                Layer.provideMerge(layerLatestVersions),
+                Layer.provide(layerUnusedMutator),
+                Layer.provideMerge(
+                  ServerConfig.layerTest(process.cwd(), {
+                    prefix: "t3-provider-registry-ag-autoprobe-",
+                  }),
+                ),
+                Layer.provideMerge(NodeServices.layer),
+              ),
+            ),
+          );
+        }),
+    );
+
+    it.effect(
       "a second request for a cwd being scanned gets its result, even if the first leaves",
       () =>
         Effect.gen(function* () {

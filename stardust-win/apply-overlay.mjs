@@ -10115,6 +10115,771 @@ import { shouldSuppressMobileAutoFocus } from "../../lib/mobileAutoFocus";`,
   assertIncludes(tr23Src, "shouldSuppressMobileAutoFocus", tr23Rel);
 }
 
+// ---------------------------------------------------------------------------
+// 24. Antigravity Non-Default Model Thinking Level Self-Healing & Auto-Probe
+// ---------------------------------------------------------------------------
+// 24a. apps/server/src/provider/AntigravityProvider.ts
+{
+  const ap24Rel = "apps/server/src/provider/AntigravityProvider.ts";
+  let ap24Src = readText(ap24Rel);
+  if (!ap24Src.includes("ObservedAntigravityThinkingLevel")) {
+    ap24Src = replaceExact(
+      ap24Src,
+      `type ThinkingConfig = NonNullable<ReturnType<typeof antigravityThinkingConfig>>;
+
+/** Thinking options each model reported when selected; \`null\` means it has none. */
+export type AntigravityThinkingLevels = ReadonlyMap<string, ThinkingConfig | null>;
+
+function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
+  const descriptor = config
+    ? acpProviderOptionDescriptors({ configOptions: [config], modeState: undefined })[0]
+    : undefined;
+  if (descriptor?.type !== "select") return EMPTY_MODEL_CAPABILITIES;
+  return createModelCapabilities({ optionDescriptors: [descriptor] });
+}
+
+function selectOptionValues(config: ThinkingConfig): ReadonlyArray<string> {
+  return config.options.flatMap((entry) =>
+    "value" in entry ? [entry.value] : entry.options.map((option) => option.value),
+  );
+}
+
+function mergeLiveThinkingConfig(
+  existing: ThinkingConfig | null | undefined,
+  next: ThinkingConfig | null,
+): ThinkingConfig | null | undefined {
+  if (existing === undefined) return undefined;
+  if (next === null) return null;
+  if (existing === null) return undefined;
+  return selectOptionValues(next).includes(existing.currentValue)
+    ? { ...next, currentValue: existing.currentValue }
+    : next;
+}`,
+      `type ThinkingConfig = NonNullable<ReturnType<typeof antigravityThinkingConfig>>;
+
+export interface ObservedAntigravityThinkingLevel {
+  readonly config: ThinkingConfig | null;
+  readonly authoritative: boolean;
+}
+
+/** Thinking options each model reported when selected; \`null\` means it has none. */
+export type AntigravityThinkingLevels = ReadonlyMap<
+  string,
+  ThinkingConfig | null | ObservedAntigravityThinkingLevel
+>;
+
+function isObservedThinkingLevel(
+  entry: ThinkingConfig | null | ObservedAntigravityThinkingLevel,
+): entry is ObservedAntigravityThinkingLevel {
+  return entry !== null && "authoritative" in entry && typeof entry.authoritative === "boolean";
+}
+
+function unwrapObservedThinking(
+  entry: ThinkingConfig | null | ObservedAntigravityThinkingLevel | undefined,
+): ObservedAntigravityThinkingLevel | undefined {
+  if (entry === undefined) return undefined;
+  if (entry === null) return { config: null, authoritative: true };
+  if (isObservedThinkingLevel(entry)) {
+    return entry;
+  }
+  return { config: entry, authoritative: true };
+}
+
+function thinkingCapabilities(
+  observed: ObservedAntigravityThinkingLevel | undefined,
+  runtimeSupportsThinking: boolean,
+) {
+  if (observed === undefined) {
+    return runtimeSupportsThinking ? null : EMPTY_MODEL_CAPABILITIES;
+  }
+  const descriptor = observed.config
+    ? acpProviderOptionDescriptors({ configOptions: [observed.config], modeState: undefined })[0]
+    : undefined;
+  if (descriptor?.type !== "select") return EMPTY_MODEL_CAPABILITIES;
+  return createModelCapabilities({ optionDescriptors: [descriptor] });
+}
+
+function selectOptionValues(config: ThinkingConfig): ReadonlyArray<string> {
+  return config.options.flatMap((entry) =>
+    "value" in entry ? [entry.value] : entry.options.map((option) => option.value),
+  );
+}
+
+function inferredDefaultThinkingValue(modelSlug: string, config: ThinkingConfig): string {
+  const values = selectOptionValues(config);
+  const preferred = modelSlug.toLowerCase().includes("claude") ? "medium" : "high";
+  if (values.includes(preferred)) return preferred;
+  if (values.includes("high")) return "high";
+  if (values.includes("medium")) return "medium";
+  return config.currentValue;
+}
+
+function mergeLiveThinkingConfig(
+  modelSlug: string,
+  existing: ObservedAntigravityThinkingLevel | undefined,
+  next: ThinkingConfig | null,
+): ObservedAntigravityThinkingLevel | undefined {
+  if (existing === undefined) {
+    if (next === null) return { config: null, authoritative: false };
+    return {
+      config: { ...next, currentValue: inferredDefaultThinkingValue(modelSlug, next) },
+      authoritative: false,
+    };
+  }
+  if (existing.authoritative) {
+    if (next === null) {
+      return existing.config === null ? undefined : { config: null, authoritative: true };
+    }
+    if (existing.config === null) return undefined;
+    const nextConfig = selectOptionValues(next).includes(existing.config.currentValue)
+      ? { ...next, currentValue: existing.config.currentValue }
+      : next;
+    return Equal.equals(existing.config, nextConfig)
+      ? undefined
+      : { config: nextConfig, authoritative: true };
+  }
+  if (next === null) {
+    return existing.config === null ? undefined : { config: null, authoritative: false };
+  }
+  const currentValue =
+    existing.config !== null && selectOptionValues(next).includes(existing.config.currentValue)
+      ? existing.config.currentValue
+      : inferredDefaultThinkingValue(modelSlug, next);
+  const nextConfig = { ...next, currentValue };
+  return existing.config !== null && Equal.equals(existing.config, nextConfig)
+    ? undefined
+    : { config: nextConfig, authoritative: false };
+}`,
+      ap24Rel,
+    );
+    ap24Src = replaceExact(
+      ap24Src,
+      `  const currentThinking = antigravityThinkingConfig(setup.configOptions);
+  const seen = new Set<string>();
+  // The agent can list two IDs under one name; label the later ones so the picker tells them apart.
+  const names = new Set<string>();
+  return entries.flatMap((entry): ServerProviderModel[] => {
+    if (!entry.value.trim() || seen.has(entry.value)) return [];
+    seen.add(entry.value);
+    const baseName = entry.name.trim() ? entry.name : entry.value;
+    const name = names.has(baseName) ? \`\${baseName} (\${entry.value})\` : baseName;
+    names.add(baseName);
+    const observed =
+      authoritative && entry.value === currentValue
+        ? (currentThinking ?? null)
+        : thinkingLevels.get(entry.value);
+    return [
+      {
+        slug: entry.value,
+        name,
+        isCustom: false,
+        ...(entry.value === defaultModel
+          ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
+          : {}),
+        // Levels differ per model; an unobserved model reports none so the registry keeps its cached ones.
+        capabilities: thinkingCapabilities(observed),
+      },
+    ];
+  });`,
+      `  const currentThinking = antigravityThinkingConfig(setup.configOptions);
+  const runtimeSupportsThinking =
+    currentThinking !== undefined ||
+    Array.from(thinkingLevels.values()).some(
+      (entry) => unwrapObservedThinking(entry)?.config !== null,
+    );
+  const seen = new Set<string>();
+  // The agent can list two IDs under one name; label the later ones so the picker tells them apart.
+  const names = new Set<string>();
+  return entries.flatMap((entry): ServerProviderModel[] => {
+    if (!entry.value.trim() || seen.has(entry.value)) return [];
+    seen.add(entry.value);
+    const baseName = entry.name.trim() ? entry.name : entry.value;
+    const name = names.has(baseName) ? \`\${baseName} (\${entry.value})\` : baseName;
+    names.add(baseName);
+    const observed =
+      authoritative && entry.value === currentValue
+        ? { config: currentThinking ?? null, authoritative: true }
+        : unwrapObservedThinking(thinkingLevels.get(entry.value));
+    return [
+      {
+        slug: entry.value,
+        name,
+        isCustom: false,
+        ...(entry.value === defaultModel
+          ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
+          : {}),
+        // Levels differ per model; an unobserved model reports null so the registry keeps cached ones or probes it.
+        capabilities: thinkingCapabilities(observed, runtimeSupportsThinking),
+      },
+    ];
+  });`,
+      ap24Rel,
+    );
+    ap24Src = replaceExact(
+      ap24Src,
+      `  /** Modes the last session advertised, saved because initialize alone does not report them. */
+  readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+  readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
+}`,
+      `  /** Modes the last session advertised, saved because initialize alone does not report them. */
+  readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+  readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
+  /** Per-model thinking options saved across restarts so non-default models keep their levels. */
+  readonly rememberedThinkingLevels?: ReadonlyMap<string, ObservedAntigravityThinkingLevel>;
+  readonly rememberThinkingLevels?: (
+    levels: ReadonlyMap<string, ObservedAntigravityThinkingLevel>,
+  ) => Effect.Effect<void>;
+}`,
+      ap24Rel,
+    );
+    ap24Src = replaceExact(
+      ap24Src,
+      `  const thinkingLevels = new Map<string, ThinkingConfig | null>();
+  let defaultModelSlug: string | undefined;
+  const observeThinkingLevels = (
+    configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
+    authoritative: boolean,
+  ) => {
+    const model = configOptions?.find(
+      (option) => option.id === "model" || option.category === "model",
+    );
+    if (model?.type !== "select" || !model.currentValue) return;
+    const next = antigravityThinkingConfig(configOptions) ?? null;
+    if (authoritative) {
+      thinkingLevels.set(model.currentValue, next);
+      return;
+    }
+    const merged = mergeLiveThinkingConfig(thinkingLevels.get(model.currentValue), next);
+    if (merged !== undefined) {
+      thinkingLevels.set(model.currentValue, merged);
+    }
+  };`,
+      `  const thinkingLevels = new Map<string, ObservedAntigravityThinkingLevel>(
+    options.rememberedThinkingLevels,
+  );
+  let defaultModelSlug: string | undefined;
+  const persistThinkingLevels = () =>
+    options.rememberThinkingLevels
+      ? options.rememberThinkingLevels(new Map(thinkingLevels))
+      : Effect.void;
+  const observeThinkingLevels = (
+    configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
+    authoritative: boolean,
+  ): boolean => {
+    const model = configOptions?.find(
+      (option) => option.id === "model" || option.category === "model",
+    );
+    if (model?.type !== "select" || !model.currentValue) return false;
+    const next = antigravityThinkingConfig(configOptions) ?? null;
+    const existing = thinkingLevels.get(model.currentValue);
+    if (authoritative) {
+      const entry: ObservedAntigravityThinkingLevel = { config: next, authoritative: true };
+      if (existing !== undefined && Equal.equals(existing, entry)) return false;
+      thinkingLevels.set(model.currentValue, entry);
+      return true;
+    }
+    const merged = mergeLiveThinkingConfig(model.currentValue, existing, next);
+    if (merged !== undefined) {
+      thinkingLevels.set(model.currentValue, merged);
+      return true;
+    }
+    return false;
+  };`,
+      ap24Rel,
+    );
+    ap24Src = replaceExact(
+      ap24Src,
+      `    observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);`,
+      `    const levelsChanged = observeThinkingLevels(
+      started.sessionSetupResult.configOptions,
+      authoritative,
+    );`,
+      ap24Rel,
+    );
+    ap24Src = replaceExact(
+      ap24Src,
+      `    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+  });
+
+  const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
+    configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+    update?: { readonly fromCatalogProbe?: boolean },
+  ) {
+    // Only catalog probes report a model's default level; live sessions carry per-thread overrides.
+    const authoritative = update?.fromCatalogProbe === true;
+    observeThinkingLevels(configOptions, authoritative);
+    const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
+      defaultModel: defaultModelSlug,
+      authoritative,
+    });
+    yield* SubscriptionRef.updateSome(metadata, (state) => {
+      if (state.draft.auth.status !== "authenticated" || Equal.equals(state.draft.models, models)) {
+        return Option.none();
+      }
+      return Option.some({ ...state, draft: { ...state.draft, models } });
+    });
+  });`,
+      `    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    if (levelsChanged) {
+      yield* persistThinkingLevels();
+    }
+  });
+
+  const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
+    configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+    update?: { readonly fromCatalogProbe?: boolean },
+  ) {
+    // Only catalog probes report a model's default level; live sessions carry per-thread overrides.
+    const authoritative = update?.fromCatalogProbe === true;
+    const levelsChanged = observeThinkingLevels(configOptions, authoritative);
+    const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
+      defaultModel: defaultModelSlug,
+      authoritative,
+    });
+    yield* SubscriptionRef.updateSome(metadata, (state) => {
+      if (state.draft.auth.status !== "authenticated" || Equal.equals(state.draft.models, models)) {
+        return Option.none();
+      }
+      return Option.some({ ...state, draft: { ...state.draft, models } });
+    });
+    if (levelsChanged) {
+      yield* persistThinkingLevels();
+    }
+  });`,
+      ap24Rel,
+    );
+    ap24Src = replaceExact(
+      ap24Src,
+      `    discoveredSkills.clear();
+    workspaceCommands.clear();
+    thinkingLevels.clear();
+    defaultModelSlug = undefined;
+  });`,
+      `    const hadThinkingLevels = thinkingLevels.size > 0;
+    discoveredSkills.clear();
+    workspaceCommands.clear();
+    thinkingLevels.clear();
+    defaultModelSlug = undefined;
+    if (hadThinkingLevels) {
+      yield* persistThinkingLevels();
+    }
+  });`,
+      ap24Rel,
+    );
+    writeText(ap24Rel, ap24Src);
+  }
+  assertIncludes(ap24Src, "ObservedAntigravityThinkingLevel", ap24Rel);
+  assertIncludes(ap24Src, "inferredDefaultThinkingValue", ap24Rel);
+}
+
+// 24b. apps/server/src/provider/Drivers/AntigravityDriver.ts
+{
+  const ad24Rel = "apps/server/src/provider/Drivers/AntigravityDriver.ts";
+  let ad24Src = readText(ad24Rel);
+  if (!ad24Src.includes("t3-thinking-levels.json")) {
+    ad24Src = replaceExact(
+      ad24Src,
+      `import { makeAntigravityProvider } from "../AntigravityProvider.ts";`,
+      `import {
+  makeAntigravityProvider,
+  type ObservedAntigravityThinkingLevel,
+} from "../AntigravityProvider.ts";`,
+      ad24Rel,
+    );
+    ad24Src = replaceExact(
+      ad24Src,
+      `const RememberedRuntimeModes = Schema.fromJsonString(
+  Schema.Struct({ authMethod: Schema.String, modes: Schema.Array(RuntimeMode) }),
+);
+const decodeRememberedRuntimeModes = Schema.decodeUnknownOption(RememberedRuntimeModes);
+const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);`,
+      `const RememberedRuntimeModes = Schema.fromJsonString(
+  Schema.Struct({ authMethod: Schema.String, modes: Schema.Array(RuntimeMode) }),
+);
+const decodeRememberedRuntimeModes = Schema.decodeUnknownOption(RememberedRuntimeModes);
+const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);
+const RememberedSelectOption = Schema.Struct({
+  value: Schema.String,
+  name: Schema.String,
+  description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+const RememberedThinkingConfig = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  category: Schema.Literal("thought_level"),
+  type: Schema.Literal("select"),
+  currentValue: Schema.String,
+  options: Schema.Array(RememberedSelectOption),
+});
+const RememberedThinkingEntry = Schema.Struct({
+  config: Schema.NullOr(RememberedThinkingConfig),
+  authoritative: Schema.Boolean,
+});
+const RememberedThinkingLevels = Schema.fromJsonString(
+  Schema.Struct({
+    authMethod: Schema.String,
+    levels: Schema.Record(Schema.String, RememberedThinkingEntry),
+  }),
+);
+const decodeRememberedThinkingLevels = Schema.decodeUnknownOption(RememberedThinkingLevels);
+const encodeRememberedThinkingLevels = Schema.encodeSync(RememberedThinkingLevels);
+
+function serializeThinkingLevels(
+  authMethod: string,
+  levels: ReadonlyMap<string, ObservedAntigravityThinkingLevel>,
+): string {
+  const serialized: Record<string, typeof RememberedThinkingEntry.Type> = {};
+  for (const [slug, entry] of levels) {
+    serialized[slug] = {
+      authoritative: entry.authoritative,
+      config:
+        entry.config === null
+          ? null
+          : {
+              id: entry.config.id,
+              name: entry.config.name,
+              ...(entry.config.description !== undefined
+                ? { description: entry.config.description }
+                : {}),
+              category: "thought_level",
+              type: "select",
+              currentValue: entry.config.currentValue,
+              options: entry.config.options
+                .flatMap((item) => ("value" in item ? [item] : item.options))
+                .map((option) => ({
+                  value: option.value,
+                  name: option.name,
+                  ...(option.description !== undefined ? { description: option.description } : {}),
+                })),
+            },
+    };
+  }
+  return encodeRememberedThinkingLevels({ authMethod, levels: serialized });
+}`,
+      ad24Rel,
+    );
+    ad24Src = replaceExact(
+      ad24Src,
+      `    // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
+    const runtimeModesPath = path.join(profileDirectory, "t3-runtime-modes.json");
+    const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
+      Effect.map((contents) =>
+        decodeRememberedRuntimeModes(contents).pipe(
+          Option.filter((saved) => saved.authMethod === auth.authMethod),
+          Option.map((saved) => saved.modes),
+          Option.getOrUndefined,
+        ),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );`,
+      `    // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
+    const runtimeModesPath = path.join(profileDirectory, "t3-runtime-modes.json");
+    const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
+      Effect.map((contents) =>
+        decodeRememberedRuntimeModes(contents).pipe(
+          Option.filter((saved) => saved.authMethod === auth.authMethod),
+          Option.map((saved) => saved.modes),
+          Option.getOrUndefined,
+        ),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const thinkingLevelsPath = path.join(profileDirectory, "t3-thinking-levels.json");
+    const rememberedThinkingLevels = yield* fileSystem.readFileString(thinkingLevelsPath).pipe(
+      Effect.map((contents) =>
+        decodeRememberedThinkingLevels(contents).pipe(
+          Option.filter((saved) => saved.authMethod === auth.authMethod),
+          Option.map(
+            (saved): ReadonlyMap<string, ObservedAntigravityThinkingLevel> =>
+              new Map(Object.entries(saved.levels)),
+          ),
+          Option.getOrUndefined,
+        ),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );`,
+      ad24Rel,
+    );
+    ad24Src = replaceExact(
+      ad24Src,
+      `      rememberRuntimeModes: (modes) =>
+        writeFileStringAtomically({
+          filePath: runtimeModesPath,
+          contents: encodeRememberedRuntimeModes({ authMethod: auth.authMethod, modes }),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
+        ),`,
+      `      rememberRuntimeModes: (modes) =>
+        writeFileStringAtomically({
+          filePath: runtimeModesPath,
+          contents: encodeRememberedRuntimeModes({ authMethod: auth.authMethod, modes }),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
+        ),
+      ...(rememberedThinkingLevels ? { rememberedThinkingLevels } : {}),
+      rememberThinkingLevels: (levels) =>
+        writeFileStringAtomically({
+          filePath: thinkingLevelsPath,
+          contents: serializeThinkingLevels(auth.authMethod, levels),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.catch(() => Effect.logWarning("Could not save Antigravity thinking levels.")),
+        ),`,
+      ad24Rel,
+    );
+    writeText(ad24Rel, ad24Src);
+  }
+  assertIncludes(ad24Src, "t3-thinking-levels.json", ad24Rel);
+}
+
+// 24c. apps/server/src/provider/ProviderRegistry.ts
+{
+  const pr24Rel = "apps/server/src/provider/ProviderRegistry.ts";
+  let pr24Src = readText(pr24Rel);
+  if (!pr24Src.includes("needsAntigravityModelCapabilitiesProbe")) {
+    pr24Src = replaceExact(
+      pr24Src,
+      `const hasModelCapabilities = (model: ServerProvider["models"][number]): boolean =>
+  (model.capabilities?.optionDescriptors?.length ?? 0) > 0;`,
+      `const hasModelCapabilities = (model: ServerProvider["models"][number]): boolean =>
+  (model.capabilities?.optionDescriptors?.length ?? 0) > 0;
+
+const needsAntigravityModelCapabilitiesProbe = (provider: ServerProvider): boolean => {
+  if (
+    provider.driver !== ProviderDriverKind.make("antigravity") ||
+    !provider.enabled ||
+    !provider.installed ||
+    provider.auth.status !== "authenticated"
+  ) {
+    return false;
+  }
+  const builtInModels = provider.models.filter((model) => !model.isCustom);
+  if (builtInModels.length <= 1) {
+    return false;
+  }
+  if (builtInModels.some((model) => model.capabilities === null)) {
+    return true;
+  }
+  const anyHasCapabilities = builtInModels.some(hasModelCapabilities);
+  const nonDefaultModels = builtInModels.filter((model) => model.isDefault !== true);
+  return (
+    anyHasCapabilities &&
+    nonDefaultModels.length > 0 &&
+    !nonDefaultModels.some(hasModelCapabilities)
+  );
+};`,
+      pr24Rel,
+    );
+    pr24Src = replaceExact(
+      pr24Src,
+      `    const retainCapabilities = !hasModelCapabilities(model) && hasModelCapabilities(previousModel);`,
+      `    const retainCapabilities =
+      (!hasModelCapabilities(model) &&
+        (hasModelCapabilities(previousModel) ||
+          (model.capabilities === null && previousModel.capabilities !== null))) ||
+      (preserveDefault && hasModelCapabilities(previousModel));`,
+      pr24Rel,
+    );
+    pr24Src = replaceExact(
+      pr24Src,
+      `    const syncProvider = Effect.fn("syncProvider")(function* (
+      provider: ServerProvider,
+      options?: {
+        readonly publish?: boolean;
+      },
+    ) {
+      // Latest-version status cannot resolve a failed recommended-version install.
+      if (provider.versionAdvisory?.status === "current") {
+        yield* Ref.update(maintenanceActionStatesRef, (previous) => {
+          const action = previous.get(provider.instanceId);
+          if (
+            action?.targetVersion !== undefined ||
+            (action?.update?.status !== "unchanged" && action?.update?.status !== "failed")
+          ) {
+            return previous;
+          }
+          const next = new Map(previous);
+          next.delete(provider.instanceId);
+          return next;
+        });
+      }
+      const providers = yield* upsertProviders([provider], options);
+      yield* refreshCompatibility;
+      return providers;
+    });`,
+      `    const antigravityAutoProbes = yield* Queue.unbounded<{
+      readonly instanceId: ProviderInstanceId;
+      readonly slugsKey: string;
+    }>();
+    const antigravityAutoProbedKeys = new Set<string>();
+    const antigravityAutoProbeCooldownUntil = new Map<string, number>();
+    const antigravityAutoProbeQueued = new Set<ProviderInstanceId>();
+    const ANTIGRAVITY_AUTO_PROBE_RETRY_COOLDOWN_MS = 5 * 60_000;
+    const enqueueAntigravityModelProbes = (
+      providers: ReadonlyArray<ServerProvider>,
+    ): Effect.Effect<void> =>
+      DateTime.now.pipe(
+        Effect.flatMap((now) => {
+          const nowMs = DateTime.toEpochMillis(now);
+          const pending: Array<{
+            readonly instanceId: ProviderInstanceId;
+            readonly slugsKey: string;
+          }> = [];
+          for (const candidate of providers) {
+            if (candidate.driver !== ProviderDriverKind.make("antigravity")) {
+              continue;
+            }
+            if (!candidate.enabled || candidate.auth.status === "unauthenticated") {
+              const prefix = \`\${candidate.instanceId}:\`;
+              for (const key of antigravityAutoProbedKeys) {
+                if (key.startsWith(prefix)) {
+                  antigravityAutoProbedKeys.delete(key);
+                }
+              }
+              for (const key of antigravityAutoProbeCooldownUntil.keys()) {
+                if (key.startsWith(prefix)) {
+                  antigravityAutoProbeCooldownUntil.delete(key);
+                }
+              }
+              continue;
+            }
+            if (
+              !needsAntigravityModelCapabilitiesProbe(candidate) ||
+              antigravityAutoProbeQueued.has(candidate.instanceId)
+            ) {
+              continue;
+            }
+            const slugsKey = \`\${candidate.instanceId}:\${candidate.models
+              .filter((model) => !model.isCustom)
+              .map((model) => model.slug)
+              .toSorted()
+              .join(",")}\`;
+            const cooldownUntil = antigravityAutoProbeCooldownUntil.get(slugsKey) ?? 0;
+            if (antigravityAutoProbedKeys.has(slugsKey) || nowMs < cooldownUntil) {
+              continue;
+            }
+            antigravityAutoProbeQueued.add(candidate.instanceId);
+            pending.push({ instanceId: candidate.instanceId, slugsKey });
+          }
+          return pending.length === 0
+            ? Effect.void
+            : Effect.forEach(pending, (item) => Queue.offer(antigravityAutoProbes, item), {
+                discard: true,
+              });
+        }),
+      );
+    const syncProvider = Effect.fn("syncProvider")(function* (
+      provider: ServerProvider,
+      options?: {
+        readonly publish?: boolean;
+      },
+    ) {
+      // Latest-version status cannot resolve a failed recommended-version install.
+      if (provider.versionAdvisory?.status === "current") {
+        yield* Ref.update(maintenanceActionStatesRef, (previous) => {
+          const action = previous.get(provider.instanceId);
+          if (
+            action?.targetVersion !== undefined ||
+            (action?.update?.status !== "unchanged" && action?.update?.status !== "failed")
+          ) {
+            return previous;
+          }
+          const next = new Map(previous);
+          next.delete(provider.instanceId);
+          return next;
+        });
+      }
+      const providers = yield* upsertProviders([provider], options);
+      yield* refreshCompatibility;
+      yield* enqueueAntigravityModelProbes(providers);
+      return providers;
+    });`,
+      pr24Rel,
+    );
+    pr24Src = replaceExact(
+      pr24Src,
+      `    yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, cwd }) =>
+      refreshWorkspaceSnapshot({ instanceId: instance.instanceId, cwd, rescan: instance }).pipe(
+        Effect.ignoreCause({ log: true }),
+      ),
+    ).pipe(Effect.forkScoped);`,
+      `    yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, cwd }) =>
+      refreshWorkspaceSnapshot({ instanceId: instance.instanceId, cwd, rescan: instance }).pipe(
+        Effect.ignoreCause({ log: true }),
+      ),
+    ).pipe(Effect.forkScoped);
+    yield* Stream.runForEach(
+      Stream.fromQueue(antigravityAutoProbes),
+      ({ instanceId, slugsKey }) =>
+        instanceRegistry.getInstance(instanceId).pipe(
+          Effect.flatMap((instance) => {
+            if (!instance?.refreshModels) {
+              return Effect.void;
+            }
+            return instance.refreshModels().pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  antigravityAutoProbedKeys.add(slugsKey);
+                  antigravityAutoProbeCooldownUntil.delete(slugsKey);
+                }),
+              ),
+              Effect.andThen(
+                Effect.gen(function* () {
+                  if (!(yield* isCurrentInstance(instance))) {
+                    return;
+                  }
+                  const source = buildSnapshotSource(instance);
+                  const snapshot = yield* source.getSnapshot;
+                  yield* correlateSnapshotWithSource(source, snapshot).pipe(
+                    Effect.flatMap(syncProvider),
+                  );
+                }),
+              ),
+              Effect.tapError(() =>
+                DateTime.now.pipe(
+                  Effect.tap((failedAt) =>
+                    Effect.sync(() => {
+                      antigravityAutoProbeCooldownUntil.set(
+                        slugsKey,
+                        DateTime.toEpochMillis(failedAt) + ANTIGRAVITY_AUTO_PROBE_RETRY_COOLDOWN_MS,
+                      );
+                    }),
+                  ),
+                ),
+              ),
+            );
+          }),
+          Effect.ignoreCause({ log: true }),
+          Effect.ensuring(
+            Effect.sync(() => {
+              antigravityAutoProbeQueued.delete(instanceId);
+            }),
+          ),
+        ),
+    ).pipe(Effect.forkScoped);`,
+      pr24Rel,
+    );
+    pr24Src = replaceExact(
+      pr24Src,
+      `    const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
+      const { updatedAt } = yield* manifestService.refreshOnDemand;`,
+      `    const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
+      yield* enqueueAntigravityModelProbes(yield* Ref.get(providersRef));
+      const { updatedAt } = yield* manifestService.refreshOnDemand;`,
+      pr24Rel,
+    );
+    writeText(pr24Rel, pr24Src);
+  }
+  assertIncludes(pr24Src, "needsAntigravityModelCapabilitiesProbe", pr24Rel);
+  assertIncludes(pr24Src, "enqueueAntigravityModelProbes", pr24Rel);
+}
+
 console.log(
   `[apply-overlay] Successfully applied & verified ${DISPLAY_BRAND_NAME} overlay on pure official base (${TARGET_REPO}).`,
 );
