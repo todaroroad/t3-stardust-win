@@ -37,20 +37,9 @@ export function createSidebarCollisionDetection(
 ): CollisionDetection {
   const validity = new Map<string, boolean>();
   const { items, activationY } = options;
-  const workingAtTop =
-    items?.[0]?.kind === "marker" && items[0].marker === "working-header";
-  const isBottomShelf = (item: SidebarListItem | undefined) =>
-    item?.kind === "marker" &&
-    ((!workingAtTop && item.marker === "working-header") ||
-      item.marker === "snoozed-header" ||
-      item.marker === "settled-header");
-  const pinnedHeader =
-    items?.findIndex(
-      (item) => sidebarListItemId(item) === sidebarMarkerId("pinned-header"),
-    ) ?? -1;
   const dividerId = sidebarMarkerId("pinned-divider");
   const divider = items?.findIndex((item) => sidebarListItemId(item) === dividerId) ?? -1;
-  const shelf = items?.findIndex(isBottomShelf) ?? -1;
+  const shelf = items?.findIndex(isShelfHeader) ?? -1;
   const shelfId = items && shelf >= 0 ? sidebarListItemId(items[shelf]!) : null;
   let previousY = activationY;
   let previousTop: number | undefined;
@@ -80,16 +69,10 @@ export function createSidebarCollisionDetection(
               .find((container) => container.id === shelfId)
               ?.node.current?.getBoundingClientRect().top;
       // The divider itself is a slot on the far side of the source.
-      const firstPinned = Math.max(0, pinnedHeader);
       const firstActive = divider + (source.section === "pinned" ? 0 : 1);
-      const from = section === "pinned" ? firstPinned : firstActive;
+      const from = section === "pinned" ? 0 : firstActive;
       const fromShelf = source.section === "settled" || source.section === "snoozed";
-      const to =
-        section === "pinned"
-          ? firstActive
-          : shelf >= 0
-            ? shelf + (fromShelf ? 1 : 0)
-            : items.length;
+      const to = section === "pinned" ? firstActive : shelf + (fromShelf ? 1 : 0);
       if (section === "pinned" || (shelfTop !== undefined && pointer.y < shelfTop)) {
         const y = collisionRect.top + collisionRect.height / 2;
         let distance = Infinity;
@@ -194,20 +177,11 @@ export function createSidebarSortingStrategy(input: {
       if (groups[name].length > 0) projected.push(...groups[name]);
       else marker(`${name}-placeholder`);
     };
-    const workingAtTop =
-      items[0]?.kind === "marker" && items[0].marker === "working-header";
-    const hasWorkingHeader = items.some(
-      (item) => item.kind === "marker" && item.marker === "working-header",
-    );
-    if (workingAtTop && hasWorkingHeader) {
-      marker("working-header");
-      projected.push(...groups.working);
-    }
     marker("pinned-header");
     projected.push(...groups.pinned);
     marker("pinned-divider");
     section("active");
-    if (!workingAtTop && hasWorkingHeader) {
+    if (items.some((item) => item.kind === "marker" && item.marker === "working-header")) {
       marker("working-header");
       projected.push(...groups.working);
     }
@@ -244,12 +218,7 @@ export function createSidebarSortingStrategy(input: {
           ? fallback
           : (rect?.height ?? fallback);
     });
-    const isBottomShelf = (item: SidebarListItem | undefined) =>
-      item?.kind === "marker" &&
-      ((!workingAtTop && item.marker === "working-header") ||
-        item.marker === "snoozed-header" ||
-        item.marker === "settled-header");
-    const firstShelf = items.findIndex(isBottomShelf);
+    const firstShelf = items.findIndex(isShelfHeader);
     const shelfRect = rects[firstShelf];
     const beforeShelf = rects[firstShelf - 1];
     const lastRect = rects.at(-1);
@@ -263,7 +232,7 @@ export function createSidebarSortingStrategy(input: {
     const result = items.map(() => hidden);
     let top = rects[0].top;
     for (const [projectedIndex, item] of projected.entries()) {
-      if (isBottomShelf(item)) {
+      if (isShelfHeader(item)) {
         top += shelfSpace;
         shelfSpace = 0;
       }

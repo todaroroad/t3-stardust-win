@@ -44,7 +44,7 @@ import {
   hasUnseenCompletion,
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
-} from "../Sidebar.logic";
+} from "../../t3m/sidebar/T3mSidebar.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   type CategoryOverrides,

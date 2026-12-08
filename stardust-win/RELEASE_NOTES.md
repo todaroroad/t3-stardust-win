@@ -6,6 +6,14 @@
 
 <!-- 下次推送发版前在此填写本次中文更新要点（保留注释或留空则自动按 Git 提交生成） -->
 
+## v1.15.2 (2026-12-09)
+
+- **架构升级：侧边栏整壳自治 + 彻底淘汰巨型覆盖与压缩包正则脚本**：
+  - **侧边栏 7 文件整壳独立迁入 `apps/web/src/t3m/sidebar/`**：完整保留现有三层「所有项目」自定义分类工作台、多槽位、拖拽归类、已收尾分页与工作流快捷中心，同时将官方原版 7 个侧栏文件 100% 还原为纯净官方代码（`AppSidebarLayout.tsx` 仅留 2 行入口切换，并内置 `t3m:useOfficialSidebar` 一键回切官方侧栏逃生舱），后续官方升级侧栏 0 Git 冲突。
+  - **彻底删除 `patch-dist-bundle.mjs`（1,881 行压缩包正则）**：将聊天顶栏多账号配额胶囊、曲速推理强度滑块、模型选择器 `剩 XX%` 徽章与侧栏迷你余量胶囊、`/usage` 人民币/美元切换栏与 CNY 汇率坐标轴全部转正为 `apps/web/src/t3m/quota/` 下的原生 TSX 组件，不再依赖编译混淆变量名，杜绝官方升级编译器或 `gt-react` 时断包或静默降级。
+  - **静态化前端外挂资源与声明式双守门**：将 `quota-ui.css`、`quota-runtime.js`、`stardust-enhancer.js` 迁入 `apps/web/public/t3m/` 由 Vite 原生托管；下线 11,861 行旧 `apply-overlay.mjs` 及 17 份重复代码镜像，改为声明式 `t3m/guards/seam-guard.mjs` + 产物级 `t3m/guards/bundle-guard.mjs` 双守门（强制护航隐藏 `T3 Connect`、默认关闭遥测、手机防自动弹键盘与反重力官方配额不丢失）。
+  - **官方已解禁文件 0 偏离**：将 `useUpdateEverything.ts` 残留的重启延迟参数一并退回官方原样。
+
 ## v1.15.1 (2026-12-08)
 
 - **解封 Antigravity（反重力）官方原生订阅用量限制与配额展示**：

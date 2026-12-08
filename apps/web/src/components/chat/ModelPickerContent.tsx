@@ -1221,6 +1221,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     name={model.name}
                     subProvider={model.subProvider}
                     instanceId={model.instanceId}
+                    quotaEntry={
+                      instanceEntries.find((entry) => entry.instanceId === model.instanceId) ?? null
+                    }
                     driverKind={model.driverKind}
                     providerDisplayName={model.instanceDisplayName}
                     providerAccentColor={model.instanceAccentColor}

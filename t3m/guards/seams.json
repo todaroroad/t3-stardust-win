@@ -1,0 +1,217 @@
+{
+  "schemaVersion": 1,
+  "description": "Declarative T3M seam & hard-invariant guard specification (replaces 11,861-line apply-overlay.mjs).",
+  "seams": [
+    {
+      "id": "P0.hide-t3connect.sidebar",
+      "priority": "P0",
+      "file": "apps/web/src/components/clerk/T3ConnectSidebarSignIn.tsx",
+      "mustInclude": ["const hideT3ConnectUi ="]
+    },
+    {
+      "id": "P0.hide-t3connect.settings",
+      "priority": "P0",
+      "file": "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
+      "mustInclude": ["const hideT3ConnectUi ="]
+    },
+    {
+      "id": "P0.telemetry-off.analytics",
+      "priority": "P0",
+      "file": "apps/server/src/telemetry/AnalyticsService.ts",
+      "mustInclude": ["const enabledByDefault: boolean = false;"]
+    },
+    {
+      "id": "P0.telemetry-off.otel",
+      "priority": "P0",
+      "file": "packages/shared/src/otelEnvironment.ts",
+      "mustInclude": ["(telemetry.value ?? false) &&"]
+    },
+    {
+      "id": "P0.mobile-anti-keyboard.lib",
+      "priority": "P0",
+      "file": "apps/web/src/lib/mobileAutoFocus.ts",
+      "mustInclude": ["useSuppressMobileAutoFocus"]
+    },
+    {
+      "id": "P0.mobile-anti-keyboard.chat",
+      "priority": "P0",
+      "file": "apps/web/src/components/ChatView.tsx",
+      "mustInclude": ["useSuppressMobileAutoFocus"]
+    },
+    {
+      "id": "P0.branding.desktop-pkg",
+      "priority": "P0",
+      "file": "apps/desktop/package.json",
+      "mustInclude": ["\"productName\": \"T3M版\""]
+    },
+    {
+      "id": "P0.branding.app-id",
+      "priority": "P0",
+      "file": "apps/desktop/src/app/DesktopEnvironment.ts",
+      "mustInclude": ["com.todaroroad.t3stardust"]
+    },
+    {
+      "id": "P0.branding.web",
+      "priority": "P0",
+      "file": "apps/web/src/branding.ts",
+      "mustInclude": ["T3M版"]
+    },
+    {
+      "id": "P0.update.server-self-update",
+      "priority": "P0",
+      "file": "apps/server/src/cloud/selfUpdate.ts",
+      "mustInclude": ["detectStandaloneT3mInstallDir", "t3m.service"]
+    },
+    {
+      "id": "P0.update.cli-release-repo",
+      "priority": "P0",
+      "file": "packages/shared/src/cliRelease.ts",
+      "mustInclude": ["todaroroad/t3-stardust-win"]
+    },
+    {
+      "id": "P0.update.desktop-artifact",
+      "priority": "P0",
+      "file": "scripts/build-desktop-artifact.ts",
+      "mustInclude": ["todaroroad", "t3-stardust-win"]
+    },
+    {
+      "id": "P0.unblocked.antigravity-usage",
+      "priority": "P0",
+      "file": "apps/server/src/provider/antigravityUsageLimits.ts",
+      "mustInclude": ["makeAntigravityUsageProbe"]
+    },
+    {
+      "id": "P0.unblocked.update-everything-cli",
+      "priority": "P0",
+      "file": "apps/web/src/components/sidebar/useUpdateEverything.ts",
+      "mustInclude": [": providerUpdates;"]
+    },
+    {
+      "id": "P1.sidebar.shell-entry-hook",
+      "priority": "P1",
+      "file": "apps/web/src/components/AppSidebarLayout.tsx",
+      "mustInclude": ["../t3m/sidebar/T3mSidebarEntry", "../t3m/sidebar/T3mSidebarChrome"]
+    },
+    {
+      "id": "P1.sidebar.official-pure",
+      "priority": "P1",
+      "file": "apps/web/src/components/Sidebar.tsx",
+      "mustNotInclude": ["StardustAllProjectsWorkbench", "StardustSidebarCategoryModals", "StardustWorkflowQuickHubHost"]
+    },
+    {
+      "id": "P1.sidebar.t3m-shell-core",
+      "priority": "P1",
+      "file": "apps/web/src/t3m/sidebar/T3mSidebar.tsx",
+      "mustInclude": [
+        "data-t3m-feature=\"t3m-sidebar\"",
+        "StardustAllProjectsWorkbench",
+        "StardustSidebarCategoryModals",
+        "StardustWorkflowQuickHubHost",
+        "resolveSidebarSettledShelfCounts"
+      ]
+    },
+    {
+      "id": "P1.static-assets.index-html",
+      "priority": "P1",
+      "file": "apps/web/index.html",
+      "mustInclude": ["/t3m/quota-ui.css", "/t3m/quota-runtime.js", "/t3m/stardust-enhancer.js"]
+    },
+    {
+      "id": "P1.static-assets.quota-runtime-unblocked",
+      "priority": "P1",
+      "file": "apps/web/public/t3m/quota-runtime.js",
+      "mustInclude": ["Gemini 模型", "Claude / GPT 模型"],
+      "mustNotInclude": ["/^antigravity$/i"]
+    },
+    {
+      "id": "P1.static-assets.enhancer",
+      "priority": "P1",
+      "file": "apps/web/public/t3m/stardust-enhancer.js",
+      "mustInclude": ["stardust"]
+    },
+    {
+      "id": "P1.chat.addons",
+      "priority": "P1",
+      "file": "apps/web/src/components/ChatView.tsx",
+      "mustInclude": ["StardustSessionStatsBar", "StardustLiveExecutionCapsule", "T3mTopbarQuotaPills"]
+    },
+    {
+      "id": "P1.quota.effort-slider",
+      "priority": "P1",
+      "file": "apps/web/src/components/chat/ComposerModelEffort.tsx",
+      "mustInclude": ["T3mEffortSlider"]
+    },
+    {
+      "id": "P1.quota.model-picker-badges",
+      "priority": "P1",
+      "file": "apps/web/src/components/chat/ModelListRow.tsx",
+      "mustInclude": ["T3mModelPickerQuotaBadge"]
+    },
+    {
+      "id": "P1.quota.model-picker-sidebar-mini",
+      "priority": "P1",
+      "file": "apps/web/src/components/chat/ModelPickerSidebar.tsx",
+      "mustInclude": ["T3mModelPickerProviderMini"]
+    },
+    {
+      "id": "P1.quota.usage-currency-controls",
+      "priority": "P1",
+      "file": "apps/web/src/components/usage/UsagePage.tsx",
+      "mustInclude": ["T3mUsageCurrencyToggle", "useT3mSavedUsageBreakdown"]
+    },
+    {
+      "id": "P1.quota.usage-currency-route",
+      "priority": "P1",
+      "file": "apps/web/src/routes/_chat.usage.tsx",
+      "mustInclude": ["T3mUsageCurrencyRoot"]
+    },
+    {
+      "id": "P1.quota.usage-cny-format",
+      "priority": "P1",
+      "file": "packages/shared/src/usageFormat.ts",
+      "mustInclude": ["CNY_CURRENCY"]
+    },
+    {
+      "id": "P1.usage.limits-pooled",
+      "priority": "P1",
+      "file": "apps/web/src/components/usage/UsageLimitsPooled.tsx",
+      "mustInclude": ["t3-quota-col-1", "t3-burn-row", "splitAccount"]
+    },
+    {
+      "id": "P1.usage.claude-custom-api",
+      "priority": "P1",
+      "file": "apps/server/src/provider/ClaudeProvider.ts",
+      "mustInclude": ["id: \"custom_api\""]
+    },
+    {
+      "id": "P1.antigravity.thinking-memory",
+      "priority": "P1",
+      "file": "apps/server/src/provider/Drivers/AntigravityDriver.ts",
+      "mustInclude": ["t3-thinking-levels.json", "makeAntigravityUsageProbe"]
+    },
+    {
+      "id": "P1.files.workspace-download",
+      "priority": "P1",
+      "file": "apps/web/src/components/files/FileBrowserPanel.tsx",
+      "mustInclude": ["stardustWorkspaceDownload"]
+    },
+    {
+      "id": "P1.details.artifacts",
+      "priority": "P1",
+      "file": "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
+      "mustInclude": ["StardustThreadArtifactsSection"]
+    },
+    {
+      "id": "P1.project-favicon.semantic",
+      "priority": "P1",
+      "file": "apps/web/src/components/ProjectFavicon.tsx",
+      "mustInclude": ["StardustSemanticIcon", "fallbackProjects?: ReadonlyArray<ProjectFaviconProject> | undefined;"]
+    },
+    {
+      "id": "P1.markdown.carousel",
+      "priority": "P1",
+      "file": "apps/web/src/components/ChatMarkdown.tsx",
+      "mustInclude": ["MarkdownCarouselBlock"]
+    }
+  ]
+}

@@ -8,23 +8,12 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import {
   filterVisibleThreadListThreads,
   type ThreadListSection,
-  type VisibleThreadListThread,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
-  resolveThreadListRowStatus,
   resolveThreadListStatus,
-  shouldRecedeThreadListRow,
   type ThreadListStatusInput,
 } from "@t3tools/client-runtime/state/thread-status";
-
-export {
-  hasUnseenCompletion,
-  resolveThreadListRowStatus,
-  resolveThreadListRowStatus as resolveSidebarRowStatus,
-  resolveThreadListStatus,
-  shouldRecedeThreadListRow,
-};
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
@@ -245,8 +234,7 @@ function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number):
   for (let i = 0; i < index && i < items.length; i += 1) {
     const item = items[i]!;
     if (item.kind !== "marker") continue;
-    if (item.marker === "pinned-header") section = "pinned";
-    else if (item.marker === "pinned-divider") section = "active";
+    if (item.marker === "pinned-divider") section = "active";
     else if (item.marker === "working-header") section = "working";
     else if (item.marker === "snoozed-header") section = "snoozed";
     else if (item.marker === "settled-header") section = "settled";
@@ -277,12 +265,15 @@ export function resolveSidebarDropTarget(
   let currentSection: SidebarSection = "pinned";
   for (const item of moved) {
     if (item.kind === "marker") {
-      if (item.marker === "pinned-header") currentSection = "pinned";
-      else if (item.marker === "pinned-divider") currentSection = "active";
-      else if (item.marker === "working-header") currentSection = "working";
-      else if (item.marker === "snoozed-header" || item.marker === "settled-header") break;
+      if (item.marker === "pinned-divider") currentSection = "active";
+      else if (
+        item.marker === "working-header" ||
+        item.marker === "snoozed-header" ||
+        item.marker === "settled-header"
+      )
+        break;
     } else if (currentSection === "pinned") pinnedOrder.push(item.key);
-    else if (currentSection === "active") activeOrder.push(item.key);
+    else activeOrder.push(item.key);
   }
   return { section, pinnedOrder, activeOrder };
 }
@@ -302,7 +293,7 @@ type SidebarThreadDropPlan =
     }
   | {
       readonly kind: "move-active";
-      readonly order: readonly string[] | null;
+      readonly order: readonly string[];
       readonly assignments: ReadonlyArray<{ readonly id: string; readonly orderKey: string }>;
       readonly unpin: boolean;
       readonly unsettle: boolean;
@@ -383,7 +374,6 @@ export function planSidebarThreadDrop(input: {
   readonly reorderableKeys: ReadonlySet<string>;
   readonly activeOrder: readonly string[];
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
-  readonly activeUnordered?: boolean;
 }): SidebarThreadDropPlan {
   const {
     activeKey,
@@ -439,18 +429,6 @@ export function planSidebarThreadDrop(input: {
   };
   switch (target.section) {
     case "active": {
-      if (input.activeUnordered) {
-        return activeSection === "active" || !writable.has(activeKey)
-          ? { kind: "none" }
-          : {
-              kind: "move-active",
-              order: null,
-              assignments: [],
-              unpin: activePinned,
-              unsettle: activeSettled,
-              unsnooze: activeSection === "snoozed",
-            };
-      }
       const order = target.activeOrder;
       if (
         activeSection === "active" &&
@@ -591,52 +569,6 @@ export async function deleteSelectedThreadEntries<
   return { deletedThreadKeys, firstFailure };
 }
 
-/**
- * `delegatedUnderParent` holds the tasks linked environments run for a thread
- * the sidebar lists, by thread key; they show under that thread, as subagents do.
- */
-export function filterSidebarV2VisibleThreads<T extends VisibleThreadListThread>(
-  threads: readonly T[],
-  scopedProjectKeys: ReadonlySet<string> | null,
-  delegatedUnderParent: ReadonlySet<string>,
-): T[] {
-  return filterVisibleThreadListThreads(threads, {
-    scopedProjectKeys,
-    delegatedUnderParent,
-  });
-}
-
-/**
- * Computes the Settled shelf's total count and revealable `Show N more` count.
- *
- * `allThreads` must include every non-archived shell the client holds (including
- * `delegatedUnderParent` rows hidden under a listed parent), so older delegated tasks already
- * loaded on the client are subtracted from the server's `older.counts` instead of leaving a dead
- * `Show N more` button after all pages have finished loading.
- */
-export function resolveSidebarSettledShelfCounts<
-  TThread extends { readonly archivedAt: string | null },
->(input: {
-  readonly allThreads: readonly TThread[];
-  readonly settledThreadsCount: number;
-  readonly visibleSettledThreadsCount: number;
-  readonly unloadedCount: (threads: readonly TThread[]) => number;
-  readonly loadableUnloadedCount?: ((threads: readonly TThread[]) => number) | undefined;
-}): {
-  readonly settledCount: number;
-  readonly hiddenSettledCount: number;
-} {
-  const activeThreads = input.allThreads.filter((thread) => thread.archivedAt === null);
-  const totalUnloaded = input.unloadedCount(activeThreads);
-  const loadableUnloaded = (input.loadableUnloadedCount ?? input.unloadedCount)(activeThreads);
-  return {
-    settledCount: input.settledThreadsCount + totalUnloaded,
-    hiddenSettledCount: Math.max(
-      0,
-      input.settledThreadsCount + loadableUnloaded - input.visibleSettledThreadsCount,
-    ),
-  };
-}
 export function buildBulkTitleRegenerationContextMenuItem(input: {
   supportedCount: number;
   actionableCount: number;

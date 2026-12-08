@@ -29,8 +29,8 @@ import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
-import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
-import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { resolveSidebarRowAccessibility } from "./T3mSidebar.logic";
+import { ProjectFavicon, type ProjectFaviconProject } from "../../components/ProjectFavicon";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -44,14 +44,14 @@ import {
   JUMP_HINT_SLOT_CLASS_NAME,
   JumpHintBadge,
   sidebarCardHeightRem,
-} from "./SidebarThreadRow";
-import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+} from "./T3mSidebarThreadRow";
+import { CollapsibleSectionHeader } from "../../components/ui/collapsible-section-header";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import {
   togglePendingEditsCollapsed,
   usePendingEditsCollapsed,
-} from "./stardustCategories";
-import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
+} from "../../components/sidebar/stardustCategories";
+import { resolveSidebarRowLines, type SidebarRowLayout } from "../../components/sidebar/sidebarRowLayout";
 
 /**
  * As tall as a thread card with something for every item on the layout, but never shorter than the

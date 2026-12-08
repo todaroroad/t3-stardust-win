@@ -83,8 +83,25 @@ export function usageSourceMessages(
   return [...messages];
 }
 
+const CNY_CURRENCY = new Intl.NumberFormat("zh-CN", {
+  style: "currency",
+  currency: "CNY",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 export function formatUsd(value: number, locale?: string): string {
-  return numberFormatter(formatLocale(locale), true).format(value);
+  const safe = Number.isFinite(value) ? value : 0;
+  const quotaUi = (
+    globalThis as {
+      __t3QuotaUi?: { isCny?: () => boolean; getRate?: () => number };
+    }
+  ).__t3QuotaUi;
+  if (quotaUi?.isCny?.()) {
+    const rate = quotaUi.getRate?.() ?? 7.25;
+    return CNY_CURRENCY.format(safe * rate);
+  }
+  return numberFormatter(formatLocale(locale), true).format(safe);
 }
 
 export function formatCount(value: number, locale?: string): string {

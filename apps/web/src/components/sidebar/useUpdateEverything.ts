@@ -40,7 +40,7 @@ import {
   waitForUpdateRestart,
 } from "./updateEverythingRun";
 
-const UPDATE_RESTART_DELAY_MS = 1_500;
+const UPDATE_RESTART_DELAY_MS = 5_000;
 
 /** Servers this desktop app runs; they update with it. */
 export function isHostedByThisApp(
@@ -106,9 +106,7 @@ export function useUpdateEverything(
   const restarts = collectRestartingMachines(machines, moving, localUpdateVersion !== null);
   const providerUpdates = useProviderUpdates();
   // A track switch moves app and servers only; provider updates stay a separate choice.
-  const providers = channelSwitch
-    ? { machines: [], updateAll: async () => [] }
-    : providerUpdates;
+  const providers = channelSwitch ? { machines: [], updateAll: async () => [] } : providerUpdates;
   const updateServer = useServerUpdate();
   const stageServerUpdate = useAtomCommand(serverEnvironment.stageServerUpdate, {
     reportFailure: false,

@@ -13,8 +13,6 @@ import {
   shouldRecedeThreadListRow,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
-  filterSidebarV2VisibleThreads,
-  resolveSidebarSettledShelfCounts,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
@@ -40,7 +38,6 @@ import {
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { unloadedOlderSettledCount } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
@@ -835,92 +832,5 @@ describe("resolveScopedNewThreadProjectRef", () => {
         viewed: { environmentId: "env-remote", projectId: "api-remote" },
       }),
     ).toBe(remote);
-  });
-});
-
-describe("resolveSidebarSettledShelfCounts", () => {
-  it("subtracts loaded delegatedUnderParent older settled rows so Show N more does not deadlock", () => {
-    const remoteEnv = EnvironmentId.make("env-remote");
-    const projectId = ProjectId.make("project-daily");
-    const beforeMs = Date.parse("2026-12-05T14:41:31.640Z");
-    const before = "2026-12-05T14:41:31.640Z";
-    const topLevelSettled = Array.from({ length: 5 }, (_, index) =>
-      makeThreadFixture({
-        environmentId: remoteEnv,
-        projectId,
-        id: ThreadId.make(`top-${index}`),
-        settledOverride: "settled",
-        settledAt: `2026-11-${26 + index}T06:00:00.000Z`,
-      }),
-    );
-    const delegatedSettled = Array.from({ length: 2 }, (_, index) =>
-      makeThreadFixture({
-        environmentId: remoteEnv,
-        projectId,
-        id: ThreadId.make(`delegated-${index}`),
-        settledOverride: "settled",
-        settledAt: `2026-12-05T04:0${index}:00.000Z`,
-      }),
-    );
-    const allThreads = [...topLevelSettled, ...delegatedSettled];
-    const delegatedUnderParent = new Set(
-      delegatedSettled.map((thread) =>
-        threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      ),
-    );
-    const visibleSettled = filterSidebarV2VisibleThreads(
-      allThreads,
-      new Set([`${remoteEnv}:${projectId}`]),
-      delegatedUnderParent,
-    );
-    expect(visibleSettled).toHaveLength(5);
-
-    const counts = resolveSidebarSettledShelfCounts({
-      allThreads,
-      settledThreadsCount: visibleSettled.length,
-      visibleSettledThreadsCount: visibleSettled.length,
-      unloadedCount: (threads) =>
-        unloadedOlderSettledCount({
-          olderSettled: () => ({
-            before,
-            beforeMs,
-            counts: new Map([[projectId, 7]]),
-          }),
-          scopes: [{ environmentId: remoteEnv, projectIds: [projectId] }],
-          threads,
-        }),
-    });
-
-    expect(counts).toEqual({
-      settledCount: 5,
-      hiddenSettledCount: 0,
-    });
-  });
-
-  it("keeps offline unloaded counts in the Settled badge without showing an unclickable Show N more button", () => {
-    const offlineEnv = EnvironmentId.make("env-offline");
-    const projectId = ProjectId.make("project-offline");
-    const localSettled = Array.from({ length: 4 }, (_, index) =>
-      makeThreadFixture({
-        environmentId: offlineEnv,
-        projectId,
-        id: ThreadId.make(`cached-${index}`),
-        settledOverride: "settled",
-        settledAt: "2026-12-07T00:00:00.000Z",
-      }),
-    );
-
-    const counts = resolveSidebarSettledShelfCounts({
-      allThreads: localSettled,
-      settledThreadsCount: localSettled.length,
-      visibleSettledThreadsCount: localSettled.length,
-      unloadedCount: () => 5,
-      loadableUnloadedCount: () => 0,
-    });
-
-    expect(counts).toEqual({
-      settledCount: 9,
-      hiddenSettledCount: 0,
-    });
   });
 });

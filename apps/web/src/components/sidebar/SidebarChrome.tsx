@@ -5,7 +5,6 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
-import { isElectron as isElectronEnv } from "../../env";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -62,24 +61,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     environmentIdentificationMode === "pill"
       ? resolveEnvironmentIdentificationPillLabel(stageLabel)
       : null;
-
-  if (!isElectron) {
-    if (!backdropVariant && !pillLabel) {
-      return null;
-    }
-    return (
-      <div className="relative flex h-8 shrink-0 flex-row items-center px-[var(--sidebar-content-inset)] pt-1">
-        {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
-        {pillLabel ? (
-          <div className="relative z-10 flex h-7 items-center">
-            <Badge data-environment-identification="pill" size="sm" variant="secondary">
-              {pillLabel}
-            </Badge>
-          </div>
-        ) : null}
-      </div>
-    );
-  }
 
   return (
     <div
@@ -216,7 +197,7 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
         )}
       >
         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"M版"}
+        {"Code"}
       </span>
     </span>
   );
@@ -332,32 +313,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       )}
       <SidebarThreadUndoNotice />
       <SidebarUpdatePill />
-      {!isElectronEnv ? (
-        <div className="ml-auto flex shrink-0 items-center">
-          <SharedTooltipTrigger
-            render={
-              <SidebarTrigger
-                className="size-8! rounded-md text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                aria-label={gt`Toggle main sidebar`}
-              />
-            }
-            label={gt`Toggle main sidebar`}
-            side="top"
-          />
-        </div>
-      ) : null}
     </SidebarMenu>
   );
 });
 
-export const SidebarChromeFooter = memo(function SidebarChromeFooter({
-  topSlot,
-}: {
-  topSlot?: ReactNode;
-}) {
+export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <SidebarFooter>
-      {topSlot ? <div className="border-t border-sidebar-border/60 pt-1.5">{topSlot}</div> : null}
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
         <SidebarHostPressureWarning />

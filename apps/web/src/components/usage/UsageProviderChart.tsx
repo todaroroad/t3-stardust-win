@@ -14,6 +14,7 @@ import { formatRelativeHourShort } from "@t3tools/shared/usageFormatCopy";
 import { cn } from "~/lib/utils";
 import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "./usageProviders";
 import { observeResize } from "~/lib/observeResize";
+import { resolveT3mCurrencyChartScale } from "../../t3m/quota/T3mUsageCurrencyControls";
 
 const VIEW_WIDTH = 960;
 const VIEW_HEIGHT = 260;
@@ -183,6 +184,7 @@ function chartScale(
   columns: readonly DayColumn[],
   loadingProviders: ReadonlySet<UsageProviderKind>,
   minStep: number,
+  metric: UsageChartMetric,
 ) {
   // Layered series each start at zero; summing peaks would waste plot height.
   const peak = columns.reduce(
@@ -191,7 +193,7 @@ function chartScale(
   );
   return peak === 0 && loadingProviders.size > 0
     ? { max: TICK_COUNT, ticks: PLACEHOLDER_TICKS, labeled: false }
-    : { ...niceScale(peak, TICK_COUNT, minStep), labeled: true };
+    : resolveT3mCurrencyChartScale(peak, TICK_COUNT, minStep, metric, niceScale);
 }
 
 function valueToY(value: number, max: number) {
@@ -207,7 +209,7 @@ function buildChart(
 ) {
   const columns = buildPeriodColumns(periods, byPeriod, metric);
   // Labels show whole tokens or whole cents, so finer steps would repeat a label.
-  const scale = chartScale(columns, loadingProviders, metric === "tokens" ? 1 : 0.01);
+  const scale = chartScale(columns, loadingProviders, metric === "tokens" ? 1 : 0.01, metric);
   const stepX = periods.length < 2 ? 0 : VIEW_WIDTH / (periods.length - 1);
   const paths = providers.map((provider) => {
     const slot = PROVIDER_ORDER.indexOf(provider);
@@ -463,7 +465,7 @@ export function UsageProviderChart({
   return (
     <div className="flex flex-col gap-1">
       <div className="flex gap-2">
-        <div aria-hidden className="relative h-56 w-14 shrink-0">
+        <div aria-hidden className="t3-usage-yaxis relative h-56 w-14 shrink-0">
           {scale.labeled
             ? scale.ticks.map((tick) => (
                 <span
@@ -528,7 +530,7 @@ export function UsageProviderChart({
 
       <div
         aria-hidden
-        className="flex justify-between pl-16 text-3xs text-muted-foreground uppercase"
+        className="t3-usage-xaxis flex justify-between pl-16 text-3xs text-muted-foreground uppercase"
       >
         <span>{periods[0] === undefined ? "" : formatPeriod(periods[0])}</span>
         <span>

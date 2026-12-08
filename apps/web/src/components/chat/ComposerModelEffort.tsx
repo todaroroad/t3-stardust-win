@@ -13,6 +13,7 @@ import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { T3mEffortSlider } from "../../t3m/quota/T3mEffortSlider";
 import {
   Menu,
   MenuPopup,
@@ -361,18 +362,27 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
           {messages(ULTRATHINK_IN_BODY_NOTE)}
         </div>
       ) : null}
-      {choices.map((option, index) => (
-        <ColumnRow
-          key={option.id}
-          label={option.label}
-          selected={option.id === value}
-          tabStop={shown ? option.id === value : index === 0}
-          description={option.description}
-          isDefault={option.isDefault}
+      {choices.length >= 2 ? (
+        <T3mEffortSlider
+          options={choices}
+          selectedId={value}
           disabled={locked}
-          onPick={() => traits.changeSelect(control.descriptor, option.id)}
+          onPick={(optionId) => traits.changeSelect(control.descriptor, optionId)}
         />
-      ))}
+      ) : (
+        choices.map((option, index) => (
+          <ColumnRow
+            key={option.id}
+            label={option.label}
+            selected={option.id === value}
+            tabStop={shown ? option.id === value : index === 0}
+            description={option.description}
+            isDefault={option.isDefault}
+            disabled={locked}
+            onPick={() => traits.changeSelect(control.descriptor, option.id)}
+          />
+        ))
+      )}
     </div>
   );
 }

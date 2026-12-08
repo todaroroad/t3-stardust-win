@@ -1,0 +1,167 @@
+{
+  "schemaVersion": 1,
+  "description": "Authoritative T3M layer & touched-file registry (replaces grep over legacy apply-overlay.mjs).",
+  "layers": [
+    {
+      "id": "P0-privacy-and-t3connect",
+      "priority": "P0",
+      "allowSkipOnConflict": false,
+      "files": [
+        "apps/web/src/components/clerk/T3ConnectSidebarSignIn.tsx",
+        "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
+        "apps/server/src/telemetry/AnalyticsService.ts",
+        "packages/shared/src/otelEnvironment.ts"
+      ]
+    },
+    {
+      "id": "P0-mobile-anti-keyboard",
+      "priority": "P0",
+      "allowSkipOnConflict": false,
+      "files": [
+        "apps/web/src/lib/mobileAutoFocus.ts",
+        "apps/web/src/components/ChatView.tsx",
+        "apps/web/src/components/chat/useComposerFocus.ts",
+        "apps/web/src/lib/workspaceFocus.ts",
+        "apps/web/src/components/ui/sidebar.tsx",
+        "apps/web/src/components/chat/composerEventScope.ts",
+        "apps/web/src/components/chat/ProviderModelPicker.tsx",
+        "apps/web/src/components/chat/ModelPickerContent.tsx",
+        "apps/web/src/components/chat/useThreadLifecycle.tsx",
+        "apps/web/src/components/chat/useTimelineRewind.ts"
+      ]
+    },
+    {
+      "id": "P0-branding-and-dual-release",
+      "priority": "P0",
+      "allowSkipOnConflict": false,
+      "files": [
+        "apps/desktop/package.json",
+        "apps/desktop/resources/icon.ico",
+        "apps/desktop/src/app/DesktopEnvironment.ts",
+        "apps/desktop/src/app/DesktopStartupRecovery.ts",
+        "apps/desktop/src/electron/ElectronWindow.ts",
+        "apps/desktop/src/electron/WindowsForeground.ts",
+        "apps/desktop/src/electron/WindowsForeground.test.ts",
+        "apps/desktop/src/window/DesktopWindow.ts",
+        "apps/desktop/src/preload.ts",
+        "apps/server/src/cloud/selfUpdate.ts",
+        "apps/server/src/environment/ServerEnvironment.ts",
+        "apps/web/src/branding.ts",
+        "apps/web/src/versionSkew.ts",
+        "apps/web/src/components/desktopUpdate.logic.ts",
+        "apps/web/src/components/desktopUpdate.logic.test.ts",
+        "apps/web/vite.config.ts",
+        "packages/shared/src/cliRelease.ts",
+        "packages/ssh/src/tunnel.ts",
+        "scripts/build-desktop-artifact.ts",
+        "assets/prod/"
+      ]
+    },
+    {
+      "id": "P1-sidebar-shell",
+      "priority": "P1",
+      "allowSkipOnConflict": false,
+      "files": [
+        "apps/web/src/components/AppSidebarLayout.tsx",
+        "apps/web/src/components/sidebar/routeReveal.ts",
+        "apps/web/src/components/sidebar/stardustCategories.ts",
+        "apps/web/src/components/sidebar/StardustAllProjectsWorkbench.tsx",
+        "apps/web/src/components/sidebar/StardustSidebarCategoryModals.tsx",
+        "apps/web/src/t3m/sidebar/",
+        "apps/web/src/state/olderSettledShelf.ts",
+        "packages/client-runtime/src/state/olderSettledThreads.ts",
+        "apps/web/src/components/threadActionMenu.logic.ts",
+        "apps/web/src/hooks/useThreadActionMenu.ts",
+        "apps/web/src/components/CommandPaletteThreadActions.tsx",
+        "apps/web/src/contextMenuFallback.ts",
+        "apps/web/src/components/ProjectFavicon.tsx",
+        "apps/web/src/lib/stardustSemanticIcons.ts",
+        "packages/contracts/src/sidebarCategories.ts",
+        "packages/contracts/src/index.ts",
+        "packages/contracts/src/rpc.ts",
+        "packages/contracts/src/clientRpcPermissions.ts",
+        "packages/client-runtime/src/state/server.ts",
+        "apps/server/src/auth/RpcAuthorization.ts",
+        "apps/server/src/observability/RpcInstrumentation.ts",
+        "apps/server/src/sidebar/SidebarCategorySuggestions.ts",
+        "apps/server/src/textGeneration/AntigravityTextGeneration.ts",
+        "apps/server/src/ws.ts"
+      ]
+    },
+    {
+      "id": "P1-static-runtime-and-quota",
+      "priority": "P1",
+      "allowSkipOnConflict": false,
+      "files": [
+        "apps/web/index.html",
+        "apps/web/public/t3m/",
+        "apps/web/src/t3m/quota/",
+        "apps/web/src/components/chat/ComposerModelEffort.tsx",
+        "apps/web/src/components/chat/ModelListRow.tsx",
+        "apps/web/src/components/chat/ModelPickerSidebar.tsx",
+        "apps/web/src/components/usage/UsagePage.tsx",
+        "apps/web/src/components/usage/UsageProviderChart.tsx",
+        "apps/web/src/components/usage/UsageLimitsPooled.tsx",
+        "apps/web/src/routes/_chat.usage.tsx",
+        "packages/shared/src/usageFormat.ts",
+        "packages/shared/src/usageLimits.ts",
+        "apps/server/src/provider/ClaudeProvider.ts"
+      ]
+    },
+    {
+      "id": "P1-chat-files-workflows-antigravity",
+      "priority": "P1",
+      "allowSkipOnConflict": false,
+      "files": [
+        "apps/web/src/components/ChatView.tsx",
+        "apps/web/src/components/ChatMarkdown.tsx",
+        "apps/web/src/components/ThreadRouteView.tsx",
+        "apps/web/src/components/ThreadNotificationCoordinator.tsx",
+        "apps/web/src/components/chat/ChatHeader.tsx",
+        "apps/web/src/components/chat/ChatCanvas.tsx",
+        "apps/web/src/components/chat/canvasStore.ts",
+        "apps/web/src/components/chat/ChatMarkdownMedia.tsx",
+        "apps/web/src/components/chat/MarkdownCarouselBlock.tsx",
+        "apps/web/src/components/chat/StardustSessionStatsBar.tsx",
+        "apps/web/src/components/chat/StardustLiveExecutionCapsule.tsx",
+        "apps/web/src/components/chat/StardustThreadArtifactsSection.tsx",
+        "apps/web/src/components/chat/StardustThreadExport.tsx",
+        "apps/web/src/components/chat/ThreadDetailsCard.tsx",
+        "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
+        "apps/web/src/components/chat/ThoughtUsageBadge.tsx",
+        "apps/web/src/components/chat/TimelineAssistantRows.tsx",
+        "apps/web/src/components/chat/TimelineOverlays.tsx",
+        "apps/web/src/components/chat/TimelineToolActivityIcon.tsx",
+        "apps/web/src/components/chat/TimelineWorkEntryRow.tsx",
+        "apps/web/src/components/chat/TimelineWorkGroupRows.tsx",
+        "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx",
+        "apps/web/src/components/files/stardustWorkspaceDownload.ts",
+        "apps/web/src/components/files/FilePreviewPanel.tsx",
+        "apps/web/src/components/files/FileBrowserPanel.tsx",
+        "apps/web/src/components/files/AttachmentFilePreview.tsx",
+        "apps/web/src/components/workflows/StardustWorkflowQuickHub.tsx",
+        "apps/web/src/components/workflows/WorkflowsPage.tsx",
+        "apps/web/src/routes/_chat.workflows.tsx",
+        "apps/web/src/rightPanelStore.ts",
+        "apps/web/src/hooks/useRightPanelSurfaceClose.ts",
+        "apps/server/src/http.ts",
+        "apps/server/src/provider/AntigravityProvider.ts",
+        "apps/server/src/provider/AntigravityProvider.test.ts",
+        "apps/server/src/provider/antigravityAuthSupport.ts",
+        "apps/server/src/provider/Drivers/AntigravityDriver.ts",
+        "apps/server/src/provider/ProviderRegistry.ts",
+        "apps/server/src/provider/ProviderRegistry.test.ts"
+      ]
+    },
+    {
+      "id": "P2-ux-polish",
+      "priority": "P2",
+      "allowSkipOnConflict": true,
+      "files": [
+        "apps/web/src/components/ui/combobox.tsx",
+        "apps/web/src/lib/chunkReloadGuard.ts",
+        "apps/web/src/lib/chunkReloadGuard.test.ts"
+      ]
+    }
+  ]
+}

@@ -59,12 +59,26 @@ const TARGET_FILES = [
   "apps/web/src/components/sidebar/routeReveal.ts",
   "apps/web/src/components/sidebar/StardustSidebarCategoryModals.tsx",
   "apps/web/src/components/sidebar/StardustAllProjectsWorkbench.tsx",
-  "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
-  "apps/web/src/components/sidebar/SidebarDraftBlock.tsx",
-  "apps/web/src/components/sidebar/useUpdateEverything.ts",
+  "apps/web/src/t3m/sidebar/T3mSidebarEntry.tsx",
+  "apps/web/src/t3m/sidebar/T3mSidebar.tsx",
+  "apps/web/src/t3m/sidebar/T3mSidebar.logic.ts",
+  "apps/web/src/t3m/sidebar/T3mSidebar.drag.ts",
+  "apps/web/src/t3m/sidebar/T3mSidebarChrome.tsx",
+  "apps/web/src/t3m/sidebar/T3mSidebarDraftBlock.tsx",
+  "apps/web/src/t3m/sidebar/T3mSidebarThreadRow.tsx",
+  "apps/web/src/t3m/quota/quotaRuntimeBridge.ts",
+  "apps/web/src/t3m/quota/T3mTopbarQuotaPills.tsx",
+  "apps/web/src/t3m/quota/T3mEffortSlider.tsx",
+  "apps/web/src/t3m/quota/T3mModelPickerBadges.tsx",
+  "apps/web/src/t3m/quota/T3mUsageCurrencyControls.tsx",
+  "apps/web/src/components/chat/ComposerModelEffort.tsx",
+  "apps/web/src/components/chat/ModelListRow.tsx",
+  "apps/web/src/components/chat/ModelPickerSidebar.tsx",
+  "apps/web/src/components/usage/UsagePage.tsx",
+  "apps/web/src/components/usage/UsageProviderChart.tsx",
+  "apps/web/src/routes/_chat.usage.tsx",
+  "packages/shared/src/usageFormat.ts",
   "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
-  "apps/web/src/components/Sidebar.logic.ts",
-  "apps/web/src/components/Sidebar.tsx",
   "apps/web/src/state/olderSettledShelf.ts",
   "apps/web/src/components/threadActionMenu.logic.ts",
   "apps/web/src/components/CommandPaletteThreadActions.tsx",
@@ -100,7 +114,6 @@ const TARGET_FILES = [
   "apps/web/src/components/ui/combobox.tsx",
   "apps/web/src/components/ui/sidebar.tsx",
   "apps/web/src/components/AppSidebarLayout.tsx",
-  "apps/web/src/components/sidebar/SidebarChrome.tsx",
 ];
 
 const KNOWN_GLOBALS = new Set([
@@ -431,11 +444,12 @@ export async function runSafetyAudit() {
     }
   }
 
-  // 4) Syntax-check JS/MJS overlay & bundle patcher scripts and verify asset mirror parity
+  // 4) Syntax-check static T3M runtime scripts & guard/bundle scripts
   for (const jsRel of [
-    "stardust-win/assets/stardust-enhancer.js",
-    "stardust-win/patch-dist-bundle.mjs",
-    "stardust-win/apply-overlay.mjs",
+    "apps/web/public/t3m/quota-runtime.js",
+    "apps/web/public/t3m/stardust-enhancer.js",
+    "t3m/guards/seam-guard.mjs",
+    "t3m/guards/bundle-guard.mjs",
     "stardust-win/verify-overlay-safety.mjs",
   ]) {
     const full = path.join(repoRoot, jsRel);
@@ -451,35 +465,12 @@ export async function runSafetyAudit() {
     }
   }
 
-  for (const [assetRel, destRel] of [
-    ["stardust-win/assets/mobileAutoFocus.ts", "apps/web/src/lib/mobileAutoFocus.ts"],
-    ["stardust-win/assets/MarkdownCarouselBlock.tsx", "apps/web/src/components/chat/MarkdownCarouselBlock.tsx"],
-    ["stardust-win/assets/SidebarDraftBlock.tsx", "apps/web/src/components/sidebar/SidebarDraftBlock.tsx"],
-    ["stardust-win/assets/stardustCategories.ts", "apps/web/src/components/sidebar/stardustCategories.ts"],
-    ["stardust-win/assets/StardustAllProjectsWorkbench.tsx", "apps/web/src/components/sidebar/StardustAllProjectsWorkbench.tsx"],
-    ["stardust-win/assets/StardustLiveExecutionCapsule.tsx", "apps/web/src/components/chat/StardustLiveExecutionCapsule.tsx"],
-    ["stardust-win/assets/StardustSidebarCategoryModals.tsx", "apps/web/src/components/sidebar/StardustSidebarCategoryModals.tsx"],
-    ["stardust-win/assets/StardustThreadArtifactsSection.tsx", "apps/web/src/components/chat/StardustThreadArtifactsSection.tsx"],
-    ["stardust-win/assets/StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThreadExport.tsx"],
-    ["stardust-win/assets/StardustWorkflowQuickHub.tsx", "apps/web/src/components/workflows/StardustWorkflowQuickHub.tsx"],
-  ]) {
-    const aFull = path.join(repoRoot, assetRel);
-    const dFull = path.join(repoRoot, destRel);
-    if (fs.existsSync(aFull) && fs.existsSync(dFull)) {
-      const aNorm = fs.readFileSync(aFull, "utf8").replace(/\r\n/g, "\n");
-      const dNorm = fs.readFileSync(dFull, "utf8").replace(/\r\n/g, "\n");
-      if (aNorm !== dNorm) {
-        errors.push(`[ASSET MIRROR DRIFT] ${assetRel} !== ${destRel}`);
-      }
-    }
-  }
-
   const distClientDir = path.join(repoRoot, "apps/server/dist/client");
   const distAssetsDir = path.join(distClientDir, "assets");
   let distJsVerifiedCount = 0;
   if (fs.existsSync(distAssetsDir)) {
     const jsTranspiler = new Bun.Transpiler({ loader: "js" });
-    const distEnhancer = path.join(distAssetsDir, "stardust-enhancer.js");
+    const distEnhancer = path.join(distClientDir, "t3m/stardust-enhancer.js");
     let foundEffortSlider = false;
     let foundTopbarQuota = false;
     let foundMpHelpers = false;
@@ -493,42 +484,30 @@ export async function runSafetyAudit() {
       } catch (err) {
         errors.push(`[DIST CHUNK SYNTAX ERROR] apps/server/dist/client/assets/${name}: ${err.message}`);
       }
-      if (
-        chunkSrc.includes("/*__T3_EFFORT_SLIDER_START__*/") &&
-        chunkSrc.includes("function __T3EffortSlider(") &&
-        chunkSrc.includes("/*__T3_EFFORT_SLIDER_END__*/")
-      ) {
+      if (chunkSrc.includes("effort-slider") && chunkSrc.includes("t3-cosmic-wrap")) {
         foundEffortSlider = true;
         if (chunkSrc.includes("onStopsKeyDown")) {
           errors.push(`[DIST CHUNK REGRESSION] ${name} still intercepts ArrowLeft/ArrowRight via onStopsKeyDown`);
         }
       }
-      if (
-        chunkSrc.includes("/*__T3_TOPBAR_QUOTA_START__*/") &&
-        chunkSrc.includes("function __T3TopbarQuotaPills(") &&
-        chunkSrc.includes("/*__T3_TOPBAR_QUOTA_END__*/")
-      ) {
+      if (chunkSrc.includes("topbar-quota") && chunkSrc.includes("t3-topbar-quota-strip")) {
         foundTopbarQuota = true;
       }
-      if (
-        chunkSrc.includes("/*__T3_MP_HELPERS_START__*/") &&
-        chunkSrc.includes("function __T3MpQuotaBadge(") &&
-        chunkSrc.includes("/*__T3_MP_HELPERS_END__*/")
-      ) {
+      if (chunkSrc.includes("model-picker-quota") && chunkSrc.includes("t3-mp-quota-badge")) {
         foundMpHelpers = true;
       }
     }
     if (!fs.existsSync(distEnhancer)) {
-      errors.push("[DIST PATCH MISSING] stardust-enhancer.js not found in apps/server/dist/client/assets");
+      errors.push("[DIST PATCH MISSING] stardust-enhancer.js not found in apps/server/dist/client/t3m");
     }
     if (!foundEffortSlider) {
-      errors.push("[DIST PATCH MISSING] Marked __T3EffortSlider helper not found in patched dist chunks");
+      errors.push("[DIST FEATURE MISSING] Native T3mEffortSlider not found in built dist chunks");
     }
     if (!foundTopbarQuota) {
-      errors.push("[DIST PATCH MISSING] Marked __T3TopbarQuotaPills helper not found in patched dist chunks");
+      errors.push("[DIST FEATURE MISSING] Native T3mTopbarQuotaPills not found in built dist chunks");
     }
     if (!foundMpHelpers) {
-      errors.push("[DIST PATCH MISSING] Marked __T3MpQuotaBadge helpers not found in patched dist chunks");
+      errors.push("[DIST FEATURE MISSING] Native T3mModelPickerQuotaBadge not found in built dist chunks");
     }
   }
 

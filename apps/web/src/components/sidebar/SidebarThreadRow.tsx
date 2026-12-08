@@ -35,7 +35,6 @@ import {
   type ContextMenuSource,
   type EnvironmentId,
   type EnvironmentMachineKind,
-  type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
@@ -51,12 +50,9 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
-  CloudIcon,
   FolderGit2Icon,
-  FolderIcon,
   GitBranchIcon,
   MessageCircleQuestionIcon,
-  MonitorIcon,
   PinIcon,
   PinOffIcon,
   ShieldQuestionIcon,
@@ -166,7 +162,6 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
-import { isThreadHeldCompletedUnread, useHeldCompletedThreadsVersion } from "./stardustCategories";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -702,13 +697,9 @@ type SidebarThreadRowProps = {
   projectDisplayName: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
-  onThreadClick: (
-    event: ReactMouseEvent,
-    threadRef: ScopedThreadRef,
-    rowSlotId?: string,
-  ) => void;
-  onThreadActivate: (threadRef: ScopedThreadRef, rowSlotId?: string) => void;
-  onStartRename: (threadRef: ScopedThreadRef, title: string, rowSlotId?: string) => void;
+  onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
+  onThreadActivate: (threadRef: ScopedThreadRef) => void;
+  onStartRename: (threadRef: ScopedThreadRef, title: string) => void;
   onRenameTitleChange: (title: string) => void;
   onCommitRename: (threadRef: ScopedThreadRef, title: string) => void;
   onCancelRename: () => void;
@@ -718,46 +709,33 @@ type SidebarThreadRowProps = {
     threadRef: ScopedThreadRef,
     position: { x: number; y: number },
     source: ContextMenuSource,
-    fromSearch?: boolean,
-    rowSlotId?: string,
   ) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
-  onActionSweepStart?:
-    | ((
-        threadRef: ScopedThreadRef,
-        action: SidebarSweepAction,
-        event: PointerEvent,
-      ) => void)
-    | undefined;
+  onActionSweepStart: (
+    threadRef: ScopedThreadRef,
+    action: SidebarSweepAction,
+    event: PointerEvent,
+  ) => void;
   onUnsettle: (threadRef: ScopedThreadRef) => void;
   onSnooze: (threadRef: ScopedThreadRef, preset: Pick<SnoozePreset, "snoozedUntil">) => void;
   onUnsnooze: (threadRef: ScopedThreadRef) => void;
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
-  onProjectClick?: ((environmentId: EnvironmentId, projectId: ProjectId) => void) | undefined;
-  isProjectScoped?: boolean | undefined;
-  rowSlotId?: string | undefined;
-  isPrimarySlot?: boolean | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
-// props.renamingTitle always holds the live draft (even when cleared to empty)
-// so mid-rename slot migration preserves the exact user input.
 function ThreadRenameInput(props: {
-  renamingTitle: string;
-  threadTitle: string;
+  title: string;
   onTitleChange: (title: string) => void;
-  onCommit: (title: string) => void;
+  onCommit: () => void;
   onCancel: () => void;
   className?: string | undefined;
 }) {
   // Enter and Escape blur the input as it unmounts; that blur must not commit again.
   const settledRef = useRef(false);
-  const [draftTitle, setDraftTitle] = useState(() => props.renamingTitle);
-  const migratedMidEditRef = useRef(props.renamingTitle !== props.threadTitle);
   const gt = useGT();
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     event.stopPropagation();
@@ -765,7 +743,7 @@ function ThreadRenameInput(props: {
     if (event.key === "Enter") {
       event.preventDefault();
       settledRef.current = true;
-      props.onCommit(draftTitle);
+      props.onCommit();
     } else if (event.key === "Escape") {
       event.preventDefault();
       settledRef.current = true;
@@ -775,28 +753,14 @@ function ThreadRenameInput(props: {
   return (
     <input
       autoFocus
-      value={draftTitle}
+      value={props.title}
       dir="auto"
       aria-label={gt`Thread title`}
-      onChange={(event) => {
-        const next = event.target.value;
-        setDraftTitle(next);
-        props.onTitleChange(next);
-      }}
-      onFocus={(event) => {
-        if (migratedMidEditRef.current) {
-          const len = event.currentTarget.value.length;
-          event.currentTarget.setSelectionRange(len, len);
-          migratedMidEditRef.current = false;
-        } else {
-          event.currentTarget.select();
-        }
-      }}
+      onChange={(event) => props.onTitleChange(event.target.value)}
+      onFocus={(event) => event.currentTarget.select()}
       onKeyDown={handleKeyDown}
-      onBlur={(event) => {
-        if (!settledRef.current && event.currentTarget.isConnected) {
-          props.onCommit(draftTitle);
-        }
+      onBlur={() => {
+        if (!settledRef.current) props.onCommit();
       }}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
@@ -854,7 +818,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
-  const domRowId = props.rowSlotId ?? threadKey;
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const canTriageThread = !useEnvironmentScopeDenied(
     thread.environmentId,
@@ -890,9 +853,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   });
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
   const terminalProcessCount = runningTerminalIds.length;
-  const showUnsentDraftOnRow =
-    !props.isRouteThread || Boolean(props.rowSlotId?.startsWith("slot:pending:"));
-  const hasUnsentDraft = useThreadHasUnsentDraft(showUnsentDraftOnRow ? threadRef : null);
+  const hasUnsentDraft = useThreadHasUnsentDraft(props.isRouteThread ? null : threadRef);
   const handleDiscardDraftClick = (event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -933,14 +894,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
-  useHeldCompletedThreadsVersion();
-  const heldCompletedToken =
-    thread.latestRun?.status === "completed"
-      ? (thread.latestRun.runId ?? thread.latestRun.completedAt ?? "done")
-      : null;
-  const isUnread =
-    hasUnseenCompletion({ ...thread, lastVisitedAt }) ||
-    isThreadHeldCompletedUnread(threadKey, heldCompletedToken);
+  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
@@ -1075,7 +1029,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
   const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
   const handleClick = (event: ReactMouseEvent) => {
-    onThreadClick(event, threadRef, domRowId);
+    onThreadClick(event, threadRef);
   };
   const handleAcknowledgeWokeClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1085,13 +1039,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
   const handleContextMenu = (event: ReactMouseEvent) => {
     event.preventDefault();
-    onContextMenu(
-      threadRef,
-      { x: event.clientX, y: event.clientY },
-      contextMenuSourceOf(event),
-      false,
-      domRowId,
-    );
+    onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
   };
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     if (event.target !== event.currentTarget) return;
@@ -1101,12 +1049,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
     ) {
       event.preventDefault();
-      onStartRename(threadRef, thread.title, domRowId);
+      onStartRename(threadRef, thread.title);
       return;
     }
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
-    onThreadActivate(threadRef, domRowId);
+    onThreadActivate(threadRef);
   };
   const handleDoubleClick = (event: ReactMouseEvent) => {
     if (
@@ -1121,7 +1069,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
     if ((event.target as HTMLElement).closest("button, a, input")) return;
     event.preventDefault();
-    onStartRename(threadRef, thread.title, domRowId);
+    onStartRename(threadRef, thread.title);
   };
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const fileDropHandlers = onFileDropThreads
@@ -1141,7 +1089,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const handleActionPointerDown = (event: ReactPointerEvent) => {
     if (!event.isPrimary || event.button !== 0) return;
     event.stopPropagation();
-    onActionSweepStart?.(threadRef, variantAction, event.nativeEvent);
+    onActionSweepStart(threadRef, variantAction, event.nativeEvent);
   };
   const handleUnsettleClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1199,7 +1147,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const showInRightPanel = targetUrl !== undefined || readOpensPullRequestsInRightPanel();
     const openedInRightPanel = openPrLink(event, url, showInRightPanel ? threadRef : undefined);
     if (openedInRightPanel && showInRightPanel && !props.isRouteThread) {
-      onThreadActivate(threadRef, domRowId);
+      onThreadActivate(threadRef);
     }
   };
 
@@ -1280,10 +1228,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     );
   const title = isRenaming ? (
     <ThreadRenameInput
-      renamingTitle={renamingTitle}
-      threadTitle={thread.title}
+      title={renamingTitle}
       onTitleChange={onRenameTitleChange}
-      onCommit={(finalTitle) => onCommitRename(threadRef, finalTitle)}
+      onCommit={() => onCommitRename(threadRef, renamingTitle)}
       onCancel={onCancelRename}
       // Card lines clip their overflow, so only padded slim and folder rows can let the frame bleed.
       className={variant === "card" ? undefined : "-mx-1"}
@@ -1333,7 +1280,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   const openLinkedItems = () => {
     useRightPanelStore.getState().open(threadRef, "pull-requests");
-    if (!props.isRouteThread) onThreadActivate(threadRef, domRowId);
+    if (!props.isRouteThread) onThreadActivate(threadRef);
   };
   const prBadge =
     prBadgeShape?.kind === "stack" || pr || currentLinkedPr ? (
@@ -1395,7 +1342,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         compact={false}
         mountScope="sidebar-tooltip"
         onOpen={() => {
-          if (!props.isRouteThread) onThreadActivate(threadRef, domRowId);
+          if (!props.isRouteThread) onThreadActivate(threadRef);
         }}
       />
       <LinkedItemsOverflow
@@ -1408,7 +1355,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <ThreadTerminalStatusButton
       threadRef={threadRef}
       terminalIds={runningTerminalIds}
-      onThreadActivate={(ref) => onThreadActivate(ref, domRowId)}
+      onThreadActivate={onThreadActivate}
     />
   );
   const draftIndicator = hasUnsentDraft ? (
@@ -1480,42 +1427,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   // Components are created here rather than in itemNode, where the compiler cannot cache them:
   // a fresh element would re-render each one whenever the row does.
-  const projectClickLabel = props.project
-    ? props.isProjectScoped
-      ? "返回所有项目"
-      : `进入项目「${props.projectDisplayName || props.project.title}」`
-    : "";
   const projectFavicon = props.project ? (
-    props.onProjectClick ? (
-      <SharedTooltipTrigger
-        render={
-          <button
-            type="button"
-            aria-label={projectClickLabel}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              props.onProjectClick?.(thread.environmentId, thread.projectId);
-            }}
-            className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-xs outline-none transition-transform duration-150 hover:scale-110 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
-          />
-        }
-        label={projectClickLabel}
-      >
-        <ProjectFavicon
-          project={props.project}
-          fallbackProjects={projectIconFallbacks}
-          className="size-4 shrink-0"
-        />
-      </SharedTooltipTrigger>
-    ) : (
-      <ProjectFavicon
-        project={props.project}
-        fallbackProjects={projectIconFallbacks}
-        className="size-4 shrink-0"
-      />
-    )
+    <ProjectFavicon
+      project={props.project}
+      fallbackProjects={projectIconFallbacks}
+      className="size-4 shrink-0"
+    />
   ) : null;
   const compactEnvironment =
     props.environmentLabel === null ? null : (
@@ -1823,7 +1740,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const inFolder = variant === "folder" || multiline;
     return (
       <li
-        data-thread-item={props.rowSlotId ? undefined : threadKey}
+        data-thread-item={threadKey}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
@@ -1840,10 +1757,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               ref={rowRef}
               role="button"
               tabIndex={0}
-              data-sidebar-row={domRowId}
+              data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
-              aria-current={props.isPrimarySlot !== false ? accessibility.current : undefined}
+              aria-current={accessibility.current}
               data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
@@ -1874,7 +1791,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
                 )}
               >
-                {projectFavicon}
+                {props.project ? (
+                  <ProjectFavicon
+                    project={props.project}
+                    fallbackProjects={projectIconFallbacks}
+                    className="size-4"
+                  />
+                ) : null}
               </span>
             )}
             {draftIndicator}
@@ -2063,7 +1986,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   return (
     <li
-      data-thread-item={props.rowSlotId ? undefined : threadKey}
+      data-thread-item={threadKey}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
@@ -2082,10 +2005,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ref={rowRef}
             role="button"
             tabIndex={0}
-            data-sidebar-row={domRowId}
+            data-sidebar-row={threadKey}
             data-sidebar-parent={props.navigationParent}
             aria-label={accessibility.label}
-            aria-current={props.isPrimarySlot !== false ? accessibility.current : undefined}
+            aria-current={accessibility.current}
             data-testid="sidebar-row-card"
             aria-busy={isRegeneratingTitle || undefined}
             className={rowSurfaceClassName}
@@ -2254,31 +2177,6 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
   node?.scrollIntoView({ block: "nearest" });
 };
 
-function formatSearchFolderDisplay(
-  projectDisplayName: string | null,
-  workspaceRoot: string | null | undefined,
-): { readonly label: string; readonly fullPath: string | null } {
-  const rawRoot = workspaceRoot?.trim() || null;
-  if (!rawRoot) {
-    return {
-      label: projectDisplayName?.trim() || "未归类目录",
-      fullPath: null,
-    };
-  }
-  const normalized = rawRoot.replace(/\\/g, "/").replace(/\/+$/, "");
-  const segments = normalized.split("/").filter(Boolean);
-  const shortTail =
-    segments.length >= 2 ? segments.slice(-2).join("/") : (segments[0] ?? normalized);
-  const projName = projectDisplayName?.trim() || null;
-  const label =
-    projName && !shortTail.toLowerCase().endsWith(projName.toLowerCase())
-      ? `${projName} · ${shortTail}`
-      : projName
-        ? `${projName} (${shortTail})`
-        : shortTail;
-  return { label, fullPath: rawRoot };
-}
-
 export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
   isSettled: boolean;
   thread: SidebarThreadSummary;
@@ -2287,7 +2185,6 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   projectDisplayName: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
-  isLocalEnvironment?: boolean | undefined;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   isHighlighted: boolean;
   scrollIntoView: boolean;
@@ -2299,14 +2196,10 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   searchMatchQuery?: string;
   onHighlight: () => void;
   onSelect: () => void;
-  onProjectClick?: ((environmentId: EnvironmentId, projectId: ProjectId) => void) | undefined;
-  isProjectScoped?: boolean | undefined;
   onContextMenu: (
     threadRef: ScopedThreadRef,
     position: { x: number; y: number },
     source: ContextMenuSource,
-    fromSearch?: boolean,
-    rowSlotId?: string,
   ) => void;
   onFileDropThreads: (threadRef: ScopedThreadRef, files: File[]) => void;
 }) {
@@ -2450,60 +2343,17 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
         }
       >
         {props.project ? (
-          props.onProjectClick ? (
-            <SharedTooltipTrigger
-              render={
-                <span
-                  role="button"
-                  tabIndex={-1}
-                  aria-label={
-                    props.isProjectScoped
-                      ? "返回所有项目"
-                      : `进入项目「${props.projectDisplayName || props.project.title}」`
-                  }
-                  onPointerDown={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                  }}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    props.onProjectClick?.(thread.environmentId, thread.projectId);
-                  }}
-                  className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-xs transition-transform duration-150 hover:scale-110 active:scale-95"
-                />
-              }
-              label={
-                props.isProjectScoped
-                  ? "返回所有项目"
-                  : `进入项目「${props.projectDisplayName || props.project.title}」`
-              }
-            >
-              <ProjectFavicon
-                project={props.project}
-                fallbackProjects={projectIconFallbacks}
-                className={cn(
-                  "size-4 shrink-0 transition-opacity",
-                  props.isSettled &&
-                    !props.isRouteActive &&
-                    !props.isHighlighted &&
-                    "opacity-40 grayscale group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
-                )}
-              />
-            </SharedTooltipTrigger>
-          ) : (
-            <ProjectFavicon
-              project={props.project}
-              fallbackProjects={projectIconFallbacks}
-              className={cn(
-                "size-4 shrink-0 transition-opacity",
-                props.isSettled &&
-                  !props.isRouteActive &&
-                  !props.isHighlighted &&
-                  "opacity-40 grayscale group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
-              )}
-            />
-          )
+          <ProjectFavicon
+            project={props.project}
+            fallbackProjects={projectIconFallbacks}
+            className={cn(
+              "size-4 shrink-0 transition-opacity",
+              props.isSettled &&
+                !props.isRouteActive &&
+                !props.isHighlighted &&
+                "opacity-40 grayscale group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
+            )}
+          />
         ) : null}
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2.5">
@@ -2536,51 +2386,6 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
           </span>
-          {(() => {
-            const isLocal =
-              props.isLocalEnvironment !== undefined
-                ? props.isLocalEnvironment
-                : props.environmentMachine === "desktop" || props.environmentMachine === "laptop";
-            const envName = props.environmentLabel?.trim() || null;
-            const envText = isLocal
-              ? envName
-                ? `本机 · ${envName}`
-                : "本机"
-              : envName
-                ? `云端 · ${envName}`
-                : "云端服务器";
-            const folderInfo = formatSearchFolderDisplay(
-              props.projectDisplayName ?? props.project?.title ?? null,
-              thread.worktreePath ?? props.project?.workspaceRoot ?? null,
-            );
-            return (
-              <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-snug text-muted-foreground/85">
-                <span
-                  className={cn(
-                    "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-px text-[10.5px] font-medium",
-                    isLocal
-                      ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
-                      : "bg-sky-500/14 text-sky-600 dark:text-sky-400",
-                  )}
-                  title={isLocal ? `运行于本机 (${envName ?? "local"})` : `运行于云端服务器 (${envName ?? "remote"})`}
-                >
-                  {isLocal ? (
-                    <MonitorIcon className="size-2.5 shrink-0" aria-hidden />
-                  ) : (
-                    <CloudIcon className="size-2.5 shrink-0" aria-hidden />
-                  )}
-                  <span>{envText}</span>
-                </span>
-                <span
-                  className="inline-flex min-w-0 flex-1 items-center gap-1 truncate text-muted-foreground/80"
-                  title={folderInfo.fullPath ?? folderInfo.label}
-                >
-                  <FolderIcon className="size-2.5 shrink-0 text-muted-foreground/65" aria-hidden />
-                  <span className="truncate">{folderInfo.label}</span>
-                </span>
-              </span>
-            );
-          })()}
           {props.searchMatch ? (
             <ThreadSearchMatchExcerpt
               match={{

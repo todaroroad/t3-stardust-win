@@ -691,6 +691,10 @@
     </script>
     <!-- vite.config.ts stamps the web build's channel into this title. -->
     <title>T3 Code</title>
+    <!-- T3M_STATIC_ASSETS_START -->
+    <link rel="stylesheet" href="/t3m/quota-ui.css" />
+    <script src="/t3m/quota-runtime.js"></script>
+    <!-- T3M_STATIC_ASSETS_END -->
   </head>
   <body>
     <div id="root">
@@ -721,5 +725,8 @@
       }
     </script>
     <script type="module" src="/src/bootstrap.ts"></script>
+    <!-- T3M_ENHANCER_START -->
+    <script defer src="/t3m/stardust-enhancer.js"></script>
+    <!-- T3M_ENHANCER_END -->
   </body>
 </html>

@@ -11,6 +11,7 @@ import { cn } from "~/lib/utils";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { T3mModelPickerQuotaBadge } from "../../t3m/quota/T3mModelPickerBadges";
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
@@ -18,6 +19,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   name: string;
   subProvider?: string | undefined;
   instanceId: ProviderInstanceId;
+  quotaEntry?: unknown;
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
   providerAccentColor?: string | undefined;
@@ -103,6 +105,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        <T3mModelPickerQuotaBadge entry={props.quotaEntry ?? null} modelSlug={props.slug} />
         <SharedTooltipTrigger
           render={
             <Button

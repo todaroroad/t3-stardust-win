@@ -1,4 +1,8 @@
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
+import {
+  T3mUsageCurrencyToggle,
+  useT3mSavedUsageBreakdown,
+} from "../../t3m/quota/T3mUsageCurrencyControls";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
@@ -461,6 +465,7 @@ export function UsagePage() {
             </Toggle>
           ))}
         </ToggleGroup>
+        <T3mUsageCurrencyToggle />
         <Button
           onClick={refreshWindow}
           aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
@@ -518,6 +523,7 @@ export function UsagePage() {
             ))}
           </SelectPopup>
         </Select>
+        <T3mUsageCurrencyToggle compact />
         <Button
           onClick={refreshWindow}
           aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
@@ -651,7 +657,7 @@ function UsageOverview({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
+  const [breakdown, setBreakdown] = useT3mSavedUsageBreakdown();
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
