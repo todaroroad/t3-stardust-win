@@ -1,5 +1,11 @@
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
-import type { ContextMenuSource, EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  ContextMenuSource,
+  EnvironmentId,
+  ProjectId,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -9,10 +15,11 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { SquarePenIcon, XIcon } from "lucide-react";
 import {
   memo,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -20,6 +27,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
 import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
@@ -35,6 +43,7 @@ import {
   draftSurfaceClassName,
   JUMP_HINT_SLOT_CLASS_NAME,
   JumpHintBadge,
+  sidebarCardHeightRem,
 } from "./SidebarThreadRow";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -42,6 +51,34 @@ import {
   togglePendingEditsCollapsed,
   usePendingEditsCollapsed,
 } from "./stardustCategories";
+import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
+
+/**
+ * As tall as a thread card with something for every item on the layout, but never shorter than the
+ * draft's own two lines (header and preview).
+ */
+function draftCardHeightRem(layout: SidebarRowLayout): number {
+  const titleLine =
+    (["top", "middle", "bottom"] as const).find((line) =>
+      layout[line].some((token) => token.id === "title"),
+    ) ?? "middle";
+  const lines = resolveSidebarRowLines({
+    lines: layout,
+    titleLine,
+    keepLines: layout.keepLines,
+    hasContent: () => true,
+  });
+  const titleWraps = (["top", "middle", "bottom"] as const).some((line) =>
+    layout[line].some((token) => token.id === "title" && token.form === "wrap"),
+  );
+  const threadCardHeight = sidebarCardHeightRem({
+    middleFolds: lines.middle === null,
+    bottomFolds: lines.bottom === null,
+    titleLine,
+    reservesWrappedTitle: titleWraps && (titleLine === "top" || layout.keepLines.length > 0),
+  });
+  return Math.max(threadCardHeight, 60 / 16);
+}
 
 const EMPTY_COMPOSER_PARTS = {
   prompt: "",
@@ -54,19 +91,43 @@ const EMPTY_COMPOSER_PARTS = {
 } as const;
 
 const EMPTY_DRAFT_KEYS: readonly string[] = [];
+const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = [];
+const EMPTY_WANTED_THREAD_KEYS: ReadonlySet<string> = new Set();
+const EMPTY_PROJECTS: ReadonlyArray<EnvironmentProject> = [];
 
 /** Terminal labels for draft threads; an unsent draft stays listed while it has a terminal. */
 export function useDraftTerminalLabels(): ReadonlyMap<string, string> {
-  const environmentIds = useComposerDraftStore((store) => {
-    const ids = new Set<string>();
+  const draftRefsKey = useComposerDraftStore((store) => {
+    const refs: Array<[EnvironmentId, ThreadId]> = [];
     for (const session of Object.values(store.draftThreadsByThreadKey)) {
-      if (session.promotedTo == null) ids.add(session.environmentId);
+      if (session.promotedTo == null) refs.push([session.environmentId, session.threadId]);
     }
-    return [...ids].toSorted().join("\n");
+    if (refs.length === 0) return "";
+    refs.sort((left, right) =>
+      left[0] === right[0] ? left[1].localeCompare(right[1]) : left[0].localeCompare(right[0]),
+    );
+    return JSON.stringify(refs);
   });
-  return useTerminalLabelsByThreadKey(
-    environmentIds === "" ? [] : (environmentIds.split("\n") as EnvironmentId[]),
-  );
+  const { environmentIds, wantedThreadKeys } = (() => {
+    if (draftRefsKey === "") {
+      return {
+        environmentIds: EMPTY_ENVIRONMENT_IDS,
+        wantedThreadKeys: EMPTY_WANTED_THREAD_KEYS,
+      };
+    }
+    const refs = JSON.parse(draftRefsKey) as Array<[EnvironmentId, ThreadId]>;
+    const envIds = new Set<EnvironmentId>();
+    const threadKeys = new Set<string>();
+    for (const [environmentId, threadId] of refs) {
+      envIds.add(environmentId);
+      threadKeys.add(`${environmentId}:${threadId}`);
+    }
+    return {
+      environmentIds: [...envIds],
+      wantedThreadKeys: threadKeys,
+    };
+  })();
+  return useTerminalLabelsByThreadKey(environmentIds, wantedThreadKeys);
 }
 
 export function draftTerminalLabel(
@@ -108,13 +169,18 @@ function summarizeComposerPreview(
     ? promptPreview
     : attachmentCount === 0 && terminalLabel !== null
       ? terminalLabel
-      : gt("{count, plural, one {{count} attachment} other {{count} attachments}}", {
-          count: attachmentCount,
-        });
+      : gt`${plural(
+          { count: attachmentCount },
+          {
+            one: part`${{ count: attachmentCount }} attachment`,
+            other: part`${{ count: attachmentCount }} attachments`,
+          },
+        )}`;
 }
 
 function ClickableProjectIcon(props: {
   project: ProjectFaviconProject | null;
+  fallbackProjects?: ReadonlyArray<ProjectFaviconProject> | undefined;
   projectDisplayName: string | null;
   environmentId: EnvironmentId;
   projectId: ProjectId;
@@ -123,7 +189,13 @@ function ClickableProjectIcon(props: {
 }) {
   if (!props.project) return null;
   if (!props.onProjectClick) {
-    return <ProjectFavicon project={props.project} className="size-4 shrink-0" />;
+    return (
+      <ProjectFavicon
+        project={props.project}
+        fallbackProjects={props.fallbackProjects}
+        className="size-4 shrink-0"
+      />
+    );
   }
   const onProjectClick = props.onProjectClick;
   const label = props.isProjectScoped
@@ -146,7 +218,11 @@ function ClickableProjectIcon(props: {
       }
       label={label}
     >
-      <ProjectFavicon project={props.project} className="size-4 shrink-0" />
+      <ProjectFavicon
+        project={props.project}
+        fallbackProjects={props.fallbackProjects}
+        className="size-4 shrink-0"
+      />
     </SharedTooltipTrigger>
   );
 }
@@ -158,10 +234,12 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   composer: ComposerThreadDraftState | null;
   terminalLabel: string | null;
   project: ProjectFaviconProject | null;
+  projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
   isActive: boolean;
   isProjectScoped?: boolean | undefined;
   jumpLabel: string | null;
+  cardHeight?: string | undefined;
   onNavigate: (draftId: DraftId) => void;
   onDiscard: (draftId: DraftId) => void;
   onProjectClick?: ((environmentId: EnvironmentId, projectId: ProjectId) => void) | undefined;
@@ -177,7 +255,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const preview = summarizeComposerPreview(props.composer, props.terminalLabel, resolve, gt);
   const accessibility = resolveSidebarRowAccessibility({
     title: preview,
-    statusLabel: gt("Unsent draft"),
+    statusLabel: gt`Unsent draft`,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -219,11 +297,22 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
         onContextMenu={handleContextMenu}
         onKeyDown={handleKeyDown}
       >
-        <div className="relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)">
+        <div
+          className={cn(
+            "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+            props.cardHeight && "h-(--sidebar-card-height)",
+          )}
+          style={
+            props.cardHeight
+              ? ({ "--sidebar-card-height": props.cardHeight } as CSSProperties)
+              : undefined
+          }
+        >
           <div className="flex h-5 min-w-0 items-center gap-1.5">
             <SquarePenIcon aria-hidden className={draftPenClassName} />
             <ClickableProjectIcon
               project={props.project}
+              fallbackProjects={props.projectIconFallbacks}
               projectDisplayName={props.projectDisplayName}
               environmentId={props.environmentId}
               projectId={props.projectId}
@@ -244,7 +333,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
                 render={
                   <button
                     type="button"
-                    aria-label={gt("Discard draft")}
+                    aria-label={gt`Discard draft`}
                     onClick={handleDiscard}
                     className="pointer-events-none inline-flex cursor-pointer items-center rounded-md bg-transparent px-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100"
                   >
@@ -260,7 +349,12 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               {props.jumpLabel ? <JumpHintBadge label={props.jumpLabel} /> : null}
             </span>
           </div>
-          <div className="mt-0.5 truncate text-sm font-medium text-foreground/90">{preview}</div>
+          <div
+            className="mt-0.5 truncate text-start text-sm font-medium text-foreground/90"
+            dir={markdownProseDirection(preview)}
+          >
+            {preview}
+          </div>
         </div>
       </div>
     </li>
@@ -271,6 +365,7 @@ const SidebarPendingThreadDraftRow = memo(function SidebarPendingThreadDraftRow(
   thread: EnvironmentThreadShell;
   composer: ComposerThreadDraftState | null;
   project: ProjectFaviconProject | null;
+  projectIconFallbacks?: ReadonlyArray<ProjectFaviconProject> | undefined;
   projectDisplayName: string | null;
   isActive: boolean;
   isProjectScoped?: boolean | undefined;
@@ -328,6 +423,7 @@ const SidebarPendingThreadDraftRow = memo(function SidebarPendingThreadDraftRow(
             <SquarePenIcon aria-hidden className={draftPenClassName} />
             <ClickableProjectIcon
               project={props.project}
+              fallbackProjects={props.projectIconFallbacks}
               projectDisplayName={props.projectDisplayName}
               environmentId={thread.environmentId}
               projectId={thread.projectId}
@@ -412,8 +508,10 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   terminalLabels: ReadonlyMap<string, string>;
   jumpLabelByDraftId: ReadonlyMap<DraftId, string> | null;
   projectByKey: ReadonlyMap<string, EnvironmentProject>;
+  projectIconFallbacksByKey?: ReadonlyMap<string, ReadonlyArray<EnvironmentProject>>;
   projectDisplayNameByKey: ReadonlyMap<string, string>;
   routeDraftId: string | null;
+  layout?: SidebarRowLayout | undefined;
   onNavigateToDraft: (draftId: DraftId) => void;
   onDraftContextMenu: (
     draftId: DraftId,
@@ -524,7 +622,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   if (totalCount === 0) {
     return null;
   }
-
+  const cardHeight = props.layout ? `${draftCardHeightRem(props.layout)}rem` : undefined;
   const headerButton = (
     <CollapsibleSectionHeader
       data-sidebar-row="shelf:pending-edits"
@@ -566,10 +664,14 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
                 composer={composer}
                 terminalLabel={draftTerminalLabel(session, props.terminalLabels)}
                 project={props.projectByKey.get(projectKey) ?? null}
+                projectIconFallbacks={
+                  props.projectIconFallbacksByKey?.get(projectKey) ?? EMPTY_PROJECTS
+                }
                 projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
                 isActive={draftId === props.routeDraftId}
                 isProjectScoped={props.isProjectScoped ?? false}
                 jumpLabel={props.jumpLabelByDraftId?.get(draftId) ?? null}
+                cardHeight={cardHeight}
                 onNavigate={props.onNavigateToDraft}
                 onDiscard={discardComposerDraft}
                 onProjectClick={props.onProjectClick}
@@ -589,6 +691,9 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
                 thread={thread}
                 composer={composer}
                 project={props.projectByKey.get(projectKey) ?? null}
+                projectIconFallbacks={
+                  props.projectIconFallbacksByKey?.get(projectKey) ?? EMPTY_PROJECTS
+                }
                 projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
                 isActive={props.routeRowThreadKey === threadKey}
                 isProjectScoped={props.isProjectScoped ?? false}

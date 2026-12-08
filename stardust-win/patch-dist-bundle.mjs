@@ -568,6 +568,8 @@ button[data-chat-composer-transition-actions="true"]:not(:disabled):hover {
     if (label in WINDOW_LABELS_ZH) return WINDOW_LABELS_ZH[label];
     let out = label;
     out = out.replace(/Claude\\s*&\\s*GPT\\s*\\(shared\\)/gi, "Claude / GPT 共享");
+    out = out.replace(/^Claude\\s+and\\s+GPT\\s+models\\b/i, "Claude / GPT 模型");
+    out = out.replace(/^Gemini\\s+Models\\b/i, "Gemini 模型");
     out = out.replace(/^Weekly\\s*·\\s*/, "每周额度 · ");
     out = out.replace(/^Session\\s*·\\s*/, "当前会话 · ");
     out = out.replace(/\\s*·\\s*5-hour$/i, " · 5小时");
@@ -624,6 +626,7 @@ button[data-chat-composer-transition-actions="true"]:not(:disabled):hover {
 
   function inferWindowDurationMs(win, remMs) {
     if (win && Number.isFinite(win.windowDurationMs) && win.windowDurationMs > 0) return win.windowDurationMs;
+    if (win && Number.isFinite(win.windowDurationMins) && win.windowDurationMins > 0) return win.windowDurationMins * 60000;
     const kind = String(win?.kind || "").toLowerCase();
     const lbl = String(win?.label || "").toLowerCase();
     if (kind === "session" || /5[- ]?hour|5h|session|会话/.test(lbl)) return 5 * 3600000;
@@ -671,6 +674,7 @@ button[data-chat-composer-transition-actions="true"]:not(:disabled):hover {
     const remMs = Number.isFinite(resetsAtMs) ? resetsAtMs - now : NaN;
     const durMs = inferWindowDurationMs({
       windowDurationMs: firstWin?.windowDurationMs,
+      windowDurationMins: firstWin?.windowDurationMins,
       kind: poolOrWin.kind || firstWin?.kind,
       label: poolOrWin.label || firstWin?.label
     }, remMs);
@@ -733,13 +737,20 @@ button[data-chat-composer-transition-actions="true"]:not(:disabled):hover {
     if (modelSlug) {
       const slugLower = String(modelSlug).toLowerCase();
       const matched = windows.filter((w) => Array.isArray(w.modelIds) && w.modelIds.some((m) => String(m).toLowerCase() === slugLower || slugLower.includes(String(m).toLowerCase())));
-      if (matched.length > 0) pool = matched;
+      if (matched.length > 0) {
+        pool = matched;
+      } else if (/gemini|orchestrator|neon|carbon|hydrogen|argon/i.test(slugLower)) {
+        const agGem = windows.filter((w) => /^gemini/i.test(String(w.id || "")) || /\\bgemini\\b/i.test(String(w.label || "")));
+        if (agGem.length > 0) pool = agGem;
+      } else if (/claude|sonnet|opus|haiku|gpt/i.test(slugLower)) {
+        const ag3p = windows.filter((w) => /^3p[-_]?/i.test(String(w.id || "")) || /claude|gpt/i.test(String(w.label || "")));
+        if (ag3p.length > 0) pool = ag3p;
+      }
     }
     return pool.reduce((best, cur) => (!best || cur.usedPercent > best.usedPercent ? cur : best), null);
   }
 
   function getProviderQuota(entry, modelSlug, nowInput) {
-    if (/^antigravity$/i.test(String(entry?.driverKind || entry?.driver || entry?.provider || ""))) return null;
     const wins = extractWindows(entry);
     if (wins.length === 0) return null;
     const now = Number.isFinite(nowInput) ? nowInput : Date.now();
@@ -773,7 +784,7 @@ button[data-chat-composer-transition-actions="true"]:not(:disabled):hover {
     if (!Array.isArray(providers) || providers.length === 0) return [];
     const now = Number.isFinite(nowInput) ? nowInput : Date.now();
     const active = providers
-      .filter((p) => p && !/^antigravity$/i.test(String(p.driverKind || p.driver || p.provider || "")) && extractWindows(p).length > 0)
+      .filter((p) => p && extractWindows(p).length > 0)
       .slice();
     if (active.length === 0) return [];
     const driverTotals = {};
@@ -1028,28 +1039,23 @@ function patchChatUsageBundle(src, formatUsdExportKey = "u") {
   const reactNsMatch = out.match(/\(\s*0\s*,\s*([A-Za-z0-9_$]+)\.useState\s*\)\([`"']model[`"']\)/);
   const segMatch =
     out.match(
-      /\(0,([A-Za-z0-9_$]+)\.jsx\)\(([A-Za-z0-9_$]+),\{"aria-label":[A-Za-z0-9_$]+\([`"']Usage period[`"']\),variant:[`"']segmented[`"'],[\s\S]{0,220}?\(0,\1\.jsx\)\(([A-Za-z0-9_$]+),\{value:String\(/,
+      /\(0,([A-Za-z0-9_$]+)\.jsx\)\(([A-Za-z0-9_$]+),\{"aria-label":[A-Za-z0-9_$]+\((?:[`"']Usage period[`"']|\{[^}]*Usage period[^}]*\})\),variant:[`"']segmented[`"'],[\s\S]{0,260}?\(0,\1\.jsx\)\(([A-Za-z0-9_$]+),\{value:String\(/,
     ) ||
     out.match(
       /\.map\([A-Za-z0-9_$]+=>\(0,([A-Za-z0-9_$]+)\.jsx\)\(([A-Za-z0-9_$]+),\{value:[A-Za-z0-9_$]+\.value,title:[A-Za-z0-9_$]+\([A-Za-z0-9_$]+\),children:[A-Za-z0-9_$]+\([A-Za-z0-9_$]+\.label\)\}[^]*?\(0,\1\.jsx\)\(([A-Za-z0-9_$]+),\{"aria-label"/,
     );
 
-  const fmtImportRe = new RegExp(
-    `import\\{[^}]*\\b${formatUsdExportKey} as ([A-Za-z0-9_$]+)[^}]*\\}from[\`"']\\.\\/usageFormat-[^\`"']+[\`"']`,
-  );
-  const fmtUsdMatch =
-    out.match(fmtImportRe) ||
-    out.match(/import\{[^}]*\bd as ([A-Za-z0-9_$]+)[^}]*\}from[`"']\.\/usageFormat-[^`"']+[`"']/);
-
-  if (!reactNsMatch || !segMatch || !fmtUsdMatch) {
-    return out;
+  void formatUsdExportKey;
+  if (!reactNsMatch || !segMatch) {
+    throw new Error(
+      `[patch-dist-bundle] patchChatUsageBundle failed to locate anchors (react=${Boolean(reactNsMatch)}, seg=${Boolean(segMatch)}).`,
+    );
   }
 
   const reactNs = reactNsMatch[1];
   const jsxNs = segMatch[1];
   const toggleGroupIdent = segMatch[2];
   const toggleItemIdent = segMatch[3];
-  void fmtUsdMatch[1];
 
   out = out.replace(
     new RegExp(
@@ -1374,31 +1380,58 @@ function upsertMarkedHelperBlock(code, startMarker, endMarker, helperBody, legac
 }
 
 function injectProviderMiniIcons(src) {
-  const anchorRe = /"data-provider-accent-color":([A-Za-z0-9_$]+)\.accentColor/g;
+  const anchorRe = /"data-provider-accent-color":([A-Za-z0-9_$]+(?:\.[A-Za-z0-9_$]+)*)\.accentColor/g;
   const edits = [];
   let match;
   while ((match = anchorRe.exec(src)) !== null) {
     const entryVar = match[1];
-    const escapedEntry = entryVar.replace(/\$/g, "\\$");
+    const escapedEntry = entryVar.replace(/[.$]/g, "\\$&");
     const windowSlice = src.slice(match.index, match.index + 1800);
     const childHeadRe = new RegExp(
       `children:\\(0,([A-Za-z0-9_$]+)\\.jsx\\)\\(([A-Za-z0-9_$]+),\\{driverKind:${escapedEntry}\\.driverKind,`,
     );
     const headMatch = windowSlice.match(childHeadRe);
-    if (!headMatch || headMatch.index == null) continue;
-    const jNs = headMatch[1];
-    const iconComp = headMatch[2];
-    const childStartIdx = match.index + headMatch.index;
-    const propsOpenIdx = childStartIdx + headMatch[0].indexOf("{driverKind:");
-    const propsCloseIdx = findBalancedGroupEnd(src, propsOpenIdx, "{", "}");
-    if (propsCloseIdx < 0 || src[propsCloseIdx + 1] !== ")") continue;
-    const iconProps = src.slice(propsOpenIdx, propsCloseIdx + 1);
-    const childEndIdx = propsCloseIdx + 2;
-    const replacement =
-      `children:(0,${jNs}.jsxs)(${jNs}.Fragment,{children:[` +
-      `(0,${jNs}.jsx)(${iconComp},${iconProps}),` +
-      `(0,${jNs}.jsx)(__T3MpProviderMini,{entry:${entryVar}})]})`;
-    edits.push({ start: childStartIdx, end: childEndIdx, replacement });
+    if (headMatch && headMatch.index != null) {
+      const jNs = headMatch[1];
+      const iconComp = headMatch[2];
+      const childStartIdx = match.index + headMatch.index;
+      const propsOpenIdx = childStartIdx + headMatch[0].indexOf("{driverKind:");
+      const propsCloseIdx = findBalancedGroupEnd(src, propsOpenIdx, "{", "}");
+      if (propsCloseIdx >= 0 && src[propsCloseIdx + 1] === ")") {
+        const iconProps = src.slice(propsOpenIdx, propsCloseIdx + 1);
+        const childEndIdx = propsCloseIdx + 2;
+        const replacement =
+          `children:(0,${jNs}.jsxs)(${jNs}.Fragment,{children:[` +
+          `(0,${jNs}.jsx)(${iconComp},${iconProps}),` +
+          `(0,${jNs}.jsx)(__T3MpProviderMini,{entry:${entryVar}})]})`;
+        edits.push({ start: childStartIdx, end: childEndIdx, replacement });
+        continue;
+      }
+    }
+
+    // v0.1.15+ React Compiler memoized ModelPickerSidebar button:
+    const btnStart = Math.max(0, match.index - 320);
+    const btnEnd = Math.min(src.length, match.index + 700);
+    const btnSlice = src.slice(btnStart, btnEnd);
+    const memoBtnRe = new RegExp(
+      `\\(0,([A-Za-z0-9_$]+)\\.jsx\\)\\([A-Za-z0-9_$]+,\\{[^}]*"data-provider-accent-color":${escapedEntry}\\.accentColor,[^}]*type:[\\x60"']button[\\x60"'],"aria-label":[^,}]+,children:([A-Za-z0-9_$]+)\\}\\)`,
+    );
+    const memoBtnMatch = btnSlice.match(memoBtnRe);
+    if (memoBtnMatch && memoBtnMatch.index != null) {
+      const jNs = memoBtnMatch[1];
+      const iconVar = memoBtnMatch[2];
+      const replacedSlice = btnSlice
+        .replace(
+          memoBtnMatch[0],
+          memoBtnMatch[0].replace(
+            new RegExp(`,children:${iconVar.replace(/\$/g, "\\$")}\\}\\)$`),
+            `,children:(0,${jNs}.jsxs)(${jNs}.Fragment,{children:[${iconVar},(0,${jNs}.jsx)(__T3MpProviderMini,{entry:${entryVar}})]})})`,
+          ),
+        )
+        .replace(new RegExp(`!==${escapedEntry}\\.accentColor\\b`, "g"), `!==${entryVar}`)
+        .replace(new RegExp(`\\]=${escapedEntry}\\.accentColor\\b`, "g"), `]=${entryVar}`);
+      edits.push({ start: btnStart, end: btnEnd, replacement: replacedSlice });
+    }
   }
   if (edits.length === 0) {
     throw new Error(
@@ -1493,7 +1526,11 @@ function patchModelPickerBundle(src) {
     reactNs +
     '.useEffect)(()=>{if(!globalThis.__t3QuotaUi?.subscribe)return;return globalThis.__t3QuotaUi.subscribe(()=>setTick(x=>x+1))},[]);const q=globalThis.__t3QuotaUi?.getProviderQuota?.(entry,modelSlug,Date.now());if(!q)return null;const zh=globalThis.__t3QuotaUi?globalThis.__t3QuotaUi.isZh():!0;return(0,' +
     jsxNs +
-    '.jsx)("span",{className:"t3-mp-quota-badge t3-mp-quota-"+q.tone,"data-quota-ui-managed":"true",title:q.tooltip,children:(zh?"剩 ":"")+q.remaining+"%"})}\nfunction __T3MpProviderMini({entry}){const q=globalThis.__t3QuotaUi?.getProviderQuota?.(entry,null,Date.now());if(!q)return null;return(0,' +
+    '.jsx)("span",{className:"t3-mp-quota-badge t3-mp-quota-"+q.tone,"data-quota-ui-managed":"true",title:q.tooltip,children:(zh?"剩 ":"")+q.remaining+"%"})}\nfunction __T3MpProviderMini({entry}){const[,setTick]=(0,' +
+    reactNs +
+    ".useState)(0);(0," +
+    reactNs +
+    '.useEffect)(()=>{if(!globalThis.__t3QuotaUi?.subscribe)return;return globalThis.__t3QuotaUi.subscribe(()=>setTick(x=>x+1))},[]);const q=globalThis.__t3QuotaUi?.getProviderQuota?.(entry,null,Date.now());if(!q)return null;return(0,' +
     jsxNs +
     '.jsx)("span",{className:"t3-mp-provider-pill t3-q-"+q.tone,"data-quota-ui-managed":"true",title:q.tooltip,children:q.remaining})}';
 

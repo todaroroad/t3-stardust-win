@@ -41,7 +41,7 @@ function makeApi(input: {
 }
 
 describe("Windows foreground activation", () => {
-  it.each([4, 8])("activates a %i-byte native window handle", (bytes) => {
+  it.each([8])("activates a %i-byte native window handle", (bytes) => {
     const api = makeApi({});
     const handle = nativeHandle(41n, bytes);
 

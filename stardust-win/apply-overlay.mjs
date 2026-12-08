@@ -3,7 +3,7 @@
  * Idempotently applies and verifies T3M版 (Pure Official Base Edition) source customizations:
  *  1. Pure official pingdotgg/t3code base — zero third-party macOS bloat.
  *  2. Rebrand to `T3M版` + Deep-Navy Iridescent `T3✦` icons unpacked cleanly for Windows taskbar/exe/web.
- *  3. Antigravity (`反重力`) clean lightweight helper profile for sidebar category text generation (no unofficial quota probing).
+ *  3. Antigravity (`反重力`) clean lightweight helper profile for sidebar category text generation + official `agy usage` quota limits.
  *  4. `所有项目` 3-Tier Sidebar (`运行中 / 待处理 / 工作流` + `分类` + `已收尾`) + Custom Category & Starred-Models Dialog.
  *  5. 2-part `StardustSessionStatsBar` (`会话概览` + `令牌与缓存`) & zero-overlap `StardustLiveExecutionCapsule`.
  *  6. Side-by-side Windows identity (`com.todaroroad.t3stardust`, `T3M版`, `T3 Stardust.exe`) + remote version-skew suppression.
@@ -71,6 +71,63 @@ function replaceExactCount(haystack, target, replacement, expectedCount, context
   return haystack.replaceAll(target, replacement);
 }
 
+function replaceOnce(haystack, target, replacement, contextLabel, options) {
+  if (typeof target !== "string" || target.length === 0) {
+    throw new Error(`[apply-overlay] replaceOnce requires non-empty string target in ${contextLabel}`);
+  }
+  let count = 0;
+  let searchFrom = 0;
+  while (true) {
+    const idx = haystack.indexOf(target, searchFrom);
+    if (idx < 0) break;
+    count++;
+    searchFrom = idx + target.length;
+  }
+  if (count === 0) {
+    const already = options && typeof options.already === "string" ? options.already : null;
+    if (already && haystack.includes(already)) {
+      return haystack;
+    }
+    throw new Error(
+      `[apply-overlay] replaceOnce found 0 occurrences in ${contextLabel}: ${target.slice(0, 140)}`,
+    );
+  }
+  if (count > 1) {
+    throw new Error(
+      `[apply-overlay] replaceOnce expected 1 occurrence in ${contextLabel}, found ${count}: ${target.slice(0, 140)}`,
+    );
+  }
+  return haystack.replace(target, () => replacement);
+}
+
+(function verifyOverlaySectionHeaders() {
+  const selfPath = fileURLToPath(import.meta.url);
+  const selfLines = fs.readFileSync(selfPath, "utf8").replace(/\r\n/g, "\n").split("\n");
+  const seenMajor = new Map();
+  let lastMajor = 0;
+  for (let i = 1; i < selfLines.length; i++) {
+    if (!selfLines[i - 1].startsWith("// ----------------")) continue;
+    const m = /^\/\/\s+(\d+)\.\s+(.+)$/.exec(selfLines[i]);
+    if (!m) continue;
+    const num = Number(m[1]);
+    if (seenMajor.has(num)) {
+      throw new Error(
+        `[apply-overlay] Duplicate top-level section number ${num} at line ${i + 1} (already at line ${seenMajor.get(num)})`,
+      );
+    }
+    if (num <= lastMajor) {
+      throw new Error(
+        `[apply-overlay] Out-of-order top-level section number ${num} at line ${i + 1} (after section ${lastMajor})`,
+      );
+    }
+    seenMajor.set(num, i + 1);
+    lastMajor = num;
+  }
+  if (seenMajor.size < 15) {
+    throw new Error(`[apply-overlay] Unexpectedly few top-level sections detected (${seenMajor.size})`);
+  }
+})();
+
 // ---------------------------------------------------------------------------
 // 1. Stardust Thought Icon & Per-Thought Usage Badge
 // ---------------------------------------------------------------------------
@@ -81,9 +138,11 @@ copyAsset("ThoughtUsageBadge.tsx", "apps/web/src/components/chat/ThoughtUsageBad
   const rel = "apps/web/src/components/chat/TimelineToolActivityIcon.tsx";
   let src = readText(rel);
   if (!src.includes("function StardustThoughtIcon")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { use, useState } from "react";',
       'import { use, useId, useState } from "react";',
+      "apps/web/src/components/chat/TimelineToolActivityIcon.tsx",
     );
     src = src.replace(/^\s*BrainIcon,\r?\n/m, "");
     const stardustIconFn = `function StardustThoughtIcon({ className }: { className: string }) {
@@ -121,13 +180,17 @@ copyAsset("ThoughtUsageBadge.tsx", "apps/web/src/components/chat/ThoughtUsageBad
 
 `;
     assertIncludes(src, "export function ToolActivityIconView", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "export function ToolActivityIconView",
       `${stardustIconFn}export function ToolActivityIconView`,
+      "apps/web/src/components/chat/TimelineToolActivityIcon.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'const fallbackClassName = cn(props.className, props.muted && "opacity-70 light:brightness-60");',
       'const keepVivid = props.fallbackName === "brain";\n  const fallbackClassName = cn(\n    props.className,\n    props.muted && !keepVivid && "opacity-70 light:brightness-60",\n  );',
+      "apps/web/src/components/chat/TimelineToolActivityIcon.tsx",
     );
     assertIncludes(src, "<BrainIcon", rel);
     src = src.replace(
@@ -337,19 +400,26 @@ if (fs.existsSync(iconsDir)) {
   const selfUpdRel = "apps/server/src/cloud/selfUpdate.ts";
   let selfUpdSrc = readText(selfUpdRel);
   if (!selfUpdSrc.includes("detectStandaloneT3mInstallDir")) {
-    selfUpdSrc = selfUpdSrc.replace(
+    selfUpdSrc = replaceOnce(
+      selfUpdSrc,
       "  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,",
       "  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,\n  DESKTOP_UPDATE_RESTART_MARKER_FILE,",
+      "apps/server/src/cloud/selfUpdate.ts",
     );
-    selfUpdSrc = selfUpdSrc.replace(
+    selfUpdSrc = replaceOnce(
+      selfUpdSrc,
       'import * as Context from "effect/Context";',
       'import * as Context from "effect/Context";\nimport * as Duration from "effect/Duration";',
+      "apps/server/src/cloud/selfUpdate.ts",
     );
-    selfUpdSrc = selfUpdSrc.replace(
+    selfUpdSrc = replaceOnce(
+      selfUpdSrc,
       "  ensurePinnedRuntimeInstalled,\n  isUnpublishedRelease,",
       "  ensurePinnedRuntimeInstalled,\n  isUnpublishedRelease,\n  PinnedRuntimeInstallError,",
+      "apps/server/src/cloud/selfUpdate.ts",
     );
-    selfUpdSrc = selfUpdSrc.replace(
+    selfUpdSrc = replaceOnce(
+      selfUpdSrc,
       `export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
   readonly launcherManaged: boolean;
@@ -385,8 +455,10 @@ export function resolveServerSelfUpdateCapability(input: {
     ? ("boot-service" as const)
     : null;
 }`,
+      "apps/server/src/cloud/selfUpdate.ts",
     );
-    selfUpdSrc = selfUpdSrc.replace(
+    selfUpdSrc = replaceOnce(
+      selfUpdSrc,
       `  const capability: ServerSelfUpdateCapability | null =
     serverConfig.mode === "desktop" ? "desktop-managed" : launcher.managed ? "boot-service" : null;`,
       `  const standaloneInstallDir = yield* detectStandaloneT3mInstallDir({
@@ -398,8 +470,10 @@ export function resolveServerSelfUpdateCapability(input: {
     launcherManaged: launcher.managed,
     standaloneManaged: standaloneInstallDir !== null,
   });`,
+      "apps/server/src/cloud/selfUpdate.ts",
     );
-    selfUpdSrc = selfUpdSrc.replace(
+    selfUpdSrc = replaceOnce(
+      selfUpdSrc,
       `    const launcherProtocol = launcher.protocol;
     if (capability === null || launcherProtocol === undefined) {
       return yield* failWith(
@@ -415,8 +489,10 @@ export function resolveServerSelfUpdateCapability(input: {
         "Remote updates require the T3M systemd service or T3 background service.",
       );
     }`,
+      "apps/server/src/cloud/selfUpdate.ts",
     );
-    selfUpdSrc = selfUpdSrc.replace(
+    selfUpdSrc = replaceOnce(
+      selfUpdSrc,
       `        validate: (runtime) =>
           runStagedServicePreflight({
             runner,
@@ -458,8 +534,10 @@ export function resolveServerSelfUpdateCapability(input: {
                   ),
                   Effect.asVoid,
                 ),`,
+      "apps/server/src/cloud/selfUpdate.ts",
     );
-    selfUpdSrc = selfUpdSrc.replace(
+    selfUpdSrc = replaceOnce(
+      selfUpdSrc,
       `      if (input.stageOnly === true) {
         yield* Ref.set(inFlight, false);
         return { targetVersion, method: "boot-service" as const };
@@ -535,6 +613,7 @@ export function resolveServerSelfUpdateCapability(input: {
         });
         return { targetVersion, method: "boot-service" as const, updateId: standaloneUpdateId };
       }`,
+      "apps/server/src/cloud/selfUpdate.ts",
     );
     writeText(selfUpdRel, selfUpdSrc);
   }
@@ -543,11 +622,14 @@ export function resolveServerSelfUpdateCapability(input: {
   const srvEnvRel = "apps/server/src/environment/ServerEnvironment.ts";
   let srvEnvSrc = readText(srvEnvRel);
   if (!srvEnvSrc.includes("detectStandaloneT3mInstallDir")) {
-    srvEnvSrc = srvEnvSrc.replace(
+    srvEnvSrc = replaceOnce(
+      srvEnvSrc,
       'import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";',
       'import {\n  detectStandaloneT3mInstallDir,\n  resolveServerSelfUpdateCapability,\n} from "../cloud/selfUpdate.ts";',
+      "apps/server/src/environment/ServerEnvironment.ts",
     );
-    srvEnvSrc = srvEnvSrc.replace(
+    srvEnvSrc = replaceOnce(
+      srvEnvSrc,
       `  const serverSelfUpdate = resolveServerSelfUpdateCapability({
     desktopManaged: serverConfig.mode === "desktop",
     launcherManaged: launcher.managed,
@@ -561,6 +643,7 @@ export function resolveServerSelfUpdateCapability(input: {
     launcherManaged: launcher.managed,
     standaloneManaged: standaloneInstallDir !== null,
   });`,
+      "apps/server/src/environment/ServerEnvironment.ts",
     );
     writeText(srvEnvRel, srvEnvSrc);
   }
@@ -571,7 +654,8 @@ export function resolveServerSelfUpdateCapability(input: {
   let skewSrc = readText(skewRel);
   if (!skewSrc.includes("function isStardustVersion")) {
     if (!skewSrc.includes("function toOfficialCompatVersion")) {
-      skewSrc = skewSrc.replace(
+      skewSrc = replaceOnce(
+        skewSrc,
         "export function resolveVersionMismatch(",
         `function isStardustVersion(version: string): boolean {
   return /^1\\.\\d+\\.\\d+(?:[-+].*)?$/.test(version.trim());
@@ -583,6 +667,7 @@ function toOfficialCompatVersion(version: string): string {
 }
 
 export function resolveVersionMismatch(`,
+        "apps/web/src/versionSkew.ts",
       );
     } else {
       skewSrc = skewSrc.replace(
@@ -615,7 +700,7 @@ function toOfficialCompatVersion(version: string): string {`,
   assertIncludes(skewSrc, "function isStardustVersion", skewRel);
   assertIncludes(skewSrc, "serverConfig?.environment.capabilities.serverSelfUpdate ?? null", skewRel);
 
-  // 3f. apps/web/src/components/sidebar/useUpdateEverything.ts -> Enable unified Local + Remote Cloud T3M updates
+  // 3f. apps/web/src/components/sidebar/useUpdateEverything.ts -> Enable unified Local + Remote Cloud T3M + CLI provider updates
   const ueRel = "apps/web/src/components/sidebar/useUpdateEverything.ts";
   let ueSrc = readText(ueRel);
   if (ueSrc.includes("// stardust: remote server updates suppressed")) {
@@ -624,19 +709,25 @@ function toOfficialCompatVersion(version: string): string {`,
       `const { targets: servers, skipped } = channelSwitch\n    ? collectChannelSwitchTargets(machines, channelSwitch, resolve)\n    : collectServerUpdateTargets(machines, targetVersion, resolve);`,
     );
   }
-  if (!ueSrc.includes("// stardust: keep CLI provider updates separate")) {
-    ueSrc = ueSrc.replace(
+  if (ueSrc.includes("const UPDATE_RESTART_DELAY_MS = 5_000;")) {
+    ueSrc = replaceOnce(
+      ueSrc,
       "const UPDATE_RESTART_DELAY_MS = 5_000;",
       "const UPDATE_RESTART_DELAY_MS = 1_500;",
+      "apps/web/src/components/sidebar/useUpdateEverything.ts",
     );
+    writeText(ueRel, ueSrc);
+  }
+  if (ueSrc.includes("// stardust: keep CLI provider updates separate")) {
     ueSrc = ueSrc.replace(
-      "  const providers = channelSwitch ? { machines: [], updateAll: async () => [] } : providerUpdates;",
-      "  // stardust: keep CLI provider updates separate in SidebarProviderUpdatePill so T3M one-click update updates Local + Cloud T3M directly\n  void providerUpdates;\n  const providers: typeof providerUpdates = { machines: [], updateAll: async () => [] };",
+      /  \/\/ stardust: keep CLI provider updates separate[^\n]*\r?\n  void providerUpdates;\r?\n  const providers: typeof providerUpdates = \{ machines: \[\], updateAll: async \(\) => \[\] \};/,
+      "  const providers = channelSwitch\n    ? { machines: [], updateAll: async () => [] }\n    : providerUpdates;",
     );
     writeText(ueRel, ueSrc);
   }
   assertIncludes(ueSrc, "collectServerUpdateTargets(machines, targetVersion, resolve)", ueRel);
   assertIncludes(ueSrc, "const UPDATE_RESTART_DELAY_MS = 1_500;", ueRel);
+  assertIncludes(ueSrc, ": providerUpdates;", ueRel);
 
   // 3g. apps/web/src/components/sidebar/SidebarUpdatePill.tsx -> Restore live UpdateEverything progress capsule
   const pillRel = "apps/web/src/components/sidebar/SidebarUpdatePill.tsx";
@@ -653,11 +744,13 @@ function toOfficialCompatVersion(version: string): string {`,
 
 // ---------------------------------------------------------------------------
 // 4. Antigravity Clean Helper Profile for Sidebar Category Text Generation
-//    (No unofficial v1internal quota probing — protects Google accounts)
+//    (Preserves official `agy usage --json` subscription quota limits)
 // ---------------------------------------------------------------------------
-fs.rmSync(path.join(repoRoot, "apps/server/src/provider/antigravityUsageLimits.ts"), {
-  force: true,
-});
+assertIncludes(
+  readText("apps/server/src/provider/antigravityUsageLimits.ts"),
+  "makeAntigravityUsageProbe",
+  "apps/server/src/provider/antigravityUsageLimits.ts",
+);
 
 // 4a-2. apps/server/src/provider/antigravityAuthSupport.ts -> Clean lightweight GEMINI_HOME for textGeneration
 {
@@ -665,20 +758,11 @@ fs.rmSync(path.join(repoRoot, "apps/server/src/provider/antigravityUsageLimits.t
   let src = readText(rel);
   if (!src.includes("syncAntigravityTextHelperProfile")) {
     src = src.replace(
-      `export interface AntigravityInstanceDirectories {
-  readonly profile: string;
-  /** Keep beside the profile: 120-character archive members under its longer name would exceed Windows' 260-character limit. */
-  readonly runtimeTemp: string;
-}`,
-      `export interface AntigravityInstanceDirectories {
-  readonly profile: string;
-  /** Keep beside the profile: 120-character archive members under its longer name would exceed Windows' 260-character limit. */
-  readonly runtimeTemp: string;
-  /** Clean lightweight GEMINI_HOME for headless JSON textGeneration without MCP subprocesses or user rules. */
-  readonly textHelperProfile: string;
-}`,
+      /export interface AntigravityInstanceDirectories \{\r?\n  readonly profile: string;\r?\n  \/\*\* [^\n]+ \*\/\r?\n  readonly runtimeTemp: string;\r?\n\}/,
+      `export interface AntigravityInstanceDirectories {\n  readonly profile: string;\n  /** Per-process temp folders from earlier releases; the driver only sweeps leftovers here. */\n  readonly runtimeTemp: string;\n  /** Clean lightweight GEMINI_HOME for headless JSON textGeneration without MCP subprocesses or user rules. */\n  readonly textHelperProfile: string;\n}`,
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `    profile: path.join(stateDir, "providers", "antigravity", key),
     runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
   } satisfies AntigravityInstanceDirectories;`,
@@ -686,17 +770,10 @@ fs.rmSync(path.join(repoRoot, "apps/server/src/provider/antigravityUsageLimits.t
     runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
     textHelperProfile: path.join(stateDir, "antigravity-text", key.slice(0, 12)),
   } satisfies AntigravityInstanceDirectories;`,
+      "apps/server/src/provider/antigravityAuthSupport.ts",
     );
     src = src.replace(
-      `export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(function* (input: {
-  readonly profileDirectory: string;
-  readonly baseEnv?: NodeJS.ProcessEnv;
-  readonly runtimeExecutablePath?: string;
-  readonly platform?: NodeJS.Platform;
-  readonly auth?: AntigravityAuthConfig;
-  readonly userHome?: string;
-  readonly tempDirectory?: string;
-}) {`,
+      /export const prepareAntigravityProfile = Effect\.fn\("prepareAntigravityProfile"\)\(function\* \(input: \{\r?\n  readonly profileDirectory: string;\r?\n  readonly baseEnv\?: NodeJS\.ProcessEnv;\r?\n  readonly runtimeExecutablePath\?: string;\r?\n  readonly platform\?: NodeJS\.Platform;\r?\n  readonly auth\?: AntigravityAuthConfig;\r?\n  readonly userHome\?: string;(?:\r?\n  readonly tempDirectory\?: string;)?\r?\n\}\) \{/,
       `export const syncAntigravityTextHelperProfile = Effect.fn("syncAntigravityTextHelperProfile")(
   function* (input: {
     readonly sourceProfileDirectory: string;
@@ -774,7 +851,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly skipUserConfig?: boolean;
 }) {`,
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `  yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
   if (platform === "win32") {
     yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
@@ -787,6 +865,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     }
   }
   return profile;`,
+      "apps/server/src/provider/antigravityAuthSupport.ts",
     );
     writeText(rel, src);
   }
@@ -798,11 +877,14 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   const rel = "apps/server/src/provider/Drivers/AntigravityDriver.ts";
   let src = readText(rel);
   if (!src.includes("syncAntigravityTextHelperProfile")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  resolveAntigravityInstanceDirectories,\n  type AntigravityAuthConfig,",
       "  resolveAntigravityInstanceDirectories,\n  syncAntigravityTextHelperProfile,\n  type AntigravityAuthConfig,",
+      "apps/server/src/provider/Drivers/AntigravityDriver.ts",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `    for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),
@@ -812,8 +894,10 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
       path.join(profileDirectory, "antigravity-acp", "tmp"),
       path.join(directories.textHelperProfile, "antigravity-acp", "tmp"),
     ]) {`,
+      "apps/server/src/provider/Drivers/AntigravityDriver.ts",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `    const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
@@ -826,15 +910,10 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         readonly skipUserConfig?: boolean;
       },
     ): Effect.fn.Return<`,
+      "apps/server/src/provider/Drivers/AntigravityDriver.ts",
     );
     src = src.replace(
-      `      const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
-        baseEnv: processEnvironment,
-        auth,
-        userHome,
-        tempDirectory: directories.runtimeTemp,
-      }).pipe(`,
+      /      const profile = yield\* prepareAntigravityProfile\(\{\r?\n        profileDirectory,\r?\n        baseEnv: processEnvironment,\r?\n        auth,\r?\n        userHome,(?:\r?\n        tempDirectory: directories\.runtimeTemp,)?\r?\n      \}\)\.pipe\(/,
       `      const targetProfileDirectory = spawnOptions?.profileDirectory ?? profileDirectory;
       if (spawnOptions?.skipUserConfig) {
         yield* syncAntigravityTextHelperProfile({
@@ -854,7 +933,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         ...(spawnOptions?.skipUserConfig ? { skipUserConfig: true } : {}),
       }).pipe(`,
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `    const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterV2RuntimeInput,
     ): Effect.fn.Return<`,
@@ -865,8 +945,10 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         readonly skipUserConfig?: boolean;
       },
     ): Effect.fn.Return<`,
+      "apps/server/src/provider/Drivers/AntigravityDriver.ts",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `      const { executable, spawn } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
@@ -880,8 +962,10 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
           : { ...processEnvironment, ...threadEnvironment },
         spawnOptions,
       );`,
+      "apps/server/src/provider/Drivers/AntigravityDriver.ts",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "      onSignedOut: Effect.suspend(() => provider.onSignedOut),",
       `      onSignedOut: Effect.suspend(() => provider.onSignedOut).pipe(
         Effect.andThen(
@@ -890,8 +974,10 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
             .pipe(Effect.ignore),
         ),
       ),`,
+      "apps/server/src/provider/Drivers/AntigravityDriver.ts",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `    const textGeneration = yield* makeAntigravityTextGeneration({
       profileDirectory,
       defaultModel,
@@ -918,6 +1004,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
           },
         ),
     });`,
+      "apps/server/src/provider/Drivers/AntigravityDriver.ts",
     );
     writeText(rel, src);
   }
@@ -933,7 +1020,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     'for (const name of ["hooks.json"]) {',
   );
   if (!src.includes("preferredLight")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `            const savedOptions = input.modelSelection.options;
             if (savedOptions?.length) {
               const thinking = antigravityThinkingConfig(yield* runtime.getConfigOptions);
@@ -984,6 +1072,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
                 );
               }
             }`,
+      "apps/server/src/textGeneration/AntigravityTextGeneration.ts",
     );
   }
   assertIncludes(src, 'for (const name of ["hooks.json"]) {', rel);
@@ -1015,12 +1104,15 @@ copyAsset("SidebarCategorySuggestions.ts", "apps/server/src/sidebar/SidebarCateg
   if (!src.includes("serverSuggestSidebarCategories")) {
     src = `import {\n  SidebarCategorySuggestionError,\n  SidebarCategorySuggestionInput,\n  SidebarCategorySuggestionOutput,\n} from "./sidebarCategories.ts";\n${src}`;
     assertIncludes(src, '  serverListTextGeneratorModels: "server.listTextGeneratorModels",', rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '  serverListTextGeneratorModels: "server.listTextGeneratorModels",',
       '  serverListTextGeneratorModels: "server.listTextGeneratorModels",\n  serverSuggestSidebarCategories: "server.suggestSidebarCategories",',
+      "packages/contracts/src/rpc.ts",
     );
     assertIncludes(src, "export const WsSubscribeServerConfigRpc =", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "export const WsSubscribeServerConfigRpc =",
       `export const WsServerSuggestSidebarCategoriesRpc = Rpc.make(WS_METHODS.serverSuggestSidebarCategories, {
   payload: SidebarCategorySuggestionInput,
@@ -1029,11 +1121,14 @@ copyAsset("SidebarCategorySuggestions.ts", "apps/server/src/sidebar/SidebarCateg
 });
 
 export const WsSubscribeServerConfigRpc =`,
+      "packages/contracts/src/rpc.ts",
     );
     assertIncludes(src, "  WsSubscribeServerConfigRpc,", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  WsSubscribeServerConfigRpc,",
       "  WsServerSuggestSidebarCategoriesRpc,\n  WsSubscribeServerConfigRpc,",
+      "packages/contracts/src/rpc.ts",
     );
     writeText(rel, src);
   }
@@ -1046,9 +1141,11 @@ export const WsSubscribeServerConfigRpc =`,
   let src = readText(rel);
   if (!src.includes("serverSuggestSidebarCategories")) {
     assertIncludes(src, "[WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "[WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,",
       "[WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,\n  [WS_METHODS.serverSuggestSidebarCategories]: AuthOrchestrationOperateScope,",
+      "packages/contracts/src/clientRpcPermissions.ts",
     );
     writeText(rel, src);
   }
@@ -1061,9 +1158,11 @@ export const WsSubscribeServerConfigRpc =`,
   let src = readText(rel);
   if (!src.includes("serverSuggestSidebarCategories")) {
     assertIncludes(src, "[WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "[WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,",
       "[WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,\n  [WS_METHODS.serverSuggestSidebarCategories]: AuthOrchestrationOperateScope,",
+      "apps/server/src/auth/RpcAuthorization.ts",
     );
     writeText(rel, src);
   }
@@ -1076,9 +1175,11 @@ export const WsSubscribeServerConfigRpc =`,
   let src = readText(rel);
   if (!src.includes("serverSuggestSidebarCategories")) {
     assertIncludes(src, '[WS_METHODS.serverListTextGeneratorModels]: "server",', rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '[WS_METHODS.serverListTextGeneratorModels]: "server",',
       '[WS_METHODS.serverListTextGeneratorModels]: "server",\n  [WS_METHODS.serverSuggestSidebarCategories]: "server",',
+      "apps/server/src/observability/RpcInstrumentation.ts",
     );
     writeText(rel, src);
   }
@@ -1091,7 +1192,8 @@ export const WsSubscribeServerConfigRpc =`,
   let src = readText(rel);
   if (!src.includes("suggestSidebarCategories:")) {
     assertIncludes(src, "    listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "    listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {",
       `    suggestSidebarCategories: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:suggest-sidebar-categories",
@@ -1102,6 +1204,7 @@ export const WsSubscribeServerConfigRpc =`,
       },
     }),
     listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {`,
+      "packages/client-runtime/src/state/server.ts",
     );
     writeText(rel, src);
   }
@@ -1115,22 +1218,26 @@ export const WsSubscribeServerConfigRpc =`,
   if (!src.includes("suggestSidebarCategories")) {
     src = `import { suggestSidebarCategories } from "./sidebar/SidebarCategorySuggestions.ts";\n${src}`;
     assertIncludes(src, "      const textGenerators = yield* TextGenerators.TextGenerators;", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "      const textGenerators = yield* TextGenerators.TextGenerators;",
       "      const textGenerators = yield* TextGenerators.TextGenerators;\n      const suggestionFileSystem = yield* FileSystem.FileSystem;",
+      "apps/server/src/ws.ts",
     );
     assertIncludes(
       src,
       "[WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),",
       rel,
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "[WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),",
       `[WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
         [WS_METHODS.serverSuggestSidebarCategories]: (input) =>
           Effect.flatMap(providerRegistry.getProviders, (providers) =>
             suggestSidebarCategories(input, providers, providerInstances, suggestionFileSystem),
           ),`,
+      "apps/server/src/ws.ts",
     );
     writeText(rel, src);
   }
@@ -1157,7 +1264,8 @@ copyAsset(
   if (!src.includes("StardustSessionStatsBar")) {
     src = `import { StardustLiveExecutionCapsule } from "./chat/StardustLiveExecutionCapsule";\nimport { StardustSessionStatsBar } from "./chat/StardustSessionStatsBar";\n${src}`;
     assertIncludes(src, "<ChildThreadApprovals threadRef={activeThreadRef} />", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "<ChildThreadApprovals threadRef={activeThreadRef} />",
       `<StardustLiveExecutionCapsule
                       projection={serverProjection}
@@ -1165,9 +1273,11 @@ copyAsset(
                       isDraftHeroState={isDraftHeroState}
                     />
                     <ChildThreadApprovals threadRef={activeThreadRef} />`,
+      "apps/web/src/components/ChatView.tsx",
     );
     assertIncludes(src, "</ComposerSurface.Shell>", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "</ComposerSurface.Shell>",
       `</ComposerSurface.Shell>
                       {!isDraftHeroState ? (
@@ -1176,6 +1286,7 @@ copyAsset(
                           disconnected={Boolean(activeEnvironmentUnavailableState)}
                         />
                       ) : null}`,
+      "apps/web/src/components/ChatView.tsx",
     );
     writeText(rel, src);
   }
@@ -1205,20 +1316,26 @@ copyAsset(
   const rel = "apps/web/src/components/threadActionMenu.logic.ts";
   let src = readText(rel);
   if (!src.includes('"move-to-category"')) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '  | "filter-by-project"',
       '  | "filter-by-project"\n  | "move-to-category"',
+      "apps/web/src/components/threadActionMenu.logic.ts",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '    "project-settings",',
       '    "move-to-category",\n    "project-settings",',
+      "apps/web/src/components/threadActionMenu.logic.ts",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '            : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },\n        ]\n      : []),',
       `            : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
         ]
       : []),
     { id: "move-to-category" as const, label: "归入分类…", icon: "layers" },`,
+      "apps/web/src/components/threadActionMenu.logic.ts",
     );
     writeText(rel, src);
   } else if (
@@ -1277,12 +1394,15 @@ copyAsset(
   const rel = "apps/web/src/hooks/useThreadActionMenu.ts";
   let src = readText(rel);
   if (!src.includes("openStardustThreadCategoryPicker")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { scopeProjectRef } from "@t3tools/client-runtime/environment";',
       'import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";\nimport { openStardustThreadCategoryPicker } from "../components/sidebar/stardustCategories";',
+      "apps/web/src/hooks/useThreadActionMenu.ts",
     );
     assertIncludes(src, '        case "project-settings": {', rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '        case "project-settings": {',
       `        case "move-to-category": {
           const project = projects.find(
@@ -1297,6 +1417,7 @@ copyAsset(
           return;
         }
         case "project-settings": {`,
+      "apps/web/src/hooks/useThreadActionMenu.ts",
     );
     writeText(rel, src);
   }
@@ -1316,24 +1437,31 @@ copyAsset(
       "  readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;\n}) {",
       rel,
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;\n}) {",
       "  readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;\n  readonly disableWorkingShelf?: boolean;\n  readonly hidePinnedRows?: boolean;\n}) {",
+      "apps/web/src/components/Sidebar.tsx",
     );
     assertIncludes(
       src,
       "  const workingShelfEnabled =\n    useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;",
       rel,
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  const workingShelfEnabled =\n    useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;",
       "  const workingShelfEnabled =\n    useClientSettings((s) => s.sidebarWorkingShelfEnabled) &&\n    folderGroups === null &&\n    !input.disableWorkingShelf;",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  const orderedThreads = [\n    ...pinnedThreads,",
       "  const orderedThreads = [\n    ...(input.hidePinnedRows ? EMPTY_THREADS : pinnedThreads),",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "    threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),",
       `    threadByKey: new Map(
       [
@@ -1344,21 +1472,28 @@ copyAsset(
         ...settledThreads,
       ].map((thread) => [threadShellKey(thread), thread] as const),
     ),`,
+      "apps/web/src/components/Sidebar.tsx",
     );
 
     // Enable native project folders when user selects preset === "project" in 所有项目
     assertIncludes(src, "  const {\n    workingShelfEnabled,", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  const {\n    workingShelfEnabled,",
       "  const stardustCatSettings = useStardustCategorySettings();\n  const isPinnedSectionCollapsed = usePinnedSectionCollapsed();\n  const isAllProjectsSidebarMode = projectScopeKeys.length === 0 && !isSearchingThreads;\n  const {\n    workingShelfEnabled,",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "    folderGroups: boringSidebarEnabled\n      ? scopedProjectGroups.length === 0",
       '    folderGroups: (boringSidebarEnabled || (scopedProjectGroups.length === 0 && stardustCatSettings.enabled && stardustCatSettings.preset === "project"))\n      ? scopedProjectGroups.length === 0',
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "    keepEmptyFolders: (group) =>\n      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),\n  });",
       "    keepEmptyFolders: (group) =>\n      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),\n    disableWorkingShelf: isAllProjectsSidebarMode,\n    hidePinnedRows: isAllProjectsSidebarMode && isPinnedSectionCollapsed,\n  });",
+      "apps/web/src/components/Sidebar.tsx",
     );
 
     // Guard both visual sorting AND drop mutation when list reorder drag is disabled
@@ -1367,7 +1502,8 @@ copyAsset(
       '  const isContextDrag =\n    projectFolders !== null ||\n    dragState?.contextDrag === true ||\n    dragState?.activeSection === "working";',
       rel,
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '  const isContextDrag =\n    projectFolders !== null ||\n    dragState?.contextDrag === true ||\n    dragState?.activeSection === "working";',
       `  const stardustCustomCatsDrag =
     isAllProjectsSidebarMode &&
@@ -1381,20 +1517,24 @@ copyAsset(
     disableListReorderDrag ||
     dragState?.contextDrag === true ||
     dragState?.activeSection === "working";`,
+      "apps/web/src/components/Sidebar.tsx",
     );
     assertIncludes(
       src,
       "  const handleThreadDragEnd = (event: DragEndEvent) => {\n    if (projectFolders !== null) return;",
       rel,
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  const handleThreadDragEnd = (event: DragEndEvent) => {\n    if (projectFolders !== null) return;",
       "  const handleThreadDragEnd = (event: DragEndEvent) => {\n    if (disableListReorderDrag) return;",
+      "apps/web/src/components/Sidebar.tsx",
     );
 
     // Handle right-click "move-to-category"
     assertIncludes(src, '          case "filter-by-project":', rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '          case "filter-by-project":',
       `          case "move-to-category":
             openStardustThreadCategoryPicker({
@@ -1404,17 +1544,21 @@ copyAsset(
             });
             return;
           case "filter-by-project":`,
+      "apps/web/src/components/Sidebar.tsx",
     );
 
     // Mark Project Scope ComboboxPopup so CSS centers it cleanly in the viewport
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '                  <ComboboxPopup\n                    align="start"\n                    collisionAvoidance={{ side: "flip", align: "shift" }}',
       '                  <ComboboxPopup\n                    data-project-scope-popup="true"\n                    align="start"\n                    collisionAvoidance={{ side: "flip", align: "shift" }}',
+      "apps/web/src/components/Sidebar.tsx",
     );
 
     // Inject Top Workbench (`运行中 / 待处理 / 工作流`) + Middle `分类` in `所有项目` mode
     assertIncludes(src, "                    const items: ReactNode[] = [", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `                    const items: ReactNode[] = [
                       <SidebarDraftBlock
                         key="draft-sessions"
@@ -1470,19 +1614,23 @@ copyAsset(
                           ]
                         : []),
                     ];`,
+      "apps/web/src/components/Sidebar.tsx",
     );
 
     // Skip flat active rows when custom categories render them, skip redundant bottom working rows, and skip collapsed pinned rows in 所有项目
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '                        // Folders draw active rows in their own place below.\n                        if (projectFolders !== null && item.section === "active") continue;',
       `                        // Folders or custom categories draw active rows in their own place below.
                         if ((projectFolders !== null || stardustCustomCatsActive) && item.section === "active") continue;
                         if (isAllProjectsWorkbench && item.section === "working") continue;
                         if (isAllProjectsWorkbench && isPinnedSectionCollapsed && item.section === "pinned") continue;`,
+      "apps/web/src/components/Sidebar.tsx",
     );
 
     // Render collapsible 置顶 section header above pinned threads in 所有项目
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '                        case "pinned-header":\n                          items.push(',
       `                        case "pinned-header":
                           if (isAllProjectsWorkbench && pinnedThreads.length > 0) {
@@ -1495,10 +1643,12 @@ copyAsset(
                             );
                           }
                           items.push(`,
+      "apps/web/src/components/Sidebar.tsx",
     );
 
     // Render custom categories at active-placeholder in 所有项目
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '                        case "active-placeholder":\n                          items.push(',
       `                        case "active-placeholder":
                           if (stardustCustomCatsActive) {
@@ -1513,24 +1663,32 @@ copyAsset(
                             );
                           }
                           items.push(`,
+      "apps/web/src/components/Sidebar.tsx",
     );
 
     // Hide bottom `working-header` in `所有项目` (top `运行中` replaces it) and preserve `mt-auto` on bottom `已延后` / `已收尾`
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '                        case "working-header":\n                          items.push(',
       '                        case "working-header":\n                          if (isAllProjectsWorkbench) break;\n                          items.push(',
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '                              className={cn(workingThreads.length === 0 && "mt-auto")}',
       '                              className={cn((workingThreads.length === 0 || isAllProjectsWorkbench) && "mt-auto")}',
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '                              className={cn(\n                                workingThreads.length + snoozedThreads.length === 0 && "mt-auto",\n                              )}',
       '                              className={cn(\n                                (isAllProjectsWorkbench ? snoozedThreads.length === 0 : workingThreads.length + snoozedThreads.length === 0) && "mt-auto",\n                              )}',
+      "apps/web/src/components/Sidebar.tsx",
     );
 
     // Mount StardustSidebarCategoryModals right before </SidebarFolderDrop>
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "      <SidebarChromeFooter />\n    </SidebarFolderDrop>",
       `      <SidebarChromeFooter />
       <StardustSidebarCategoryModals
@@ -1553,6 +1711,7 @@ copyAsset(
         })}
       />
     </SidebarFolderDrop>`,
+      "apps/web/src/components/Sidebar.tsx",
     );
 
     writeText(rel, src);
@@ -1569,15 +1728,20 @@ copyAsset(
 
   // 7b-2. Upgrade Sidebar.tsx with one-click semantic icon beautification & CommandPalette-aligned project modal
   if (!src.includes("beautifyAllProjectIcons")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  PlusIcon,\n  SettingsIcon,\n} from \"lucide-react\";",
       "  PlusIcon,\n  SettingsIcon,\n  SparklesIcon,\n} from \"lucide-react\";",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { useProjectPin } from "../hooks/useProjectGroupUpdate";',
       'import { useProjectGroupUpdate, useProjectPin } from "../hooks/useProjectGroupUpdate";\nimport { resolveSemanticFolderIcon } from "../lib/stardustSemanticIcons";',
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  const {\n    canPinProjectGroup: canPinProject,\n    setProjectGroupPinned,\n    toggleProjectGroupPin,\n  } = useProjectPin();",
       `  const {
     canPinProjectGroup: canPinProject,
@@ -1627,16 +1791,22 @@ copyAsset(
       setIsBeautifyingProjectIcons(false);
     }
   });`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'className="w-[min(18rem,var(--available-width))] overflow-hidden"',
       'className="w-full max-w-xl overflow-hidden"',
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "                    <ComboboxSearchInput\n                      aria-label={gt(\"Search projects\")}",
       '                    <div className="flex shrink-0 items-center gap-2 border-b border-foreground/[0.07] pr-3 [&>label]:flex-1 [&>label]:pt-2.5 [&>label]:pb-2 [&>label>div]:border-b-0 [&>label>div]:pb-0">\n                      <ComboboxSearchInput\n                        aria-label={gt("Search projects")}',
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "                    <ComboboxEmpty>\n                      <T>No matching projects.</T>\n                    </ComboboxEmpty>\n                    <ComboboxList aria-multiselectable>",
       `                      <button
                         type="button"
@@ -1660,8 +1830,10 @@ copyAsset(
                       <T>No matching projects.</T>
                     </ComboboxEmpty>
                     <ComboboxList scrollAreaClassName="min-h-0 flex-1" aria-multiselectable>`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "                      }}\n                    </ComboboxList>\n                  </ComboboxPopup>",
       `                      }}
                     </ComboboxList>
@@ -1715,6 +1887,7 @@ copyAsset(
                       </div>
                     </div>
                   </ComboboxPopup>`,
+      "apps/web/src/components/Sidebar.tsx",
     );
     writeText(rel, src);
   }
@@ -1725,7 +1898,8 @@ copyAsset(
   // 7b-3. Surface unread/active workflow alerts across all project scopes & expose snapshot helpers on __t3mProjectRailBridge
   if (!src.includes("onlyWorkflowAlerts={!isAllProjectsWorkbench}")) {
     assertIncludes(src, "...(isAllProjectsWorkbench\n                        ? [\n                            <StardustAllProjectsTopWorkbench", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `                      ...(isAllProjectsWorkbench
                         ? [
                             <StardustAllProjectsTopWorkbench
@@ -1743,6 +1917,7 @@ copyAsset(
                               routeRowThreadKey={routeRowThreadKey}
                               projectDisplayNameByKey={projectDisplayNameByKey}
                               onlyWorkflowAlerts={!isAllProjectsWorkbench}`,
+      "apps/web/src/components/Sidebar.tsx",
     );
     assertIncludes(
       src,
@@ -1854,11 +2029,14 @@ copyAsset(
   const rel = "apps/web/src/components/ProjectFavicon.tsx";
   let src = readText(rel);
   if (!src.includes("StardustSemanticIcon")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { ProjectMonogram } from "./ProjectMonogram";',
       'import { ProjectMonogram } from "./ProjectMonogram";\nimport {\n  resolveSemanticFolderIcon,\n  StardustSemanticIcon,\n} from "../lib/stardustSemanticIcons";',
+      "apps/web/src/components/ProjectFavicon.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `  if (project.projectIcon?.kind === "monogram") {
     return (
       <ProjectMonogram
@@ -1882,8 +2060,10 @@ copyAsset(
     const spec = resolveSemanticFolderIcon(project.title);
     return <StardustSemanticIcon name={spec.name} color={spec.color} className={input.className} />;
   }`,
+      "apps/web/src/components/ProjectFavicon.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `  if (projectName && projectName.trim().length > 0) {
     const identity = deriveProjectIdentity(projectName);
     return (
@@ -1895,6 +2075,14 @@ copyAsset(
     const spec = resolveSemanticFolderIcon(projectName);
     return <StardustSemanticIcon name={spec.name} color={spec.color} className={className} />;
   }`,
+      "apps/web/src/components/ProjectFavicon.tsx",
+    );
+    writeText(rel, src);
+  }
+  if (src.includes("fallbackProjects?: ReadonlyArray<ProjectFaviconProject>;")) {
+    src = src.replace(
+      "fallbackProjects?: ReadonlyArray<ProjectFaviconProject>;",
+      "fallbackProjects?: ReadonlyArray<ProjectFaviconProject> | undefined;",
     );
     writeText(rel, src);
   }
@@ -1908,9 +2096,11 @@ copyAsset(
   let cardSrc = readText(cardRel);
   if (!cardSrc.includes("[data-thread-artifacts-list]")) {
     assertIncludes(cardSrc, "[data-thread-details-repository-overflow]", cardRel);
-    cardSrc = cardSrc.replace(
+    cardSrc = replaceOnce(
+      cardSrc,
       "[data-thread-details-repository-overflow]",
       "[data-thread-details-repository-overflow], [data-thread-artifacts-list]",
+      "apps/web/src/components/chat/ThreadDetailsCard.tsx",
     );
     writeText(cardRel, cardSrc);
   }
@@ -1920,7 +2110,8 @@ copyAsset(
       '        if (!open && target instanceof Element && target.closest("[data-thread-find-bar]")) {\n          details.cancel();\n          return;\n        }',
       cardRel,
     );
-    cardSrc = cardSrc.replace(
+    cardSrc = replaceOnce(
+      cardSrc,
       '        if (!open && target instanceof Element && target.closest("[data-thread-find-bar]")) {\n          details.cancel();\n          return;\n        }',
       `        const keepUntil =
           (window as unknown as { __t3mKeepDetailsPopoverUntil?: number })
@@ -1933,6 +2124,7 @@ copyAsset(
           details.cancel();
           return;
         }`,
+      "apps/web/src/components/chat/ThreadDetailsCard.tsx",
     );
     writeText(cardRel, cardSrc);
   }
@@ -1943,9 +2135,11 @@ copyAsset(
   let panelSrc = readText(panelRel);
   if (!panelSrc.includes("StardustThreadArtifactsSection")) {
     assertIncludes(panelSrc, 'from "./ThreadDetailsUsage";', panelRel);
-    panelSrc = panelSrc.replace(
+    panelSrc = replaceOnce(
+      panelSrc,
       'from "./ThreadDetailsUsage";',
       'from "./ThreadDetailsUsage";\nimport { StardustThreadArtifactsSection } from "./StardustThreadArtifactsSection";',
+      "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
     );
     const contextAnchor =
       "              {visible.context && props.usage.contextWindow ? (\n                <ThreadDetailsContext usage={props.usage.contextWindow} />\n              ) : null}";
@@ -1973,16 +2167,19 @@ copyAsset(
   const rel = "apps/web/src/components/ui/combobox.tsx";
   let src = readText(rel);
   if (!src.includes("DIALOG_BACKDROP_CLASS")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { cn } from "~/lib/utils";',
       'import { cn } from "~/lib/utils";\nimport { DIALOG_BACKDROP_CLASS, DIALOG_POPUP_CLASS } from "~/components/ui/dialog-styles";',
+      "apps/web/src/components/ui/combobox.tsx",
     );
     assertIncludes(
       src,
       "  const { chipsRef, multiple } = React.use(ComboboxContext);\n  const anchor = anchorProp ?? (multiple ? chipsRef : undefined);",
       rel,
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  const { chipsRef, multiple } = React.use(ComboboxContext);\n  const anchor = anchorProp ?? (multiple ? chipsRef : undefined);",
       `  const { chipsRef, multiple } = React.use(ComboboxContext);
   const anchor = anchorProp ?? (multiple ? chipsRef : undefined);
@@ -2021,6 +2218,7 @@ copyAsset(
       </ComboboxPrimitive.Portal>
     );
   }`,
+      "apps/web/src/components/ui/combobox.tsx",
     );
     writeText(rel, src);
   }
@@ -2102,15 +2300,20 @@ copyAsset(
   const rel = "apps/web/src/components/files/FilePreviewPanel.tsx";
   let src = readText(rel);
   if (!src.includes("countMarkdownWords")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";',
       'import {\n  BookOpenIcon,\n  DownloadIcon,\n  CopyIcon,\n  CheckIcon,\n  Code2Icon,\n  EyeIcon,\n  Table2Icon,\n} from "lucide-react";',
+      "apps/web/src/components/files/FilePreviewPanel.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  useEffect,\n  useEffectEvent,\n  useRef,",
       "  useEffect,\n  useEffectEvent,\n  useMemo,\n  useRef,",
+      "apps/web/src/components/files/FilePreviewPanel.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";',
       `const RENDER_MARKDOWN_STORAGE_KEY = "t3m.renderMarkdown";
 
@@ -2145,8 +2348,10 @@ function countMarkdownWords(text: string | null | undefined): number | null {
   }
   return count;
 }`,
+      "apps/web/src/components/files/FilePreviewPanel.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `  const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
     false,
@@ -2157,8 +2362,10 @@ function countMarkdownWords(text: string | null | undefined): number | null {
     true,
     Schema.Boolean,
   );`,
+      "apps/web/src/components/files/FilePreviewPanel.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  const setRenderedPreferred = isMermaid\n    ? setRenderMermaidPreferred\n    : isMarkdown\n      ? setRenderMarkdownPreferred\n      : tableDelimiter\n        ? setRenderTablePreferred\n        : setRenderBrowserFilePreferred;",
       `  const setRenderedPreferred = isMermaid
     ? setRenderMermaidPreferred
@@ -2171,8 +2378,10 @@ function countMarkdownWords(text: string | null | undefined): number | null {
     () => (isMarkdown && file.data ? countMarkdownWords(file.data.contents) : null),
     [isMarkdown, file.data],
   );`,
+      "apps/web/src/components/files/FilePreviewPanel.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "          {canToggleRendered && renderedMode ? (\n            <FileSurfaceAction",
       `          {canToggleRendered && renderedMode === "markdown" ? (
             <div
@@ -2219,8 +2428,10 @@ function countMarkdownWords(text: string | null | undefined): number | null {
             </div>
           ) : canToggleRendered && renderedMode ? (
             <FileSurfaceAction`,
+      "apps/web/src/components/files/FilePreviewPanel.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "              </DiffWorkerPoolProvider>\n            )\n          ) : null}\n        </div>\n        {showExplorer ? (",
       `              </DiffWorkerPoolProvider>
             )
@@ -2253,6 +2464,7 @@ function countMarkdownWords(text: string | null | undefined): number | null {
           ) : null}
         </div>
         {showExplorer ? (`,
+      "apps/web/src/components/files/FilePreviewPanel.tsx",
     );
     writeText(rel, src);
   }
@@ -2263,11 +2475,14 @@ function countMarkdownWords(text: string | null | undefined): number | null {
   const attRel = "apps/web/src/components/files/AttachmentFilePreview.tsx";
   let attSrc = readText(attRel);
   if (!attSrc.includes('aria-label="Markdown 视图模式"')) {
-    attSrc = attSrc.replace(
+    attSrc = replaceOnce(
+      attSrc,
       "import {\n  ChevronRightIcon,",
       "import {\n  BookOpenIcon,\n  ChevronRightIcon,",
+      "apps/web/src/components/files/AttachmentFilePreview.tsx",
     );
-    attSrc = attSrc.replace(
+    attSrc = replaceOnce(
+      attSrc,
       "        {renderedMode ? (\n          <FileSurfaceAction",
       `        {renderedMode === "markdown" ? (
           <div
@@ -2306,6 +2521,7 @@ function countMarkdownWords(text: string | null | undefined): number | null {
           </div>
         ) : renderedMode ? (
           <FileSurfaceAction`,
+      "apps/web/src/components/files/AttachmentFilePreview.tsx",
     );
     writeText(attRel, attSrc);
   }
@@ -2738,11 +2954,14 @@ export function ScrollToEndButton(props: {
   const roRel = "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx";
   let roSrc = readText(roRel);
   if (!roSrc.includes("readonlyAssistantMessages")) {
-    roSrc = roSrc.replace(
+    roSrc = replaceOnce(
+      roSrc,
       'import { useRef, useState, type ReactNode } from "react";',
       'import { useMemo, useRef, useState, type ReactNode } from "react";',
+      "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx",
     );
-    roSrc = roSrc.replace(
+    roSrc = replaceOnce(
+      roSrc,
       "  });\n  return (",
       `  });
   const readonlyAssistantMessages = useMemo(
@@ -2758,9 +2977,11 @@ export function ScrollToEndButton(props: {
     [entries],
   );
   return (`,
+      "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx",
     );
     if (roSrc.includes("{follow.showScrollToBottom ? (")) {
-      roSrc = roSrc.replace(
+      roSrc = replaceOnce(
+        roSrc,
         `        {follow.showScrollToBottom ? (
           <ScrollToEndButton
             summary={null}
@@ -2778,6 +2999,7 @@ export function ScrollToEndButton(props: {
             onScrollToEnd={() => follow.scrollToEnd(true)}
           />
         ) : null}`,
+        "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx",
       );
     } else {
       roSrc = roSrc.replace(
@@ -2798,15 +3020,18 @@ export function ScrollToEndButton(props: {
   const cvRel = "apps/web/src/components/ChatView.tsx";
   let cvSrc = readText(cvRel);
   if (!cvSrc.includes('import * as DateTime from "effect/DateTime";')) {
-    cvSrc = cvSrc.replace(
+    cvSrc = replaceOnce(
+      cvSrc,
       'import * as Schema from "effect/Schema";',
       'import * as DateTime from "effect/DateTime";\nimport * as Schema from "effect/Schema";',
+      "apps/web/src/components/ChatView.tsx",
     );
     writeText(cvRel, cvSrc);
   }
   if (!cvSrc.includes("const headerAssistantMessages = useMemo(")) {
     assertIncludes(cvSrc, "  const scrollToEndSummary =", cvRel);
-    cvSrc = cvSrc.replace(
+    cvSrc = replaceOnce(
+      cvSrc,
       "  const scrollToEndSummary =",
       `  const headerAssistantMessages = useMemo(() => {
     const seen = new Set<string>();
@@ -2839,13 +3064,17 @@ export function ScrollToEndButton(props: {
     return out;
   }, [isServerThread, serverVisibleTurnItems, timelineEntries]);
   const scrollToEndSummary =`,
+      "apps/web/src/components/ChatView.tsx",
     );
     assertIncludes(cvSrc, "              rightPanelOpen={inlineRightPanelOwnsTitleBar}", cvRel);
-    cvSrc = cvSrc.replace(
+    cvSrc = replaceOnce(
+      cvSrc,
       "              rightPanelOpen={inlineRightPanelOwnsTitleBar}",
       "              rightPanelOpen={inlineRightPanelOwnsTitleBar}\n              assistantMessages={headerAssistantMessages}",
+      "apps/web/src/components/ChatView.tsx",
     );
-    cvSrc = cvSrc.replace(
+    cvSrc = replaceOnce(
+      cvSrc,
       `              {showScrollToBottom && !isThreadFindActive && (
                 <ScrollToEndButton
                   bottom={scrollToEndClearance + 4}
@@ -2868,6 +3097,7 @@ export function ScrollToEndButton(props: {
                     onScrollToEnd={() => scrollToEnd(true)}
                   />
                 )}`,
+      "apps/web/src/components/ChatView.tsx",
     );
     writeText(cvRel, cvSrc);
   }
@@ -2924,9 +3154,11 @@ export function ScrollToEndButton(props: {
   const assistRel = "apps/web/src/components/chat/TimelineAssistantRows.tsx";
   let assistSrc = readText(assistRel);
   if (!assistSrc.includes("summarizeCollapsedAssistantText")) {
-    assistSrc = assistSrc.replace(
+    assistSrc = replaceOnce(
+      assistSrc,
       'import { GitForkIcon, ReplyIcon } from "lucide-react";',
       'import { ChevronDownIcon, ChevronUpIcon, GitForkIcon, ReplyIcon } from "lucide-react";\nimport {\n  isAssistantResponseCollapsed,\n  setAssistantResponseCollapsed,\n  useThreadResponseCollapseState,\n} from "../sidebar/stardustCategories";',
+      "apps/web/src/components/chat/TimelineAssistantRows.tsx",
     );
     const collapseHelpers = `function summarizeCollapsedAssistantText(text: string): {
   readonly preview: string;
@@ -2973,11 +3205,14 @@ function toggleAssistantCollapseFromBottom(
 }
 
 `;
-    assistSrc = assistSrc.replace(
+    assistSrc = replaceOnce(
+      assistSrc,
       "export function AssistantTimelineRow(",
       `${collapseHelpers}export function AssistantTimelineRow(`,
+      "apps/web/src/components/chat/TimelineAssistantRows.tsx",
     );
-    assistSrc = assistSrc.replace(
+    assistSrc = replaceOnce(
+      assistSrc,
       `  const messageText =
     text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
 
@@ -3122,8 +3357,10 @@ function toggleAssistantCollapseFromBottom(
           </div>
         ) : null}
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (`,
+      "apps/web/src/components/chat/TimelineAssistantRows.tsx",
     );
-    assistSrc = assistSrc.replace(
+    assistSrc = replaceOnce(
+      assistSrc,
       `  const ctx = use(TimelineRowCtx);
   const m = useMessages();
 
@@ -3165,8 +3402,10 @@ function toggleAssistantCollapseFromBottom(
         className,
       )}
     >`,
+      "apps/web/src/components/chat/TimelineAssistantRows.tsx",
     );
-    assistSrc = assistSrc.replace(
+    assistSrc = replaceOnce(
+      assistSrc,
       `          {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}
         </SharedTooltipTrigger>
       )}
@@ -3202,6 +3441,7 @@ function toggleAssistantCollapseFromBottom(
         </button>
       ) : null}
     </div>`,
+      "apps/web/src/components/chat/TimelineAssistantRows.tsx",
     );
     writeText(assistRel, assistSrc);
   }
@@ -3212,13 +3452,15 @@ function toggleAssistantCollapseFromBottom(
   const hdrRel = "apps/web/src/components/chat/ChatHeader.tsx";
   let hdrSrc = readText(hdrRel);
   if (!hdrSrc.includes("assistantMessages?:")) {
-    hdrSrc = hdrSrc.replace(
+    hdrSrc = replaceOnce(
+      hdrSrc,
       "  onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;\n}",
       `  onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
   assistantMessages?:
     | ReadonlyArray<{ readonly id: string; readonly createdAt: string }>
     | undefined;
 }`,
+      "apps/web/src/components/chat/ChatHeader.tsx",
     );
     writeText(hdrRel, hdrSrc);
   }
@@ -3228,11 +3470,14 @@ function toggleAssistantCollapseFromBottom(
   const notifRel = "apps/web/src/components/ThreadNotificationCoordinator.tsx";
   let notifSrc = readText(notifRel);
   if (!notifSrc.includes("const liveNotifications = new Set<Notification>();")) {
-    notifSrc = notifSrc.replace(
+    notifSrc = replaceOnce(
+      notifSrc,
       "  const watched = new Map<EnvironmentId, WatchedEnvironment>();",
       "  const watched = new Map<EnvironmentId, WatchedEnvironment>();\n  // Pin live Notification instances so V8 GC never drops click listeners before user clicks Windows toast.\n  const liveNotifications = new Set<Notification>();",
+      "apps/web/src/components/ThreadNotificationCoordinator.tsx",
     );
-    notifSrc = notifSrc.replace(
+    notifSrc = replaceOnce(
+      notifSrc,
       `  const trackNotification = (
     environmentId: EnvironmentId,
     threadId: ThreadId,
@@ -3261,8 +3506,10 @@ function toggleAssistantCollapseFromBottom(
     pending.set(notification.tag, { environmentId, threadId, notification });
     setNotificationBadge(pending.size);
   };`,
+      "apps/web/src/components/ThreadNotificationCoordinator.tsx",
     );
-    notifSrc = notifSrc.replace(
+    notifSrc = replaceOnce(
+      notifSrc,
       `  const closeOpenedThreadToasts = () => {
     const { environmentId, threadId } = activeThread();
     if (environmentId === undefined || threadId === undefined) return;
@@ -3290,8 +3537,10 @@ function toggleAssistantCollapseFromBottom(
     setNotificationBadge(0);
     closeOpenedThreadToasts();
   };`,
+      "apps/web/src/components/ThreadNotificationCoordinator.tsx",
     );
-    notifSrc = notifSrc.replace(
+    notifSrc = replaceOnce(
+      notifSrc,
       `        // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
       });
@@ -3326,10 +3575,13 @@ function toggleAssistantCollapseFromBottom(
             notification.close();
           });
       });`,
+      "apps/web/src/components/ThreadNotificationCoordinator.tsx",
     );
-    notifSrc = notifSrc.replace(
+    notifSrc = replaceOnce(
+      notifSrc,
       '      window.addEventListener("focus", clearPending);\n      stops.push(() => {\n        unsubscribeBadgeClear?.();\n        window.removeEventListener("focus", clearPending);',
       '      window.addEventListener("focus", handleWindowFocus);\n      stops.push(() => {\n        unsubscribeBadgeClear?.();\n        window.removeEventListener("focus", handleWindowFocus);',
+      "apps/web/src/components/ThreadNotificationCoordinator.tsx",
     );
     writeText(notifRel, notifSrc);
   }
@@ -3339,13 +3591,16 @@ function toggleAssistantCollapseFromBottom(
   const ewRel = "apps/desktop/src/electron/ElectronWindow.ts";
   let ewSrc = readText(ewRel);
   if (ewSrc.includes('const captureReveal = platform === "win32" && captureRevealWindows.delete(window.id);')) {
-    ewSrc = ewSrc.replace(
+    ewSrc = replaceOnce(
+      ewSrc,
       '          const captureReveal = platform === "win32" && captureRevealWindows.delete(window.id);',
       `          // Always run full Win32 foreground activation on revealWindow (including toast clicks & tray restore).
           captureRevealWindows.delete(window.id);
           const captureReveal = platform === "win32";`,
+      "apps/desktop/src/electron/ElectronWindow.ts",
     );
-    ewSrc = ewSrc.replace(
+    ewSrc = replaceOnce(
+      ewSrc,
       `              if (!window.isDestroyed()) {
                 await activateWindowsForeground(window.getNativeWindowHandle());
               }`,
@@ -3358,6 +3613,7 @@ function toggleAssistantCollapseFromBottom(
                   }
                 });
               }`,
+      "apps/desktop/src/electron/ElectronWindow.ts",
     );
     writeText(ewRel, ewSrc);
   }
@@ -3386,9 +3642,11 @@ function toggleAssistantCollapseFromBottom(
   // Ensure icon.ico is placed on disk inside resources/icon.ico on Windows so BrowserWindow({ icon }) loads it outside app.asar
   if (!src.includes('from: "apps/desktop/resources/icon.ico"')) {
     assertIncludes(src, "export const DESKTOP_EXTRA_RESOURCES = [", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "export const DESKTOP_EXTRA_RESOURCES = [",
       `export const DESKTOP_EXTRA_RESOURCES = [\n  {\n    from: "apps/desktop/resources/icon.ico",\n    to: "icon.ico",\n  },`,
+      "scripts/build-desktop-artifact.ts",
     );
   }
   assertIncludes(src, 'from: "apps/desktop/resources/icon.ico"', rel);
@@ -3431,17 +3689,21 @@ function toggleAssistantCollapseFromBottom(
 
   src = src.replace(/shortcutName:\s*"[^"]+",/, `shortcutName: "${DISPLAY_BRAND_NAME}",`);
   if (!src.includes(`shortcutName: "${DISPLAY_BRAND_NAME}"`)) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'include: "apps/desktop/resources/installer.nsh",',
       `include: "apps/desktop/resources/installer.nsh",\n      shortcutName: "${DISPLAY_BRAND_NAME}",`,
+      "scripts/build-desktop-artifact.ts",
     );
   }
   assertIncludes(src, `shortcutName: "${DISPLAY_BRAND_NAME}"`, rel);
 
   if (!src.includes('executableName: "T3 Stardust"')) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'icon: "icon.ico",',
       'icon: "icon.ico",\n      executableName: "T3 Stardust",',
+      "scripts/build-desktop-artifact.ts",
     );
   }
   assertIncludes(src, 'executableName: "T3 Stardust"', rel);
@@ -3454,9 +3716,11 @@ function toggleAssistantCollapseFromBottom(
 
   if (!src.includes("verifyUpdateCodeSignature: false")) {
     assertIncludes(src, "signAndEditExecutable: true,", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "signAndEditExecutable: true,",
       "signAndEditExecutable: true,\n      verifyUpdateCodeSignature: false,",
+      "scripts/build-desktop-artifact.ts",
     );
   }
   assertIncludes(src, "verifyUpdateCodeSignature: false", rel);
@@ -3465,15 +3729,17 @@ function toggleAssistantCollapseFromBottom(
 }
 
 // ---------------------------------------------------------------------------
-// 7. ClaudeProvider custom API endpoint usageLimits fallback (for SEA CLI parity)
+// 8b. ClaudeProvider custom API endpoint usageLimits fallback (for SEA CLI parity)
 // ---------------------------------------------------------------------------
 {
   const rel = "apps/server/src/provider/ClaudeProvider.ts";
   let src = readText(rel);
   if (!src.includes('id: "custom_api"')) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,",
       `usageLimits: resetCredits\n        ? { ...usageLimits, resetCredits }\n        : customApiEndpoint && usageLimits.unavailable\n          ? {\n              checkedAt: usageCheckedAt,\n              windows: [\n                {\n                  id: "custom_api",\n                  kind: "other",\n                  label: endpoint ? "API · " + endpoint.replace(/^https?:\\/\\//, "") : "Custom API",\n                  usedPercent: 0,\n                },\n              ],\n            }\n          : usageLimits,`,
+      "apps/server/src/provider/ClaudeProvider.ts",
     );
     writeText(rel, src);
   }
@@ -3481,15 +3747,17 @@ function toggleAssistantCollapseFromBottom(
 }
 
 // ---------------------------------------------------------------------------
-// 8. Disable default outbound product telemetry & relay tracing out of the box
+// 8c. Disable default outbound product telemetry & relay tracing out of the box
 // ---------------------------------------------------------------------------
 {
   const analyticsRel = "apps/server/src/telemetry/AnalyticsService.ts";
   let analyticsSrc = readText(analyticsRel);
   if (!analyticsSrc.includes("const enabledByDefault: boolean = false;")) {
-    analyticsSrc = analyticsSrc.replace(
+    analyticsSrc = replaceOnce(
+      analyticsSrc,
       'import { isCiEnvironment, isDoNotTrackSet } from "@t3tools/shared/otelEnvironment";',
       'import { isDoNotTrackSet } from "@t3tools/shared/otelEnvironment";',
+      "apps/server/src/telemetry/AnalyticsService.ts",
     );
     analyticsSrc = analyticsSrc.replace(
       /const enabledByDefault\s*=\s*[^;]+;/,
@@ -3521,19 +3789,26 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
   const rel = "apps/web/src/components/threadActionMenu.logic.ts";
   let src = readText(rel);
   if (!src.includes('"export:html"')) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { m, type MessageResolver } from "../i18n/messages";',
       'import { readThreadExportEnabled } from "./chat/StardustThreadExport";\nimport { m, type MessageResolver } from "../i18n/messages";',
+      "apps/web/src/components/threadActionMenu.logic.ts",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '  | "share-guest"\n  | "copy"',
       '  | "share-guest"\n  | "export"\n  | "export:html"\n  | "export:md"\n  | "export:custom"\n  | "copy"',
+      "apps/web/src/components/threadActionMenu.logic.ts",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '    "share-guest",\n    "copy",',
       '    "share-guest",\n    "export",\n    "export:html",\n    "export:md",\n    "export:custom",\n    "copy",',
+      "apps/web/src/components/threadActionMenu.logic.ts",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `    {\n      id: "copy",\n      label: resolve(msg("Copy", { $context: "submenu of things to copy" })),\n      icon: "copy",\n      separatorBefore: true,\n      children: [`,
       `    ...(readThreadExportEnabled()
       ? [
@@ -3561,6 +3836,7 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
       icon: "copy",
       separatorBefore: !readThreadExportEnabled(),
       children: [`,
+      "apps/web/src/components/threadActionMenu.logic.ts",
     );
     writeText(rel, src);
   }
@@ -3573,11 +3849,14 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
   const rel = "apps/web/src/hooks/useThreadActionMenu.ts";
   let src = readText(rel);
   if (!src.includes("openThreadExportDialog")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";',
       `import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";\nimport {\n  exportThreadsQuick,\n  openThreadExportDialog,\n} from "../components/chat/StardustThreadExport";`,
+      "apps/web/src/hooks/useThreadActionMenu.ts",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `        case "share-guest":\n          openGuestShareDialog(threadRef);\n          return;`,
       `        case "share-guest":
           openGuestShareDialog(threadRef);
@@ -3591,6 +3870,7 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
         case "export:custom":
           openThreadExportDialog([threadRef]);
           return;`,
+      "apps/web/src/hooks/useThreadActionMenu.ts",
     );
     writeText(rel, src);
   }
@@ -3602,21 +3882,29 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
   const rel = "apps/web/src/components/CommandPaletteThreadActions.tsx";
   let src = readText(rel);
   if (!src.includes("DownloadIcon")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  CopyIcon,\n  FolderIcon,\n  FolderPlusIcon,\n  GitBranchIcon,\n  HashIcon,",
       "  CopyIcon,\n  DownloadIcon,\n  FileTextIcon,\n  FolderIcon,\n  FolderPlusIcon,\n  GitBranchIcon,\n  GlobeIcon,\n  HashIcon,",
+      "apps/web/src/components/CommandPaletteThreadActions.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  RefreshCwIcon,\n  TimerIcon,",
       "  RefreshCwIcon,\n  SettingsIcon,\n  TimerIcon,",
+      "apps/web/src/components/CommandPaletteThreadActions.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  copy: CopyIcon,\n  folder: FolderIcon,\n  \"folder-plus\": FolderPlusIcon,\n  \"git-branch\": GitBranchIcon,\n  hash: HashIcon,",
       '  copy: CopyIcon,\n  download: DownloadIcon,\n  "file-text": FileTextIcon,\n  folder: FolderIcon,\n  "folder-plus": FolderPlusIcon,\n  "git-branch": GitBranchIcon,\n  globe: GlobeIcon,\n  hash: HashIcon,',
+      "apps/web/src/components/CommandPaletteThreadActions.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '  "refresh-cw": RefreshCwIcon,\n  timer: TimerIcon,',
       '  "refresh-cw": RefreshCwIcon,\n  settings: SettingsIcon,\n  timer: TimerIcon,',
+      "apps/web/src/components/CommandPaletteThreadActions.tsx",
     );
     writeText(rel, src);
   }
@@ -3628,7 +3916,8 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
   const rel = "apps/web/src/contextMenuFallback.ts";
   let src = readText(rel);
   if (!src.includes("download: [")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `  copy: [\n    { tag: "rect", attrs: { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" } },\n    { tag: "path", attrs: { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" } },\n  ],\n  folder: [`,
       `  copy: [
     { tag: "rect", attrs: { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" } },
@@ -3658,6 +3947,7 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
     { tag: "path", attrs: { d: "M2 12h20" } },
   ],
   folder: [`,
+      "apps/web/src/contextMenuFallback.ts",
     );
     writeText(rel, src);
   }
@@ -3750,11 +4040,14 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
   const rel = "apps/web/src/components/Sidebar.tsx";
   let src = readText(rel);
   if (!src.includes("StardustThreadExportDialogHost")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { StardustSidebarCategoryModals } from "./sidebar/StardustSidebarCategoryModals";',
       `import { StardustSidebarCategoryModals } from "./sidebar/StardustSidebarCategoryModals";\nimport {\n  StardustThreadExportDialogHost,\n  exportThreadsQuick,\n  openThreadExportDialog,\n  readThreadExportEnabled,\n} from "./chat/StardustThreadExport";`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `            { id: "mark-unread", label: gt("Mark unread ({count})", { count }) },\n            {\n              id: "delete",\n              label: gt("Delete ({count})", { count }),\n              destructive: true,\n              disabled: !canOperateThreads(selectedThreads),\n            },\n          ],\n          position,\n          source,\n        ),\n      );\n      if (clicked._tag === "Failure" || clicked.value === null) return;`,
       `            { id: "mark-unread", label: gt("Mark unread ({count})", { count }) },
             ...(readThreadExportEnabled()
@@ -3812,8 +4105,10 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
         }
         return;
       }`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `          case "share-guest":\n            openGuestShareDialog(threadRef);\n            return;`,
       `          case "share-guest":
             openGuestShareDialog(threadRef);
@@ -3827,10 +4122,13 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
           case "export:custom":
             openThreadExportDialog([threadRef]);
             return;`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "      />\n    </SidebarFolderDrop>",
       "      />\n      <StardustThreadExportDialogHost />\n    </SidebarFolderDrop>",
+      "apps/web/src/components/Sidebar.tsx",
     );
     writeText(rel, src);
   }
@@ -3842,9 +4140,11 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
   const savedEnvRel = "apps/web/src/components/settings/SavedEnvironmentRows.tsx";
   let savedEnvSrc = readText(savedEnvRel);
   if (!savedEnvSrc.includes("const hideT3ConnectUi =")) {
-    savedEnvSrc = savedEnvSrc.replace(
+    savedEnvSrc = replaceOnce(
+      savedEnvSrc,
       "  const gt = useGT();\n  if (!hasCloudPublicConfig()) return null;",
       '  const gt = useGT();\n  const hideT3ConnectUi = typeof window !== "undefined";\n  if (hideT3ConnectUi || !hasCloudPublicConfig()) return null;',
+      "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
     );
     writeText(savedEnvRel, savedEnvSrc);
   }
@@ -3853,9 +4153,11 @@ copyAsset("StardustThreadExport.tsx", "apps/web/src/components/chat/StardustThre
   const signInRel = "apps/web/src/components/clerk/T3ConnectSidebarSignIn.tsx";
   let signInSrc = readText(signInRel);
   if (!signInSrc.includes("const hideT3ConnectUi =")) {
-    signInSrc = signInSrc.replace(
+    signInSrc = replaceOnce(
+      signInSrc,
       "export function T3ConnectSidebarSignIn() {\n  if (!hasCloudPublicConfig()) return null;",
       'export function T3ConnectSidebarSignIn() {\n  const hideT3ConnectUi = typeof window !== "undefined";\n  if (hideT3ConnectUi || !hasCloudPublicConfig()) return null;',
+      "apps/web/src/components/clerk/T3ConnectSidebarSignIn.tsx",
     );
     writeText(signInRel, signInSrc);
   }
@@ -3880,13 +4182,17 @@ copyAsset(
   const rel = "apps/web/src/components/Sidebar.tsx";
   let src = readText(rel);
   if (!src.includes("StardustWorkflowQuickHubHost")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '} from "./chat/StardustThreadExport";',
       '} from "./chat/StardustThreadExport";\nimport { StardustWorkflowQuickHubHost } from "./workflows/StardustWorkflowQuickHub";',
+      "apps/web/src/components/Sidebar.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "      <StardustThreadExportDialogHost />\n    </SidebarFolderDrop>",
       "      <StardustThreadExportDialogHost />\n      <StardustWorkflowQuickHubHost />\n    </SidebarFolderDrop>",
+      "apps/web/src/components/Sidebar.tsx",
     );
     writeText(rel, src);
   }
@@ -3898,13 +4204,15 @@ copyAsset(
   const rel = "apps/web/src/routes/_chat.workflows.tsx";
   let src = readText(rel);
   if (!src.includes("raw.section === \"scheduled\"")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '    ...(typeof raw.file === "string" && raw.file ? { file: sliceParam(raw.file) } : {}),\n  }),',
       `    ...(typeof raw.file === "string" && raw.file ? { file: sliceParam(raw.file) } : {}),
     ...(typeof raw.project === "string" && raw.project ? { project: sliceParam(raw.project) } : {}),
     ...(raw.section === "scheduled" || raw.section === "runs" ? { section: raw.section } : {}),
     ...(typeof raw.task === "string" && raw.task ? { task: sliceParam(raw.task) } : {}),
   }),`,
+      "apps/web/src/routes/_chat.workflows.tsx",
     );
     writeText(rel, src);
   }
@@ -3916,19 +4224,26 @@ copyAsset(
   const rel = "apps/web/src/components/workflows/WorkflowsPage.tsx";
   let src = readText(rel);
   if (!src.includes("StardustScheduledTasksFullView")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { FileCode2Icon } from "lucide-react";',
       'import { ClockIcon, FileCode2Icon, WorkflowIcon } from "lucide-react";',
+      "apps/web/src/components/workflows/WorkflowsPage.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { WorkflowRunsView, WorkflowsEmpty } from "./WorkflowRunsView";',
       `import { WorkflowRunsView, WorkflowsEmpty } from "./WorkflowRunsView";\nimport {\n  StardustScheduledTasksFullView,\n  useScheduledTasksTotalCount,\n} from "./StardustWorkflowQuickHub";`,
+      "apps/web/src/components/workflows/WorkflowsPage.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  readonly definitions?: boolean;\n  readonly file?: string;\n}",
       "  readonly definitions?: boolean;\n  readonly file?: string;\n  readonly project?: string;\n  readonly section?: \"scheduled\" | \"runs\";\n  readonly task?: string;\n}",
+      "apps/web/src/components/workflows/WorkflowsPage.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  const editing = search.definitions === true || search.file !== undefined;",
       `  const editing = search.definitions === true || search.file !== undefined;
   const scheduledCount = useScheduledTasksTotalCount();
@@ -3939,12 +4254,16 @@ copyAsset(
         (search.project !== undefined ||
           search.task !== undefined ||
           (turnedOff && scheduledCount > 0))));`,
+      "apps/web/src/components/workflows/WorkflowsPage.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "    environmentId === null || editing || search.pane === undefined",
       "    environmentId === null || editing || showingScheduled || search.pane === undefined",
+      "apps/web/src/components/workflows/WorkflowsPage.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `            {search.file === undefined ? null : (\n              <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />\n            )}\n            {environmentId === null || editing ? null : (\n              <Button size="sm" variant="outline" onClick={() => openDefinitions(null)}>\n                <FileCode2Icon />\n                <T context="workflow definition files">Definitions</T>\n              </Button>\n            )}\n          </WorkspacePageHeader>\n          {editing && fileEnvironmentId !== null ? (\n            <Suspense\n              fallback={\n                <p className="p-6 text-sm text-muted-foreground" role="status">\n                  <T>Loading the editor…</T>\n                </p>\n              }\n            >\n              <WorkflowDefinitionEditor\n                key={fileEnvironmentId}\n                environmentId={fileEnvironmentId}\n                file={search.file ?? null}\n                away={away}\n                onOpen={openDefinitions}\n                actions={fileActions}\n              />\n            </Suspense>\n          ) : away !== null ? (`,
       `            {editing ? null : (
               <div
@@ -4030,6 +4349,7 @@ copyAsset(
               }
             />
           ) : away !== null ? (`,
+      "apps/web/src/components/workflows/WorkflowsPage.tsx",
     );
     writeText(rel, src);
   }
@@ -4041,11 +4361,14 @@ copyAsset(
   const rel = "apps/web/src/components/ChatMarkdown.tsx";
   let src = readText(rel);
   if (!src.includes("MarkdownCarouselBlock")) {
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";',
       'import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";\nimport { MarkdownCarouselBlock } from "./chat/MarkdownCarouselBlock";',
+      "apps/web/src/components/ChatMarkdown.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       `  pre: function MarkdownPre({ node, children, ...props }) {\n    const gt = useGT();\n    const { resolvedTheme, diffThemeName, expandMedia, isStreaming, onRunShellCommand } = use(\n      ChatMarkdownRendererContext,\n    );`,
       `  pre: function MarkdownPre({ node, children, ...props }) {
     const gt = useGT();
@@ -4066,8 +4389,10 @@ copyAsset(
       threadRef,
       workspaceMutationId,
     } = use(ChatMarkdownRendererContext);`,
+      "apps/web/src/components/ChatMarkdown.tsx",
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       '    if (language === "mermaid") {',
       `    if (language === "carousel") {
       const streamingOpen = isStreaming && !isClosedCodeFence(node, text, codeBlock.code);
@@ -4098,6 +4423,7 @@ copyAsset(
       );
     }
     if (language === "mermaid") {`,
+      "apps/web/src/components/ChatMarkdown.tsx",
     );
     writeText(rel, src);
   }
@@ -4115,21 +4441,26 @@ copyAsset(
   let src = readText(rel);
   if (!src.includes("useWorkspaceFileDownloader")) {
     assertIncludes(src, 'import FileBrowserPanel from "./FileBrowserPanel";', rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import FileBrowserPanel from "./FileBrowserPanel";',
       'import FileBrowserPanel from "./FileBrowserPanel";\nimport { useWorkspaceFileDownloader } from "./stardustWorkspaceDownload";',
+      "apps/web/src/components/files/FilePreviewPanel.tsx",
     );
     assertIncludes(
       src,
       "  const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);",
       rel,
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);",
       "  const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);\n  const workspaceDownloader = useWorkspaceFileDownloader(environmentId, cwd);",
+      "apps/web/src/components/files/FilePreviewPanel.tsx",
     );
     assertIncludes(src, "          {canOpenInBrowser ? (", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "          {canOpenInBrowser ? (",
       `          {canReadFiles &&
           attachment === undefined &&
@@ -4164,6 +4495,7 @@ copyAsset(
             </FileSurfaceAction>
           ) : null}
           {canOpenInBrowser ? (`,
+      "apps/web/src/components/files/FilePreviewPanel.tsx",
     );
     writeText(rel, src);
   }
@@ -4180,35 +4512,44 @@ copyAsset(
       'import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";',
       rel,
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";',
       'import { ChevronsDownUpIcon, ChevronsUpDownIcon, DownloadIcon } from "lucide-react";',
+      "apps/web/src/components/files/FileBrowserPanel.tsx",
     );
     assertIncludes(src, 'import { useDirectoryEntries } from "./useDirectoryEntries";', rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       'import { useDirectoryEntries } from "./useDirectoryEntries";',
       'import { useDirectoryEntries } from "./useDirectoryEntries";\nimport { useWorkspaceFileDownloader } from "./stardustWorkspaceDownload";',
+      "apps/web/src/components/files/FileBrowserPanel.tsx",
     );
     assertIncludes(src, "  const fileContextMenu = useFileContextMenu(environmentId);", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  const fileContextMenu = useFileContextMenu(environmentId);",
       "  const fileContextMenu = useFileContextMenu(environmentId);\n  const workspaceDownloader = useWorkspaceFileDownloader(environmentId, cwd);",
+      "apps/web/src/components/files/FileBrowserPanel.tsx",
     );
     assertIncludes(src, "  const [expandAll, setExpandAll] = useState(false);", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  const [expandAll, setExpandAll] = useState(false);",
       `  const [expandAll, setExpandAll] = useState(false);
   const [treeTargetOverride, setTreeTargetOverride] = useState<{
     readonly forSelectedPath: string | null;
     readonly path: string | null;
   } | null>(null);`,
+      "apps/web/src/components/files/FileBrowserPanel.tsx",
     );
     assertIncludes(
       src,
       "  const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =\n    buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);",
       rel,
     );
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "  const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =\n    buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);",
       `  const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =
     buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);
@@ -4219,6 +4560,7 @@ copyAsset(
   const activeDownloadTargetKind = activeDownloadTargetPath
     ? (entryKinds.get(activeDownloadTargetPath) ?? "file")
     : null;`,
+      "apps/web/src/components/files/FileBrowserPanel.tsx",
     );
 
     const oldMenuBlock = `  const showEntryContextMenu = useStableCallback(
@@ -4401,7 +4743,8 @@ copyAsset(
     src = src.replace(oldSelectionBlock, newSelectionBlock);
 
     assertIncludes(src, "        {directoryPaths.length > 0 && !hostFolder ? (", rel);
-    src = src.replace(
+    src = replaceOnce(
+      src,
       "        {directoryPaths.length > 0 && !hostFolder ? (",
       `        {activeDownloadTargetPath &&
         !(activeDownloadTargetKind === "directory" && hostFolder) ? (
@@ -4441,6 +4784,7 @@ copyAsset(
           </SharedTooltipTrigger>
         ) : null}
         {directoryPaths.length > 0 && !hostFolder ? (`,
+      "apps/web/src/components/files/FileBrowserPanel.tsx",
     );
 
     const oldFileTreeBlock = `        <FileTree
@@ -4526,7 +4870,8 @@ copyAsset(
 } from "./sidebar/stardustCategories";`,
       sbRel,
     );
-    sbSrc = sbSrc.replace(
+    sbSrc = replaceOnce(
+      sbSrc,
       `import {
   openStardustThreadCategoryPicker,
   usePinnedSectionCollapsed,
@@ -4540,6 +4885,7 @@ copyAsset(
   usePinnedSectionCollapsed,
   useStardustCategorySettings,
 } from "./sidebar/stardustCategories";`,
+      "apps/web/src/components/Sidebar.tsx",
     );
     assertIncludes(
       sbSrc,
@@ -4550,7 +4896,8 @@ copyAsset(
 } from "./sidebar/StardustAllProjectsWorkbench";`,
       sbRel,
     );
-    sbSrc = sbSrc.replace(
+    sbSrc = replaceOnce(
+      sbSrc,
       `import {
   StardustAllProjectsCategories,
   StardustAllProjectsPinnedHeader,
@@ -4562,11 +4909,14 @@ copyAsset(
   StardustAllProjectsRecentSection,
   StardustAllProjectsTopWorkbench,
 } from "./sidebar/StardustAllProjectsWorkbench";`,
+      "apps/web/src/components/Sidebar.tsx",
     );
     assertIncludes(sbSrc, "  applySidebarThreadDrop,\n", sbRel);
-    sbSrc = sbSrc.replace(
+    sbSrc = replaceOnce(
+      sbSrc,
       "  applySidebarThreadDrop,\n",
       "  applySidebarThreadDrop,\n  hasUnseenCompletion,\n  resolveSidebarRowStatus,\n  resolveThreadLastVisitedAt,\n",
+      "apps/web/src/components/Sidebar.tsx",
     );
     assertIncludes(sbSrc, "  readonly workingShelfEnabled: boolean;", sbRel);
     sbSrc = sbSrc.replace(
@@ -4578,18 +4928,22 @@ copyAsset(
       "  const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);",
       sbRel,
     );
-    sbSrc = sbSrc.replace(
+    sbSrc = replaceOnce(
+      sbSrc,
       "  const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);",
       "  const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);\n  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);\n  const heldCompletedVersion = useHeldCompletedThreadsVersion();",
+      "apps/web/src/components/Sidebar.tsx",
     );
     assertIncludes(
       sbSrc,
       "    workingShelfEnabled,\n    sortActiveBySend: folderGroups !== null,\n    clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,",
       sbRel,
     );
-    sbSrc = sbSrc.replace(
+    sbSrc = replaceOnce(
+      sbSrc,
       "    workingShelfEnabled,\n    sortActiveBySend: folderGroups !== null,\n    clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,",
       "    workingShelfEnabled,\n    holdUnreadInWorkingShelf: scopedProjectKeys === null,\n    localLastVisitedAtById,\n    sortActiveBySend: folderGroups !== null,\n    clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}:${heldCompletedVersion}`,",
+      "apps/web/src/components/Sidebar.tsx",
     );
     assertIncludes(
       sbSrc,
@@ -4600,7 +4954,8 @@ copyAsset(
       : active;`,
       sbRel,
     );
-    sbSrc = sbSrc.replace(
+    sbSrc = replaceOnce(
+      sbSrc,
       `  const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) =>
     workingShelfEnabled &&
     (manuallyMoved ? isThreadWorking(thread) : inboxObservation.isWorking(thread))
@@ -4641,6 +4996,7 @@ copyAsset(
       : inboxObservation.isWorking(thread) || isHeldUnreadCompletedInWorking(thread))
       ? working
       : active;`,
+      "apps/web/src/components/Sidebar.tsx",
     );
     assertIncludes(
       sbSrc,
@@ -4648,7 +5004,8 @@ copyAsset(
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {`,
       sbRel,
     );
-    sbSrc = sbSrc.replace(
+    sbSrc = replaceOnce(
+      sbSrc,
       `  const navigateToThread = (threadRef: ScopedThreadRef) => {
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {`,
       `  const navigateToThread = (threadRef: ScopedThreadRef) => {
@@ -4656,6 +5013,7 @@ copyAsset(
     acknowledgeHeldCompletedThread(navKey);
     useUiStateStore.getState().markThreadVisited(navKey, new Date().toISOString());
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {`,
+      "apps/web/src/components/Sidebar.tsx",
     );
     assertIncludes(
       sbSrc,
@@ -4663,7 +5021,8 @@ copyAsset(
                           if (isAllProjectsWorkbench && pinnedThreads.length > 0) {`,
       sbRel,
     );
-    sbSrc = sbSrc.replace(
+    sbSrc = replaceOnce(
+      sbSrc,
       `                        case "pinned-header":
                           if (isAllProjectsWorkbench && pinnedThreads.length > 0) {`,
       `                        case "pinned-header":
@@ -4680,6 +5039,7 @@ copyAsset(
                             );
                           }
                           if (isAllProjectsWorkbench && pinnedThreads.length > 0) {`,
+      "apps/web/src/components/Sidebar.tsx",
     );
     writeText(sbRel, sbSrc);
   }
@@ -4696,16 +5056,19 @@ copyAsset(
       'import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";',
       rowRel,
     );
-    rowSrc = rowSrc.replace(
+    rowSrc = replaceOnce(
+      rowSrc,
       'import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";',
       'import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";\nimport { isThreadHeldCompletedUnread, useHeldCompletedThreadsVersion } from "./stardustCategories";',
+      "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
     );
     assertIncludes(
       rowSrc,
       "  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });",
       rowRel,
     );
-    rowSrc = rowSrc.replace(
+    rowSrc = replaceOnce(
+      rowSrc,
       "  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });",
       `  useHeldCompletedThreadsVersion();
   const heldCompletedToken =
@@ -4715,6 +5078,7 @@ copyAsset(
   const isUnread =
     hasUnseenCompletion({ ...thread, lastVisitedAt }) ||
     isThreadHeldCompletedUnread(threadKey, heldCompletedToken);`,
+      "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
     );
     writeText(rowRel, rowSrc);
   }
@@ -4732,7 +5096,8 @@ copyAsset(
     composerTimelineInset,`,
       cvRel,
     );
-    cvSrc = cvSrc.replace(
+    cvSrc = replaceOnce(
+      cvSrc,
       `  } = useTimelineFollow({
     legendListRef,
     composerTimelineInset,`,
@@ -4741,19 +5106,22 @@ copyAsset(
     composerTimelineInset: isDraftHeroState
       ? composerTimelineInset
       : Math.max(composerTimelineInset, scrollToEndClearance) + 44,`,
+      "apps/web/src/components/ChatView.tsx",
     );
     assertIncludes(
       cvSrc,
       "                  contentInsetEndAdjustment={composerTimelineInset}",
       cvRel,
     );
-    cvSrc = cvSrc.replace(
+    cvSrc = replaceOnce(
+      cvSrc,
       "                  contentInsetEndAdjustment={composerTimelineInset}",
       `                  contentInsetEndAdjustment={
                     isDraftHeroState
                       ? composerTimelineInset
                       : Math.max(composerTimelineInset, scrollToEndClearance) + 44
                   }`,
+      "apps/web/src/components/ChatView.tsx",
     );
     assertIncludes(
       cvSrc,
@@ -4767,7 +5135,8 @@ copyAsset(
                   />`,
       cvRel,
     );
-    cvSrc = cvSrc.replace(
+    cvSrc = replaceOnce(
+      cvSrc,
       `                  <ScrollToEndButton
                     bottom={scrollToEndClearance + 4}
                     summary={scrollToEndSummary}
@@ -4790,11 +5159,14 @@ copyAsset(
                     }}
                     onScrollToEnd={() => scrollToEnd(true)}
                   />`,
+      "apps/web/src/components/ChatView.tsx",
     );
     // Mark effectiveTimelineBottomInset applied idempotently
-    cvSrc = cvSrc.replace(
+    cvSrc = replaceOnce(
+      cvSrc,
       "  const [scrollToEndClearance, setScrollToEndClearance] = useState(0);",
       "  const [scrollToEndClearance, setScrollToEndClearance] = useState(0);\n  // effectiveTimelineBottomInset reserves +44px above composerOverlay so bottom-left quick bar never overlaps replies",
+      "apps/web/src/components/ChatView.tsx",
     );
     writeText(cvRel, cvSrc);
   }
@@ -4806,13 +5178,17 @@ copyAsset(
   const roRel = "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx";
   let roSrc = readText(roRel);
   if (!roSrc.includes("contentInsetEndAdjustment={44}")) {
-    roSrc = roSrc.replace(
+    roSrc = replaceOnce(
+      roSrc,
       "    composerTimelineInset: 0,",
       "    composerTimelineInset: 44,",
+      "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx",
     );
-    roSrc = roSrc.replace(
+    roSrc = replaceOnce(
+      roSrc,
       "            contentInsetEndAdjustment={0}",
       "            contentInsetEndAdjustment={44}",
+      "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx",
     );
     writeText(roRel, roSrc);
   }
@@ -4838,7 +5214,8 @@ copyAsset(
 }`,
       uiSbRel,
     );
-    uiSbSrc = uiSbSrc.replace(
+    uiSbSrc = replaceOnce(
+      uiSbSrc,
       `function useSidebar() {
   const context = React.use(SidebarContext);
   if (!context) {
@@ -4859,9 +5236,11 @@ copyAsset(
 function useOptionalSidebar() {
   return React.use(SidebarContext);
 }`,
+      "apps/web/src/components/ui/sidebar.tsx",
     );
     assertIncludes(uiSbSrc, "        <Sheet\n          onOpenChange={setOpenMobile}", uiSbRel);
-    uiSbSrc = uiSbSrc.replace(
+    uiSbSrc = replaceOnce(
+      uiSbSrc,
       `        <Sheet
           onOpenChange={setOpenMobile}
           onOpenChangeComplete={(open) => {
@@ -4887,6 +5266,7 @@ function useOptionalSidebar() {
           }}
           open={openMobile}
         >`,
+      "apps/web/src/components/ui/sidebar.tsx",
     );
     assertIncludes(
       uiSbSrc,
@@ -4902,7 +5282,8 @@ function useOptionalSidebar() {
             </div>`,
       uiSbRel,
     );
-    uiSbSrc = uiSbSrc.replace(
+    uiSbSrc = replaceOnce(
+      uiSbSrc,
       `            <div
               className={cn(
                 "flex h-full w-full flex-col pb-safe pt-safe",
@@ -4931,11 +5312,14 @@ function useOptionalSidebar() {
                 {children}
               </div>
             </div>`,
+      "apps/web/src/components/ui/sidebar.tsx",
     );
     assertIncludes(uiSbSrc, "  useMobileSidebarSheetMounted,\n  useSidebar,", uiSbRel);
-    uiSbSrc = uiSbSrc.replace(
+    uiSbSrc = replaceOnce(
+      uiSbSrc,
       "  useMobileSidebarSheetMounted,\n  useSidebar,",
       "  useMobileSidebarSheetMounted,\n  useOptionalSidebar,\n  useSidebar,",
+      "apps/web/src/components/ui/sidebar.tsx",
     );
     writeText(uiSbRel, uiSbSrc);
   }
@@ -4947,9 +5331,11 @@ function useOptionalSidebar() {
   const aslRel = "apps/web/src/components/AppSidebarLayout.tsx";
   let aslSrc = readText(aslRel);
   if (!aslSrc.includes("data-web-bottom-sidebar-fallback")) {
-    aslSrc = aslSrc.replace(
+    aslSrc = replaceOnce(
+      aslSrc,
       "  const { toggleSidebar } = useSidebar();",
       "  const { isMobile, toggleSidebar } = useSidebar();",
+      "apps/web/src/components/AppSidebarLayout.tsx",
     );
     assertIncludes(
       aslSrc,
@@ -4964,7 +5350,8 @@ function useOptionalSidebar() {
     >`,
       aslRel,
     );
-    aslSrc = aslSrc.replace(
+    aslSrc = replaceOnce(
+      aslSrc,
       `  return (
     <div
       ref={appShellCommandsRef}
@@ -5015,10 +5402,13 @@ function useOptionalSidebar() {
       )}
       data-sidebar-control=""
     >`,
+      "apps/web/src/components/AppSidebarLayout.tsx",
     );
-    aslSrc = aslSrc.replace(
+    aslSrc = replaceOnce(
+      aslSrc,
       '    "--panel-animation-duration": `${panelAnimationDurationMs}ms`,\n    ...windowControlsInsetStyle,',
       '    "--panel-animation-duration": `${panelAnimationDurationMs}ms`,\n    ...(!isElectron ? { "--workspace-titlebar-content-left": "var(--workspace-gutter-start)" } : {}),\n    ...windowControlsInsetStyle,',
+      "apps/web/src/components/AppSidebarLayout.tsx",
     );
     writeText(aslRel, aslSrc);
   }
@@ -5029,9 +5419,11 @@ function useOptionalSidebar() {
   const scRel = "apps/web/src/components/sidebar/SidebarChrome.tsx";
   let scSrc = readText(scRel);
   if (!scSrc.includes("isElectronEnv")) {
-    scSrc = scSrc.replace(
+    scSrc = replaceOnce(
+      scSrc,
       'import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";',
       'import { isElectron as isElectronEnv } from "../../env";\nimport { useEnvironmentIdentificationMode } from "../../hooks/useSettings";',
+      "apps/web/src/components/sidebar/SidebarChrome.tsx",
     );
     assertIncludes(
       scSrc,
@@ -5044,7 +5436,8 @@ function useOptionalSidebar() {
     >`,
       scRel,
     );
-    scSrc = scSrc.replace(
+    scSrc = replaceOnce(
+      scSrc,
       `  return (
     <div
       className={cn(
@@ -5077,6 +5470,7 @@ function useOptionalSidebar() {
         isElectron && "drag-region",
       )}
     >`,
+      "apps/web/src/components/sidebar/SidebarChrome.tsx",
     );
     assertIncludes(
       scSrc,
@@ -5097,7 +5491,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
 });`,
       scRel,
     );
-    scSrc = scSrc.replace(
+    scSrc = replaceOnce(
+      scSrc,
       `      <SidebarThreadUndoNotice />
       <SidebarUpdatePill />
     </SidebarMenu>
@@ -5147,6 +5542,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     </SidebarFooter>
   );
 });`,
+      "apps/web/src/components/sidebar/SidebarChrome.tsx",
     );
     writeText(scRel, scSrc);
   }
@@ -5172,7 +5568,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
             <SidebarThreadHeader`,
       sbRel,
     );
-    sbSrc = sbSrc.replace(
+    sbSrc = replaceOnce(
+      sbSrc,
       `  const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   return (
     <SidebarFolderDrop>
@@ -5186,10 +5583,13 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
       `  const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   const sidebarThreadControls = (
             <SidebarThreadHeader`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sbSrc = sbSrc.replace(
+    sbSrc = replaceOnce(
+      sbSrc,
       'data-project-scope-popup="true"\n                    align="start"',
       'data-project-scope-popup="true"\n                    side={isElectron ? "bottom" : "top"}\n                    align={isElectron ? "start" : "end"}',
+      "apps/web/src/components/Sidebar.tsx",
     );
     assertIncludes(
       sbSrc,
@@ -5201,7 +5601,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
       >`,
       sbRel,
     );
-    sbSrc = sbSrc.replace(
+    sbSrc = replaceOnce(
+      sbSrc,
       `              activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
@@ -5223,10 +5624,13 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
           isElectron ? <SidebarGroup className="z-[1]">{sidebarThreadControls}</SidebarGroup> : undefined
         }
       >`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sbSrc = sbSrc.replace(
+    sbSrc = replaceOnce(
+      sbSrc,
       "      </SidebarContent>\n      <SidebarChromeFooter />",
       "      </SidebarContent>\n      <SidebarChromeFooter topSlot={!isElectron ? sidebarThreadControls : undefined} />",
+      "apps/web/src/components/Sidebar.tsx",
     );
     writeText(sbRel, sbSrc);
   }
@@ -5238,9 +5642,11 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   const cvRel = "apps/web/src/components/ChatView.tsx";
   let cvSrc = readText(cvRel);
   if (!cvSrc.includes("BottomSidebarOnlyBar")) {
-    cvSrc = cvSrc.replace(
+    cvSrc = replaceOnce(
+      cvSrc,
       'import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";',
       'import {\n  BottomSidebarOnlyBar,\n  ScrollToEndButton,\n  WorkspaceFileDropOverlay,\n} from "./chat/TimelineOverlays";',
+      "apps/web/src/components/ChatView.tsx",
     );
     assertIncludes(
       cvSrc,
@@ -5267,7 +5673,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
                 )}`,
       cvRel,
     );
-    cvSrc = cvSrc.replace(
+    cvSrc = replaceOnce(
+      cvSrc,
       `              {!isDraftHeroState &&
                 !threadDetailLoading &&
                 (timelineEntries.length > 0 ||
@@ -5315,6 +5722,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
                   bottom={Math.max(composerTimelineInset, scrollToEndClearance) + 4}
                 />
               ) : null}`,
+      "apps/web/src/components/ChatView.tsx",
     );
     writeText(cvRel, cvSrc);
   }
@@ -5326,13 +5734,17 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   const roRel = "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx";
   let roSrc = readText(roRel);
   if (!roSrc.includes("showSidebarTrigger={!isElectron}")) {
-    roSrc = roSrc.replace(
+    roSrc = replaceOnce(
+      roSrc,
       'import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";',
       'import { isElectron } from "~/env";\nimport { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";',
+      "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx",
     );
-    roSrc = roSrc.replace(
+    roSrc = replaceOnce(
+      roSrc,
       "            isAtEnd={!follow.showScrollToBottom}\n",
       "            isAtEnd={!follow.showScrollToBottom}\n            showSidebarTrigger={!isElectron}\n",
+      "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx",
     );
     writeText(roRel, roSrc);
   }
@@ -5354,7 +5766,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     !(`,
       trvRel,
     );
-    trvSrc = trvSrc.replace(
+    trvSrc = replaceOnce(
+      trvSrc,
       `  const offShellBlocked =
     hidingAnywhere &&
     unlistedThreadRef !== null &&
@@ -5365,6 +5778,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     !String(unlistedThreadRef.threadId).startsWith("workflow:") &&
     unlistedThread?.workflowRun == null &&
     !(`,
+      "apps/web/src/components/ThreadRouteView.tsx",
     );
     writeText(trvRel, trvSrc);
   }
@@ -5417,7 +5831,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   });`,
       cv18Rel,
     );
-    cv18Src = cv18Src.replace(
+    cv18Src = replaceOnce(
+      cv18Src,
       `  const composerHasNonPromptContent = useComposerDraftStore((store) => {
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
@@ -5430,6 +5845,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft ? composerDraftHasUserContent(draft) : false;
   });`,
+      "apps/web/src/components/ChatView.tsx",
     );
 
     assertIncludes(
@@ -5437,13 +5853,15 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
       "  // effectiveTimelineBottomInset reserves +44px above composerOverlay so bottom-left quick bar never overlaps replies\n  const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);",
       cv18Rel,
     );
-    cv18Src = cv18Src.replace(
+    cv18Src = replaceOnce(
+      cv18Src,
       "  // effectiveTimelineBottomInset reserves +44px above composerOverlay so bottom-left quick bar never overlaps replies\n  const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);",
       `  // effectiveTimelineBottomInset reserves +44px above composerOverlay so bottom-left quick bar never overlaps replies
   const [webComposerCollapsedForKey, setWebComposerCollapsedForKey] = useState<string | null>(null);
   const webComposerExpandGraceUntilRef = useRef(0);
   const timelineTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);`,
+      "apps/web/src/components/ChatView.tsx",
     );
 
     assertIncludes(
@@ -5457,7 +5875,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   const content = (`,
       cv18Rel,
     );
-    cv18Src = cv18Src.replace(
+    cv18Src = replaceOnce(
+      cv18Src,
       `  const workspaceFileDropHandlers = makeWorkspaceFileDropHandlers({
     setDragActive: setIsWorkspaceFileDragActive,
     addFiles: addDroppedFilesToComposer,
@@ -5511,6 +5930,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   };
 
   const content = (`,
+      "apps/web/src/components/ChatView.tsx",
     );
 
     assertIncludes(
@@ -5521,7 +5941,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
             >`,
       cv18Rel,
     );
-    cv18Src = cv18Src.replace(
+    cv18Src = replaceOnce(
+      cv18Src,
       `            <div
               {...conversationArea}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
@@ -5566,6 +5987,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
                   : undefined
               }
             >`,
+      "apps/web/src/components/ChatView.tsx",
     );
 
     assertIncludes(
@@ -5592,7 +6014,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
               ) : null}`,
       cv18Rel,
     );
-    cv18Src = cv18Src.replace(
+    cv18Src = replaceOnce(
+      cv18Src,
       `                <ScrollToEndButton
                   bottom={Math.max(composerTimelineInset, scrollToEndClearance) + 4}
                   summary={scrollToEndSummary}
@@ -5641,6 +6064,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
                   onExpandComposer={expandWebComposer}
                 />
               ) : null}`,
+      "apps/web/src/components/ChatView.tsx",
     );
 
     assertIncludes(
@@ -5651,7 +6075,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
                 >`,
       cv18Rel,
     );
-    cv18Src = cv18Src.replace(
+    cv18Src = replaceOnce(
+      cv18Src,
       `                <div
                   data-chat-composer-stack="true"
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
@@ -5668,6 +6093,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
                     effectiveWebComposerCollapsed ? "pointer-events-none" : "pointer-events-auto",
                   )}
                 >`,
+      "apps/web/src/components/ChatView.tsx",
     );
 
     assertIncludes(
@@ -5682,7 +6108,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>`,
       cv18Rel,
     );
-    cv18Src = cv18Src.replace(
+    cv18Src = replaceOnce(
+      cv18Src,
       `                    <StardustLiveExecutionCapsule
                       projection={serverProjection}
                       shell={activeThreadShell}
@@ -5717,6 +6144,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
                         )}
                       >
                         <ComposerSurface.Shell contextRow={showComposerContextStrip}>`,
+      "apps/web/src/components/ChatView.tsx",
     );
 
     assertIncludes(
@@ -5730,7 +6158,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
                       ) : null}`,
       cv18Rel,
     );
-    cv18Src = cv18Src.replace(
+    cv18Src = replaceOnce(
+      cv18Src,
       `                      </ComposerSurface.Shell>
                       {!isDraftHeroState ? (
                         <StardustSessionStatsBar
@@ -5746,6 +6175,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
                           />
                         ) : null}
                       </div>`,
+      "apps/web/src/components/ChatView.tsx",
     );
 
     writeText(cv18Rel, cv18Src);
@@ -5836,6 +6266,19 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
 // 19. Project Rail Stability & First-Click Scope Switch Reliability (Desktop + Web)
 // ---------------------------------------------------------------------------
 {
+  const rr19Rel = "apps/web/src/components/sidebar/routeReveal.ts";
+  let rr19Src = readText(rr19Rel);
+  if (!rr19Src.includes("export function completeSidebarRouteReveal(")) {
+    rr19Src = replaceOnce(
+      rr19Src,
+      "function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {",
+      "export function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {",
+      rr19Rel,
+    );
+    writeText(rr19Rel, rr19Src);
+  }
+  assertIncludes(rr19Src, "export function completeSidebarRouteReveal(", rr19Rel);
+
   const sb19Rel = "apps/web/src/components/Sidebar.tsx";
   let sb19Src = readText(sb19Rel);
   if (!sb19Src.includes("completeSidebarRouteReveal,")) {
@@ -5848,7 +6291,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
 } from "./sidebar/routeReveal";`,
       sb19Rel,
     );
-    sb19Src = sb19Src.replace(
+    sb19Src = replaceOnce(
+      sb19Src,
       `import {
   resolveSidebarRouteReveal,
   type SidebarRouteReveal,
@@ -5860,6 +6304,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   type SidebarRouteReveal,
   useActiveRowReveal,
 } from "./sidebar/routeReveal";`,
+      "apps/web/src/components/Sidebar.tsx",
     );
     assertIncludes(
       sb19Src,
@@ -5870,7 +6315,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   };`,
       sb19Rel,
     );
-    sb19Src = sb19Src.replace(
+    sb19Src = replaceOnce(
+      sb19Src,
       `  const setProjectScopeKeys = (keys: readonly string[]) => {
     clearSelection();
     setPersistedProjectScopeKeys(keys);
@@ -5887,6 +6333,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     setPersistedProjectScopeKeys(keys);
     scrollSidebarToTop(sidebarContentRef.current);
   };`,
+      "apps/web/src/components/Sidebar.tsx",
     );
     writeText(sb19Rel, sb19Src);
   }
@@ -6015,7 +6462,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     currentThreadId !== 0 && foregroundThreadId !== 0 && currentThreadId !== foregroundThreadId;`,
       wfRel,
     );
-    wfSrc = wfSrc.replace(
+    wfSrc = replaceOnce(
+      wfSrc,
       `  const shouldAttach =
     currentThreadId !== 0 && foregroundThreadId !== 0 && currentThreadId !== foregroundThreadId;`,
       `  // Never merge input queues while a physical modifier (Shift/Ctrl/Alt) is held:
@@ -6032,6 +6480,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     currentThreadId !== 0 &&
     foregroundThreadId !== 0 &&
     currentThreadId !== foregroundThreadId;`,
+      "apps/desktop/src/electron/WindowsForeground.ts",
     );
     writeText(wfRel, wfSrc);
   }
@@ -6049,7 +6498,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
       "    api.isKeyDown.mockImplementation((vk: number) => vk === 0x11);",
     );
     if (!wftSrc.includes("skips AttachThreadInput when a physical modifier key is held")) {
-      wftSrc = wftSrc.replace(
+      wftSrc = replaceOnce(
+        wftSrc,
         '  it("rejects malformed native handles", () => {',
         `  it("skips AttachThreadInput when a physical modifier key is held to avoid latching VK_CONTROL", () => {
     const api = makeApi({});
@@ -6062,6 +6512,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   });
 
   it("rejects malformed native handles", () => {`,
+        "apps/desktop/src/electron/WindowsForeground.test.ts",
       );
     }
     writeText(wftRel, wftSrc);
@@ -6081,13 +6532,15 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
       'import * as ElectronWindow from "../electron/ElectronWindow.ts";',
       dwRel,
     );
-    dwSrc = dwSrc.replace(
+    dwSrc = replaceOnce(
+      dwSrc,
       'import * as ElectronWindow from "../electron/ElectronWindow.ts";',
       `import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
   loadWindowsForegroundApi,
   type WindowsForegroundApi,
 } from "../electron/WindowsForeground.ts";`,
+      "apps/desktop/src/window/DesktopWindow.ts",
     );
     assertIncludes(
       dwSrc,
@@ -6101,7 +6554,8 @@ import {
     );`,
       dwRel,
     );
-    dwSrc = dwSrc.replace(
+    dwSrc = replaceOnce(
+      dwSrc,
       `  const zoomWindow = Effect.fn("desktop.window.zoomWindow")(function* (
     window: Electron.BrowserWindow,
     direction: MainWindowZoomDirection,
@@ -6133,6 +6587,7 @@ import {
       Math.min(MAX_MAIN_WINDOW_ZOOM_LEVEL, rawLevel),
     );
     webContents.setZoomLevel(clampedLevel);`,
+      "apps/desktop/src/window/DesktopWindow.ts",
     );
     assertIncludes(
       dwSrc,
@@ -6143,7 +6598,8 @@ import {
     });`,
       dwRel,
     );
-    dwSrc = dwSrc.replace(
+    dwSrc = replaceOnce(
+      dwSrc,
       `    // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
     window.webContents.on("zoom-changed", (_event, direction) => {
       if (window.isDestroyed()) return;
@@ -6165,6 +6621,7 @@ import {
       }
       runFork(zoomWindow(window, direction));
     });`,
+      "apps/desktop/src/window/DesktopWindow.ts",
     );
     writeText(dwRel, dwSrc);
   }
@@ -6251,7 +6708,8 @@ import {
       filePath = path.resolve(staticRoot, "index.html");`,
       httpRel,
     );
-    httpSrc = httpSrc.replace(
+    httpSrc = replaceOnce(
+      httpSrc,
       `    let opened = yield* openStaticFile(filePath);
     if (!opened) {
       filePath = path.resolve(staticRoot, "index.html");`,
@@ -6265,6 +6723,7 @@ import {
         });
       }
       filePath = path.resolve(staticRoot, "index.html");`,
+      "apps/server/src/http.ts",
     );
     writeText(httpRel, httpSrc);
   }
@@ -6341,16 +6800,20 @@ import {
   const cbRel = "apps/web/src/components/ui/combobox.tsx";
   let cbSrc = readText(cbRel);
   if (!cbSrc.includes('"z-[139] [-webkit-app-region:no-drag] data-ending-style:pointer-events-none"')) {
-    cbSrc = cbSrc.replace(
+    cbSrc = replaceOnce(
+      cbSrc,
       '          className={cn(DIALOG_BACKDROP_CLASS, "z-[139] data-ending-style:pointer-events-none")}',
       `          className={cn(
             DIALOG_BACKDROP_CLASS,
             "z-[139] [-webkit-app-region:no-drag] data-ending-style:pointer-events-none",
           )}`,
+      "apps/web/src/components/ui/combobox.tsx",
     );
-    cbSrc = cbSrc.replace(
+    cbSrc = replaceOnce(
+      cbSrc,
       '          className="pointer-events-none fixed! inset-0! z-[140] flex! h-dvh! w-screen! transform-none! flex-col items-center px-4 pt-[max(1rem,4vh,calc(var(--workspace-topbar-height,48px)+0.5rem))] pb-[4vh] select-none sm:pt-[max(10vh,calc(var(--workspace-topbar-height,48px)+0.5rem))] sm:pb-[10vh]"',
       '          className="pointer-events-none fixed! inset-0! z-[140] flex! h-dvh! w-screen! transform-none! flex-col items-center px-4 pt-[max(1rem,4vh,calc(var(--workspace-topbar-height,48px)+0.5rem))] pb-[4vh] select-none [-webkit-app-region:no-drag] sm:pt-[max(10vh,calc(var(--workspace-topbar-height,48px)+0.5rem))] sm:pb-[10vh]"',
+      "apps/web/src/components/ui/combobox.tsx",
     );
     writeText(cbRel, cbSrc);
   }
@@ -6408,13 +6871,16 @@ import {
   const cv20Rel = "apps/web/src/components/ChatView.tsx";
   let cv20Src = readText(cv20Rel);
   if (!cv20Src.includes("canTimelineCollapseWebComposer")) {
-    cv20Src = cv20Src.replace(
+    cv20Src = replaceOnce(
+      cv20Src,
       'import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";',
       `import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { childThreadApprovalsAtom } from "../state/threads";
 import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
+      "apps/web/src/components/ChatView.tsx",
     );
-    cv20Src = cv20Src.replace(
+    cv20Src = replaceOnce(
+      cv20Src,
       `  const {
     showScrollToBottom,
     timelineLiveFollowEnabled,
@@ -6467,8 +6933,10 @@ import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
       : effectiveWebComposerCollapsed
         ? 56
         : Math.max(composerTimelineInset, scrollToEndClearance) + 44,`,
+      "apps/web/src/components/ChatView.tsx",
     );
-    cv20Src = cv20Src.replace(
+    cv20Src = replaceOnce(
+      cv20Src,
       `  const effectiveWebComposerCollapsed =
     !isElectron &&
     !embedded &&
@@ -6478,8 +6946,10 @@ import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
     webComposerCollapsedForKey === activeThreadKey;
   const activeQuickBarBottom: number | string = effectiveWebComposerCollapsed`,
       `  const activeQuickBarBottom: number | string = effectiveWebComposerCollapsed`,
+      "apps/web/src/components/ChatView.tsx",
     );
-    cv20Src = cv20Src.replace(
+    cv20Src = replaceOnce(
+      cv20Src,
       `  const tryCollapseWebComposer = () => {
     if (isElectron || embedded || isDraftHeroState) return;
     if (webComposerCollapsedForKey === activeThreadKey) return;
@@ -6550,12 +7020,16 @@ import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
       scheduleComposerFocusStable();
     }
   };`,
+      "apps/web/src/components/ChatView.tsx",
     );
-    cv20Src = cv20Src.replace(
+    cv20Src = replaceOnce(
+      cv20Src,
       'className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"',
       'className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-32 [-webkit-app-region:no-drag]"',
+      "apps/web/src/components/ChatView.tsx",
     );
-    cv20Src = cv20Src.replace(
+    cv20Src = replaceOnce(
+      cv20Src,
       `              onTouchStartCapture={
                 !isElectron && !embedded
                   ? (event) => {
@@ -6661,8 +7135,10 @@ import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
                     }
                   : undefined
               }`,
+      "apps/web/src/components/ChatView.tsx",
     );
-    cv20Src = cv20Src.replace(
+    cv20Src = replaceOnce(
+      cv20Src,
       `                  contentInsetEndAdjustment={
                     isDraftHeroState
                       ? composerTimelineInset
@@ -6675,12 +7151,16 @@ import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
                         ? 56
                         : Math.max(composerTimelineInset, scrollToEndClearance) + 44
                   }`,
+      "apps/web/src/components/ChatView.tsx",
     );
-    cv20Src = cv20Src.replace(
+    cv20Src = replaceOnce(
+      cv20Src,
       '                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"',
       '                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 has-data-[capsule-open=true]:z-35 sm:pt-2"',
+      "apps/web/src/components/ChatView.tsx",
     );
-    cv20Src = cv20Src.replace(
+    cv20Src = replaceOnce(
+      cv20Src,
       `                      <StardustLiveExecutionCapsule
                         projection={serverProjection}
                         shell={activeThreadShell}
@@ -6692,6 +7172,7 @@ import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
                         isDraftHeroState={isDraftHeroState}
                         composerCollapsed={effectiveWebComposerCollapsed}
                       />`,
+      "apps/web/src/components/ChatView.tsx",
     );
     writeText(cv20Rel, cv20Src);
   }
@@ -6703,9 +7184,11 @@ import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
   const strRel = "apps/web/src/components/sidebar/SidebarThreadRow.tsx";
   let strSrc = readText(strRel);
   if (!strSrc.includes("const domRowId = props.rowSlotId ?? threadKey;")) {
-    strSrc = strSrc.replace(
+    strSrc = replaceOnce(
+      strSrc,
       "  onStartRename: (threadRef: ScopedThreadRef, title: string) => void;",
       "  onStartRename: (threadRef: ScopedThreadRef, title: string, rowSlotId?: string) => void;",
+      "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
     );
     strSrc = strSrc.replace(
       `  onContextMenu: (
@@ -6725,15 +7208,20 @@ import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
       "  isProjectScoped?: boolean | undefined;\n};",
       "  isProjectScoped?: boolean | undefined;\n  rowSlotId?: string | undefined;\n};",
     );
-    strSrc = strSrc.replace(
+    strSrc = replaceOnce(
+      strSrc,
       "  const threadKey = scopedThreadKey(threadRef);",
       "  const threadKey = scopedThreadKey(threadRef);\n  const domRowId = props.rowSlotId ?? threadKey;",
+      "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
     );
-    strSrc = strSrc.replace(
+    strSrc = replaceOnce(
+      strSrc,
       "  const hasUnsentDraft = useThreadHasUnsentDraft(threadRef) && !props.isRouteThread;",
       '  const hasUnsentDraft =\n    useThreadHasUnsentDraft(threadRef) &&\n    (!props.isRouteThread || Boolean(props.rowSlotId?.startsWith("slot:pending:")));',
+      "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
     );
-    strSrc = strSrc.replace(
+    strSrc = replaceOnce(
+      strSrc,
       "    onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));",
       `    onContextMenu(
       threadRef,
@@ -6742,13 +7230,15 @@ import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
       false,
       domRowId,
     );`,
+      "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
     );
     strSrc = strSrc.replaceAll(
       "onStartRename(threadRef, thread.title);",
       "onStartRename(threadRef, thread.title, domRowId);",
     );
     strSrc = strSrc.replaceAll("data-sidebar-row={threadKey}", "data-sidebar-row={domRowId}");
-    strSrc = strSrc.replace(
+    strSrc = replaceOnce(
+      strSrc,
       `  onContextMenu: (
     threadRef: ScopedThreadRef,
     position: { x: number; y: number },
@@ -6761,6 +7251,7 @@ import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
     fromSearch?: boolean,
     rowSlotId?: string,
   ) => void;\n  onFileDropThreads:`,
+      "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
     );
     writeText(strRel, strSrc);
   }
@@ -6771,7 +7262,8 @@ import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
   const sb20Rel = "apps/web/src/components/Sidebar.tsx";
   let sb20Src = readText(sb20Rel);
   if (!sb20Src.includes("function makeSidebarSlotId(")) {
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `  useHeldCompletedThreadsVersion,
   usePinnedSectionCollapsed,
   useStardustCategorySettings,`,
@@ -6780,8 +7272,10 @@ import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";`,
   usePinnedSectionCollapsed,
   useRecentSectionCollapsed,
   useStardustCategorySettings,`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       "const NO_DRAGGED_ORDER: readonly string[] = [];",
       `function makeSidebarSlotId(slotTag: string | undefined, threadKey: string): string {
   return slotTag ? \`slot:\${encodeURIComponent(slotTag)}:\${threadKey}\` : threadKey;
@@ -6792,12 +7286,16 @@ function stripSidebarSlotId(rawId: string): string {
 }
 
 const NO_DRAGGED_ORDER: readonly string[] = [];`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       "  readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;\n  readonly disableWorkingShelf?: boolean | undefined;",
       "  readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;\n  readonly boringFoldersOnly?: boolean | undefined;\n  readonly useSubfolderOrdering?: boolean | undefined;\n  readonly disableWorkingShelf?: boolean | undefined;",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `  const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) &&
     folderGroups === null &&
@@ -6806,12 +7304,16 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) &&
     !input.boringFoldersOnly &&
     !input.disableWorkingShelf;`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       "    holdUnreadInWorkingShelf: scopedProjectKeys === null,",
       "    holdUnreadInWorkingShelf: true,",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;`,
       `  const {
@@ -6822,12 +7324,16 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
     snoozedThreads,
     settledThreads,
   } = partition;`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       ": groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {",
       ": groupSidebarThreadsByProject(folderGroups, subfolderThreads, keepEmpty).map((folder) => {",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `  const orderedThreads = [
     ...(input.workingAtTop ? visibleWorkingThreads : EMPTY_THREADS),
     ...(input.hidePinnedRows ? EMPTY_THREADS : pinnedThreads),
@@ -6914,8 +7420,10 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
     threads,
     workingShelfEnabled,
     searchableThreads: uniqueSearchableThreads,`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `    orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(
       [
@@ -6930,12 +7438,16 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
     threadByKey: new Map(
       uniqueSearchableThreads.map((thread) => [threadShellKey(thread), thread] as const),
     ),`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       "  const working: EnvironmentThreadShell[] = [];",
       "  const working: EnvironmentThreadShell[] = [];\n  const subfolder: EnvironmentThreadShell[] = [];",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `  const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) =>
     workingShelfEnabled &&
     (manuallyMoved
@@ -6948,8 +7460,10 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
     (manuallyMoved
       ? isThreadWorking(thread)
       : inboxObservation.isWorking(thread) || isHeldUnreadCompletedInWorking(thread));`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `      (optimisticDrop.section === "pinned"
         ? pinned
         : optimisticDrop.section === "settled"
@@ -7013,8 +7527,10 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
         }
         subfolder.push(thread);
       }`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `  const sortedActive = sortActiveBySend
     ? sortWorkingThreadsBySend(active)
     : workingShelfEnabled
@@ -7030,35 +7546,47 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
     : workingShelfEnabled
       ? sortInboxThreadsByReturn(subfolder, inboxObservation.returnedAt)
       : sortThreadsForSidebar(subfolder);`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       "    workingThreads: sortWorkingThreadsBySend(working),",
       "    subfolderThreads: sortedSubfolder,\n    workingThreads: sortWorkingThreadsBySend(working),",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       "  const [renamingThreadRef, setRenamingThreadRef] = useState<ScopedThreadRef | null>(null);",
       "  const [renamingThreadRef, setRenamingThreadRef] = useState<ScopedThreadRef | null>(null);\n  const [renamingRowSlotId, setRenamingRowSlotId] = useState<string | null>(null);",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       "  if (renamingThreadRef !== null && !canOperateRenamingThread) setRenamingThreadRef(null);",
       `  if (renamingThreadRef !== null && !canOperateRenamingThread) {
     setRenamingThreadRef(null);
     setRenamingRowSlotId(null);
   }`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `  const stardustCatSettings = useStardustCategorySettings();
   const isPinnedSectionCollapsed = usePinnedSectionCollapsed();`,
       `  const stardustCatSettings = useStardustCategorySettings();
   const isPendingEditsCollapsed = usePendingEditsCollapsed();
   const isPinnedSectionCollapsed = usePinnedSectionCollapsed();
   const isRecentSectionCollapsed = useRecentSectionCollapsed();`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       "    activeThreads,\n    workingThreads,",
       "    activeThreads,\n    subfolderThreads,\n    workingThreads,",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `    keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
     workingAtTop: true,
@@ -7073,8 +7601,10 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
       !boringSidebarEnabled,
     workingAtTop: true,
     hidePinnedRows: !isSearchingThreads && isPinnedSectionCollapsed,`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `  const startThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
     if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
     setRenamingThreadRef(threadRef);
@@ -7095,16 +7625,22 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
     setRenamingThreadRef(null);
     setRenamingRowSlotId(null);
   };`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       "      const trimmed = title.trim();\n      setRenamingThreadRef(null);",
       "      const trimmed = title.trim();\n      setRenamingThreadRef(null);\n      setRenamingRowSlotId(null);",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       "    stardustCustomCatsDrag ||\n    (isAllProjectsSidebarMode && isPinnedSectionCollapsed);",
       "    stardustCustomCatsDrag ||\n    (!isSearchingThreads && isPinnedSectionCollapsed);",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `  const handleThreadDragStart = (event: DragStartEvent) => {
     const activeKey = String(event.active.id);
     contextDragKeyRef.current = activeKey;
@@ -7127,12 +7663,16 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
     const activeSection = sectionByThreadKey.get(activeKey);
     if (activeSection === undefined) return;
     listMotionRef.current?.suspend();`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       "  const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {\n    const rowsOf = (",
       "  const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {\n    const pinnedKeySet = new Set(pinnedKeys);\n    const rowsOf = (",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `    if (workingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
       items.push(...rowsOf(visibleWorkingThreads, "working"));
@@ -7150,8 +7690,10 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
         }),
       );
     }`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `  const shelfExpansionKey = [workingShelfExpanded, snoozedShelfExpanded, settledShelfExpanded].join(
     ":",
   );`,
@@ -7163,8 +7705,10 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
     isRecentSectionCollapsed,
     isPinnedSectionCollapsed,
   ].join(":");`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `  const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
       ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
@@ -7179,8 +7723,10 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
       : null;
     setDragState((current) =>
       current === null || current.activeKey !== rawActiveId`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `  const handleThreadDragEnd = (event: DragEndEvent) => {
     if (disableListReorderDrag) return;
     const activeKey = String(event.active.id);`,
@@ -7189,8 +7735,10 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
     const rawActiveId = String(event.active.id);
     if (rawActiveId.startsWith("slot:")) return;
     const activeKey = rawActiveId;`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `      source: ContextMenuSource,
       fromSearch = false,
     ) => {`,
@@ -7198,18 +7746,24 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
       fromSearch = false,
       rowSlotId?: string,
     ) => {`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `          case "rename":
             startThreadRename(threadRef, thread.title);`,
       `          case "rename":
             startThreadRename(threadRef, thread.title, rowSlotId);`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       "contextDragKeyRef.current = String(event.active.id);",
       "contextDragKeyRef.current = stripSidebarSlotId(String(event.active.id));",
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `                  {(() => {
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
@@ -7431,14 +7985,18 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
                               ? (jumpLabelByKey.get(threadKey) ?? null)
                               : null
                           }`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `                          isRenaming={renamingThreadKey === threadKey}
                           renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}`,
       `                          isRenaming={isThisRowRenaming}
                           renamingTitle={isThisRowRenaming ? renamingTitle : ""}`,
+      "apps/web/src/components/Sidebar.tsx",
     );
-    sb20Src = sb20Src.replace(
+    sb20Src = replaceOnce(
+      sb20Src,
       `                    const from = isContextDrag ? null : (dragState?.activeSection ?? null);
                     const isAllProjectsWorkbench = projectScopeKeys.length === 0 && !isSearchingThreads;
                     const stardustCustomCatsActive =
@@ -7448,6 +8006,7 @@ const NO_DRAGGED_ORDER: readonly string[] = [];`,
                       projectFolders === null;
                     const items: ReactNode[] = [`,
       `                    const items: ReactNode[] = [`,
+      "apps/web/src/components/Sidebar.tsx",
     );
     sb20Src = replaceExact(
       sb20Src,
@@ -9487,24 +10046,24 @@ import { useShallow } from "zustand/react/shallow";`,
     );
     sb22Src = replaceExact(
       sb22Src,
-      `                          onThreadClick={handleThreadClick}
+      `                          onThreadClick={handleThreadClickStable}
                           onThreadActivate={navigateToThread}`,
-      `                          onThreadClick={handleThreadClick}
-                          onThreadActivate={handleThreadActivate}`,
+      `                          onThreadClick={handleThreadClickStable}
+                          onThreadActivate={handleThreadActivateStable}`,
       sb22Rel,
     );
     writeText(sb22Rel, sb22Src);
   }
   assertIncludes(sb22Src, "suppressCollapsedLowerPeek", sb22Rel);
   assertIncludes(sb22Src, "routeReveal.suppressScrollForKey = listedNavKey;", sb22Rel);
-  assertIncludes(sb22Src, "onThreadActivate={handleThreadActivate}", sb22Rel);
+  assertIncludes(sb22Src, "onThreadActivate={handleThreadActivate", sb22Rel);
 }
 
-// ===========================================================================
+// ---------------------------------------------------------------------------
 // 23. Mobile web anti-auto-keyboard: never raise soft keyboard on page/thread
 //     open, sidebar close, focus recovery, or picker actions until the user
 //     explicitly taps the composer input box.
-// ===========================================================================
+// ---------------------------------------------------------------------------
 copyAsset("mobileAutoFocus.ts", "apps/web/src/lib/mobileAutoFocus.ts");
 
 // 23a. apps/web/src/components/ChatView.tsx
@@ -10319,8 +10878,7 @@ function mergeLiveThinkingConfig(
       ap24Src,
       `  /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
-  readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
-}`,
+  readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;`,
       `  /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
@@ -10328,8 +10886,7 @@ function mergeLiveThinkingConfig(
   readonly rememberedThinkingLevels?: ReadonlyMap<string, ObservedAntigravityThinkingLevel>;
   readonly rememberThinkingLevels?: (
     levels: ReadonlyMap<string, ObservedAntigravityThinkingLevel>,
-  ) => Effect.Effect<void>;
-}`,
+  ) => Effect.Effect<void>;`,
       ap24Rel,
     );
     ap24Src = replaceExact(
@@ -10398,10 +10955,16 @@ function mergeLiveThinkingConfig(
     );
     ap24Src = replaceExact(
       ap24Src,
+      `    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);`,
       `    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-  });
-
-  const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
+    if (levelsChanged) {
+      yield* persistThinkingLevels();
+    }`,
+      ap24Rel,
+    );
+    ap24Src = replaceExact(
+      ap24Src,
+      `  const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
     update?: { readonly fromCatalogProbe?: boolean },
   ) {
@@ -10419,13 +10982,7 @@ function mergeLiveThinkingConfig(
       return Option.some({ ...state, draft: { ...state.draft, models } });
     });
   });`,
-      `    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-    if (levelsChanged) {
-      yield* persistThinkingLevels();
-    }
-  });
-
-  const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
+      `  const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
     update?: { readonly fromCatalogProbe?: boolean },
   ) {
@@ -10479,9 +11036,9 @@ function mergeLiveThinkingConfig(
   if (!ad24Src.includes("t3-thinking-levels.json")) {
     ad24Src = replaceExact(
       ad24Src,
-      `import { makeAntigravityProvider } from "../AntigravityProvider.ts";`,
-      `import {
-  makeAntigravityProvider,
+      `  makeAntigravityProvider,
+} from "../AntigravityProvider.ts";`,
+      `  makeAntigravityProvider,
   type ObservedAntigravityThinkingLevel,
 } from "../AntigravityProvider.ts";`,
       ad24Rel,

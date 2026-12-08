@@ -34,7 +34,10 @@ import {
   unlockNotificationAudio,
 } from "../threadNotifications";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
-import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.logic";
+import {
+  resolveThreadListStatus,
+  type ThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
@@ -47,7 +50,7 @@ interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
-  readonly status: SidebarThreadStatus;
+  readonly status: ThreadListStatus;
 }
 
 type ToastId = ReturnType<typeof toastManager.add>;
@@ -69,18 +72,27 @@ export function startThreadNotifications(
 ): () => void {
   const pending = new Map<
     string,
-    { environmentId: EnvironmentId; threadId: ThreadId; notification: Notification }
+    {
+      environmentId: EnvironmentId;
+      threadId: ThreadId;
+      notification: Notification;
+      visitedAtMs: number;
+    }
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
   // Pin live Notification instances so V8 GC never drops click listeners before user clicks Windows toast.
   const liveNotifications = new Set<Notification>();
+  let notificationSequence = 0;
 
+  const visitedAtMs = (thread: EnvironmentThreadShell) =>
+    thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
   const trackNotification = (
     environmentId: EnvironmentId,
-    threadId: ThreadId,
+    thread: EnvironmentThreadShell,
     notification: Notification,
   ) => {
-    const prev = pending.get(notification.tag);
+    const tag = threadNotificationTag(environmentId, thread.id);
+    const prev = pending.get(tag);
     if (prev && prev.notification !== notification) {
       liveNotifications.delete(prev.notification);
       prev.notification.close();
@@ -91,7 +103,22 @@ export function startThreadNotifications(
     };
     notification.addEventListener("close", release, { once: true });
     notification.addEventListener("error", release, { once: true });
-    pending.set(notification.tag, { environmentId, threadId, notification });
+    pending.set(tag, {
+      environmentId,
+      threadId: thread.id,
+      notification,
+      visitedAtMs: visitedAtMs(thread),
+    });
+    setNotificationBadge(pending.size);
+  };
+  // Visits are only recorded while a window is focused, so a later visit means another client read it.
+  const closeVisitedPending = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
+    const tag = threadNotificationTag(environmentId, thread.id);
+    const entry = pending.get(tag);
+    if (entry === undefined || !(visitedAtMs(thread) > entry.visitedAtMs)) return;
+    liveNotifications.delete(entry.notification);
+    entry.notification.close();
+    pending.delete(tag);
     setNotificationBadge(pending.size);
   };
   // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
@@ -146,13 +173,18 @@ export function startThreadNotifications(
     const count = pending.size;
     for (const [tag, entry] of pending) {
       if (!shouldClose(threadKey(entry))) continue;
+      liveNotifications.delete(entry.notification);
       entry.notification.close();
       pending.delete(tag);
     }
     if (count !== pending.size) setNotificationBadge(pending.size);
   };
   const clearPending = () => {
-    for (const { notification } of pending.values()) notification.close();
+    for (const { notification } of pending.values()) {
+      liveNotifications.delete(notification);
+      notification.close();
+    }
+    liveNotifications.clear();
     pending.clear();
     setNotificationBadge(0);
   };
@@ -236,19 +268,23 @@ export function startThreadNotifications(
       Notification.permission !== "granted"
     )
       return;
+    const windows = isWindowsPlatform(navigator.platform);
+    const tag = threadNotificationTag(environmentId, thread.id);
     try {
       const notification = new Notification(title, {
         body: thread.title,
-        tag: threadNotificationTag(environmentId, thread.id),
+        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
+        // trackNotification closes the thread's previous one instead.
+        tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center; keep all actionable alerts interactive.
-        requireInteraction: isWindowsPlatform(navigator.platform),
+        requireInteraction: windows,
       });
-      trackNotification(environmentId, thread.id, notification);
+      trackNotification(environmentId, thread, notification);
       notification.addEventListener("click", () => {
         liveNotifications.delete(notification);
-        if (pending.get(notification.tag)?.notification === notification) {
-          pending.delete(notification.tag);
+        if (pending.get(tag)?.notification === notification) {
+          pending.delete(tag);
           setNotificationBadge(pending.size);
         }
         void window.desktopBridge?.revealWindow().catch(() => undefined);
@@ -301,7 +337,7 @@ export function startThreadNotifications(
         continue;
       }
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
-      let status = resolveSidebarThreadStatus(thread);
+      let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       const needsAttention =
         status === "input" ||
@@ -334,6 +370,7 @@ export function startThreadNotifications(
       };
       next.set(thread.id, state);
       changed.push([prior, state]);
+      closeVisitedPending(environmentId, thread);
     }
     entry.reconnecting = false;
     entry.previous = next;
@@ -417,6 +454,7 @@ export function startThreadNotifications(
     const count = pending.size;
     for (const [tag, entry] of pending) {
       if (activeIds.has(entry.environmentId)) continue;
+      liveNotifications.delete(entry.notification);
       entry.notification.close();
       pending.delete(tag);
     }
