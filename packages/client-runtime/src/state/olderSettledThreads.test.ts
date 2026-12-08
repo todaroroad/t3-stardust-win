@@ -60,6 +60,7 @@ const row = (
     readonly settledDay?: number;
     readonly createdDay?: number;
     readonly subagent?: boolean;
+    readonly workflowStep?: boolean;
   },
 ) =>
   ({
@@ -69,6 +70,7 @@ const row = (
       parentThreadId: input.subagent === true ? ThreadId.make("parent") : null,
       relationshipToParent: input.subagent === true ? "subagent" : null,
       rootThreadId: ThreadId.make(id),
+      ...(input.workflowStep === true ? { workflowStep: true } : {}),
     },
     settledOverride: input.settledDay === undefined ? null : "settled",
     settledAt: input.settledDay === undefined ? null : DateTime.makeUnsafe(input.settledDay * DAY),
@@ -204,6 +206,68 @@ it("counts older threads the client does not hold, once", () => {
       ],
     }),
   ).toBe(18);
+  // Once a live scope reaches a short page (`reads.length > 0 && frontier === null`), no unloaded
+  // rows remain on the server even if `counts` lags a deletion or unpatched server row.
+  const envB = EnvironmentId.make("env-b");
+  expect(
+    unloadedOlderSettledCount({
+      olderSettled: (id) =>
+        id === environmentId
+          ? { ...older, counts: new Map([[project, 5]]) }
+          : { ...older, counts: new Map([[project, 2]]) },
+      pages: (id) =>
+        id === environmentId
+          ? {
+              reads: [{ snapshotSequence: 3, threads: [] }],
+              frontier: null,
+              status: "ready",
+            }
+          : {
+              reads: [],
+              frontier: null,
+              status: "ready",
+            },
+      scopes: [
+        { environmentId, projectIds: [project] },
+        { environmentId: envB, projectIds: [project] },
+      ],
+      threads: [],
+    }),
+  ).toBe(2);
+  // Per-scope clamping: an extra local older row in env-a before count refresh must not cancel env-b's count.
+  expect(
+    unloadedOlderSettledCount({
+      olderSettled: (id) =>
+        id === environmentId
+          ? { ...older, counts: new Map([[project, 1]]) }
+          : { ...older, counts: new Map([[project, 2]]) },
+      scopes: [
+        { environmentId, projectIds: [project] },
+        { environmentId: envB, projectIds: [project] },
+      ],
+      threads: [
+        { source: row("a-old-1", { settledDay: 10 }), environmentId },
+        { source: row("a-old-2", { settledDay: 11 }), environmentId },
+      ],
+    }),
+  ).toBe(2);
+  // Loaded `workflowStep: true` older rows are counted by the server's Migration 98 index and
+  // `listOlderSettledThreads`, so they must be subtracted once loaded even though thread lists hide them.
+  expect(
+    unloadedOlderSettledCount({
+      olderSettled: () => ({ ...older, counts: new Map([[project, 8]]) }),
+      scopes: [{ environmentId, projectIds: [project] }],
+      threads: [
+        { source: row("wf-run-1", { settledDay: 12 }), environmentId },
+        { source: row("wf-run-2", { settledDay: 13 }), environmentId },
+        { source: row("wf-run-3", { settledDay: 13 }), environmentId },
+        ...Array.from({ length: 5 }, (_, idx) => ({
+          source: row(`wf-step-${idx}`, { settledDay: 12, workflowStep: true }),
+          environmentId,
+        })),
+      ],
+    }),
+  ).toBe(0);
 });
 
 describe("wantedOlderSettledPages", () => {

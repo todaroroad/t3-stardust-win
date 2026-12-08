@@ -155,11 +155,30 @@ export function isListedSettledThread(
 }
 
 /**
+ * Matches every settled row the server's active-shell covering index (Migration 98) and
+ * `listOlderSettledThreads` count in `olderSettled.counts`: `isOlderSettledThreadShell` plus
+ * `workflowStep: true` threads (which have `relationshipToParent: null` and `sideChat !== true` in
+ * SQLite's covering index, even though display lists hide them via `isListedThreadLineage`).
+ */
+function isServerCountedOlderSettledRow(row: OlderSettledRow, beforeMs: number): boolean {
+  return (
+    isOlderSettledThreadShell(row, beforeMs) ||
+    (row.lineage.relationshipToParent !== "subagent" &&
+      row.lineage.sideChat !== true &&
+      row.lineage.workflowStep === true &&
+      row.settledOverride === "settled" &&
+      row.settledAt !== null &&
+      DateTime.toEpochMillis(row.settledAt) < beforeMs)
+  );
+}
+
+/**
  * Older settled threads in scope that this client does not hold: the server's counts minus the
  * older rows it has. Add it to the local rows for the Settled label or a project's thread count.
  */
 export function unloadedOlderSettledCount(input: {
   readonly olderSettled: (environmentId: EnvironmentId) => OlderSettled | null;
+  readonly pages?: (environmentId: EnvironmentId) => OlderSettledPages | undefined;
   readonly scopes: ReadonlyArray<OlderSettledScope>;
   /** Every row the client holds in scope, in any section. */
   readonly threads: ReadonlyArray<{
@@ -171,22 +190,29 @@ export function unloadedOlderSettledCount(input: {
   for (const scope of input.scopes) {
     const older = input.olderSettled(scope.environmentId);
     if (older === null) continue;
+    const pages = input.pages?.(scope.environmentId);
+    // Once a live scope has paged to a short page, every older settled row in scope is loaded.
+    if (pages !== undefined && pages.reads.length > 0 && pages.frontier === null) {
+      continue;
+    }
+    let scopeUnloaded = 0;
     if (scope.projectIds === null) {
-      for (const count of older.counts.values()) unloaded += count;
+      for (const count of older.counts.values()) scopeUnloaded += count;
     } else {
-      for (const projectId of scope.projectIds) unloaded += older.counts.get(projectId) ?? 0;
+      for (const projectId of scope.projectIds) scopeUnloaded += older.counts.get(projectId) ?? 0;
     }
     for (const thread of input.threads) {
       if (
         thread.environmentId === scope.environmentId &&
         (scope.projectIds === null || scope.projectIds.includes(thread.source.projectId)) &&
-        isOlderSettledThreadShell(thread.source, older.beforeMs)
+        isServerCountedOlderSettledRow(thread.source, older.beforeMs)
       ) {
-        unloaded -= 1;
+        scopeUnloaded -= 1;
       }
     }
+    unloaded += Math.max(0, scopeUnloaded);
   }
-  return Math.max(0, unloaded);
+  return unloaded;
 }
 
 /**

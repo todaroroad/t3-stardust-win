@@ -25,6 +25,7 @@ const TARGET_FILES = [
   "packages/shared/src/otelEnvironment.ts",
   "packages/shared/src/usageLimits.ts",
   "packages/ssh/src/tunnel.ts",
+  "packages/client-runtime/src/state/olderSettledThreads.ts",
   "packages/client-runtime/src/state/server.ts",
   "apps/server/src/cloud/selfUpdate.ts",
   "apps/server/src/environment/ServerEnvironment.ts",
@@ -62,7 +63,9 @@ const TARGET_FILES = [
   "apps/web/src/components/sidebar/SidebarDraftBlock.tsx",
   "apps/web/src/components/sidebar/useUpdateEverything.ts",
   "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
+  "apps/web/src/components/Sidebar.logic.ts",
   "apps/web/src/components/Sidebar.tsx",
+  "apps/web/src/state/olderSettledShelf.ts",
   "apps/web/src/components/threadActionMenu.logic.ts",
   "apps/web/src/components/CommandPaletteThreadActions.tsx",
   "apps/web/src/contextMenuFallback.ts",
@@ -640,6 +643,14 @@ function checkUndeclaredIdentifiers(rel, jsCode, errors) {
   // Pass 2: Check every value reference identifier!
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
+    // Re-export `export { a, b as c } from "pkg"` references exports of "pkg", not local bindings.
+    if (t.val === "export" && tokens[i + 1]?.val === "{") {
+      const afterBrace = skipBalanced(tokens, i + 1);
+      if (tokens[afterBrace]?.val === "from") {
+        i = afterBrace;
+        continue;
+      }
+    }
     if (t.type !== "id") continue;
     const prev = tokens[i - 1];
     const next = tokens[i + 1];

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   isListedSettledThread,
@@ -9,12 +10,37 @@ import {
   type OlderSettledScope,
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { olderSettledThreads, threadFamilies } from "./threads";
+import { environmentThreadShells, olderSettledThreads, threadFamilies } from "./threads";
 
 const NO_PAGES: ReadonlyMap<EnvironmentId, number> = new Map();
+const EMPTY_HIDDEN_OLDER_ROWS: ReadonlyArray<{
+  readonly environmentId: EnvironmentId;
+  readonly source: EnvironmentThreadShell["source"];
+}> = [];
+
+const hiddenActiveSettledRowsAtom = Atom.make((get) => {
+  if (!get(environmentThreadShells.anyEnvironmentHidingAtom)) return EMPTY_HIDDEN_OLDER_ROWS;
+  const hidden = get(environmentThreadShells.hiddenThreadKeysAtom);
+  if (hidden.size === 0) return EMPTY_HIDDEN_OLDER_ROWS;
+  const rows: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly source: EnvironmentThreadShell["source"];
+  }> = [];
+  for (const key of hidden) {
+    const ref = parseThreadKey(key);
+    const source = get(environmentThreadShells.environmentThreadIndexAtom(ref.environmentId)).get(
+      ref.threadId,
+    );
+    if (source !== undefined && source.archivedAt === null && source.settledOverride === "settled") {
+      rows.push({ environmentId: ref.environmentId, source });
+    }
+  }
+  return rows.length === 0 ? EMPTY_HIDDEN_OLDER_ROWS : rows;
+}).pipe(Atom.withLabel("older-settled-hidden-active-rows"));
 
 /**
  * The Settled shelf for one scope when shells leave older settled threads out: which rows it may
@@ -38,6 +64,7 @@ export function useOlderSettledShelf(input: {
   }));
   const shelfKey = JSON.stringify(shelfScopes);
   const shelf = useAtomValue(olderSettledThreads.shelfAtom(shelfScopes));
+  const hiddenSettledRows = useAtomValue(hiddenActiveSettledRowsAtom);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the requested older settled pages into the thread family registry while shown
   useEffect(() => {
     const releases = (JSON.parse(shelfKey) as typeof shelfScopes).flatMap(({ scope, pages }) =>
@@ -59,6 +86,23 @@ export function useOlderSettledShelf(input: {
 
   const olderOf = (environmentId: EnvironmentId) => shelf.get(environmentId)?.older ?? null;
   const pagesOf = (environmentId: EnvironmentId) => shelf.get(environmentId)?.pages;
+  const withHiddenRows = (
+    threads: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly source: EnvironmentThreadShell["source"];
+    }>,
+  ) => {
+    if (hiddenSettledRows.length === 0) return threads;
+    const seen = new Set(
+      threads.map((thread) =>
+        threadKey({ environmentId: thread.environmentId, threadId: thread.source.id }),
+      ),
+    );
+    const extras = hiddenSettledRows.filter(
+      (row) => !seen.has(threadKey({ environmentId: row.environmentId, threadId: row.source.id })),
+    );
+    return extras.length === 0 ? threads : [...threads, ...extras];
+  };
   const frontier = settledShelfFrontier([...shelf.values()]);
   const loaded = shelfScopes.filter(({ pages }) => pages > 0);
   return {
@@ -68,8 +112,31 @@ export function useOlderSettledShelf(input: {
     grow: (next: ReadonlyMap<EnvironmentId, number>) => setRequested({ scopeKey, pages: next }),
     isListed: (thread: EnvironmentThreadShell) => isListedSettledThread(thread.source, frontier),
     /** Older settled threads in scope that are not local; add it to the local Settled rows. */
-    unloadedCount: (threads: ReadonlyArray<EnvironmentThreadShell>) =>
-      unloadedOlderSettledCount({ olderSettled: olderOf, scopes, threads }),
+    unloadedCount: (
+      threads: ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly source: EnvironmentThreadShell["source"];
+      }>,
+    ) =>
+      unloadedOlderSettledCount({
+        olderSettled: olderOf,
+        pages: pagesOf,
+        scopes,
+        threads: withHiddenRows(threads),
+      }),
+    /** Unloaded older settled threads in scopes that can currently load more pages. */
+    loadableUnloadedCount: (
+      threads: ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly source: EnvironmentThreadShell["source"];
+      }>,
+    ) =>
+      unloadedOlderSettledCount({
+        olderSettled: olderOf,
+        pages: pagesOf,
+        scopes: scopes.filter((scope) => pagesOf(scope.environmentId)?.frontier != null),
+        threads: withHiddenRows(threads),
+      }),
     loading: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "pending"),
     failed: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "failed"),
     retry: () => {

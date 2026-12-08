@@ -10880,6 +10880,425 @@ const needsAntigravityModelCapabilitiesProbe = (provider: ServerProvider): boole
   assertIncludes(pr24Src, "enqueueAntigravityModelProbes", pr24Rel);
 }
 
+// ---------------------------------------------------------------------------
+// 25. Settled Shelf Pagination ("Show N more") Unloaded-Count & Workflow-Step Fix
+// ---------------------------------------------------------------------------
+{
+  // 25a. packages/client-runtime/src/state/olderSettledThreads.ts
+  const ost25Rel = "packages/client-runtime/src/state/olderSettledThreads.ts";
+  let ost25Src = readText(ost25Rel);
+  if (!ost25Src.includes("isServerCountedOlderSettledRow")) {
+    ost25Src = replaceExact(
+      ost25Src,
+      `/**
+ * Older settled threads in scope that this client does not hold: the server's counts minus the
+ * older rows it has. Add it to the local rows for the Settled label or a project's thread count.
+ */
+export function unloadedOlderSettledCount(input: {
+  readonly olderSettled: (environmentId: EnvironmentId) => OlderSettled | null;
+  readonly scopes: ReadonlyArray<OlderSettledScope>;
+  /** Every row the client holds in scope, in any section. */
+  readonly threads: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly source: OlderSettledRow;
+  }>;
+}): number {
+  let unloaded = 0;
+  for (const scope of input.scopes) {
+    const older = input.olderSettled(scope.environmentId);
+    if (older === null) continue;
+    if (scope.projectIds === null) {
+      for (const count of older.counts.values()) unloaded += count;
+    } else {
+      for (const projectId of scope.projectIds) unloaded += older.counts.get(projectId) ?? 0;
+    }
+    for (const thread of input.threads) {
+      if (
+        thread.environmentId === scope.environmentId &&
+        (scope.projectIds === null || scope.projectIds.includes(thread.source.projectId)) &&
+        isOlderSettledThreadShell(thread.source, older.beforeMs)
+      ) {
+        unloaded -= 1;
+      }
+    }
+  }
+  return Math.max(0, unloaded);
+}`,
+      `/**
+ * Matches every settled row the server's active-shell covering index (Migration 98) and
+ * \`listOlderSettledThreads\` count in \`olderSettled.counts\`: \`isOlderSettledThreadShell\` plus
+ * \`workflowStep: true\` threads (which have \`relationshipToParent: null\` and \`sideChat !== true\` in
+ * SQLite's covering index, even though display lists hide them via \`isListedThreadLineage\`).
+ */
+function isServerCountedOlderSettledRow(row: OlderSettledRow, beforeMs: number): boolean {
+  return (
+    isOlderSettledThreadShell(row, beforeMs) ||
+    (row.lineage.relationshipToParent !== "subagent" &&
+      row.lineage.sideChat !== true &&
+      row.lineage.workflowStep === true &&
+      row.settledOverride === "settled" &&
+      row.settledAt !== null &&
+      DateTime.toEpochMillis(row.settledAt) < beforeMs)
+  );
+}
+
+/**
+ * Older settled threads in scope that this client does not hold: the server's counts minus the
+ * older rows it has. Add it to the local rows for the Settled label or a project's thread count.
+ */
+export function unloadedOlderSettledCount(input: {
+  readonly olderSettled: (environmentId: EnvironmentId) => OlderSettled | null;
+  readonly pages?: (environmentId: EnvironmentId) => OlderSettledPages | undefined;
+  readonly scopes: ReadonlyArray<OlderSettledScope>;
+  /** Every row the client holds in scope, in any section. */
+  readonly threads: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly source: OlderSettledRow;
+  }>;
+}): number {
+  let unloaded = 0;
+  for (const scope of input.scopes) {
+    const older = input.olderSettled(scope.environmentId);
+    if (older === null) continue;
+    const pages = input.pages?.(scope.environmentId);
+    // Once a live scope has paged to a short page, every older settled row in scope is loaded.
+    if (pages !== undefined && pages.reads.length > 0 && pages.frontier === null) {
+      continue;
+    }
+    let scopeUnloaded = 0;
+    if (scope.projectIds === null) {
+      for (const count of older.counts.values()) scopeUnloaded += count;
+    } else {
+      for (const projectId of scope.projectIds) scopeUnloaded += older.counts.get(projectId) ?? 0;
+    }
+    for (const thread of input.threads) {
+      if (
+        thread.environmentId === scope.environmentId &&
+        (scope.projectIds === null || scope.projectIds.includes(thread.source.projectId)) &&
+        isServerCountedOlderSettledRow(thread.source, older.beforeMs)
+      ) {
+        scopeUnloaded -= 1;
+      }
+    }
+    unloaded += Math.max(0, scopeUnloaded);
+  }
+  return unloaded;
+}`,
+      ost25Rel,
+    );
+    writeText(ost25Rel, ost25Src);
+  }
+  assertIncludes(ost25Src, "isServerCountedOlderSettledRow", ost25Rel);
+
+  // 25b. apps/web/src/state/olderSettledShelf.ts
+  const oss25Rel = "apps/web/src/state/olderSettledShelf.ts";
+  let oss25Src = readText(oss25Rel);
+  if (!oss25Src.includes("loadableUnloadedCount")) {
+    oss25Src = replaceExact(
+      oss25Src,
+      `import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  isListedSettledThread,
+  settledShelfFrontier,
+  sortOlderSettledScopes,
+  unloadedOlderSettledCount,
+  wantedOlderSettledPages,
+  type OlderSettledScope,
+} from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { useEffect, useState } from "react";
+
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { olderSettledThreads, threadFamilies } from "./threads";
+
+const NO_PAGES: ReadonlyMap<EnvironmentId, number> = new Map();`,
+      `import { useAtomValue } from "@effect/atom-react";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  isListedSettledThread,
+  settledShelfFrontier,
+  sortOlderSettledScopes,
+  unloadedOlderSettledCount,
+  wantedOlderSettledPages,
+  type OlderSettledScope,
+} from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
+import { useEffect, useState } from "react";
+
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentThreadShells, olderSettledThreads, threadFamilies } from "./threads";
+
+const NO_PAGES: ReadonlyMap<EnvironmentId, number> = new Map();
+const EMPTY_HIDDEN_OLDER_ROWS: ReadonlyArray<{
+  readonly environmentId: EnvironmentId;
+  readonly source: EnvironmentThreadShell["source"];
+}> = [];
+
+const hiddenActiveSettledRowsAtom = Atom.make((get) => {
+  if (!get(environmentThreadShells.anyEnvironmentHidingAtom)) return EMPTY_HIDDEN_OLDER_ROWS;
+  const hidden = get(environmentThreadShells.hiddenThreadKeysAtom);
+  if (hidden.size === 0) return EMPTY_HIDDEN_OLDER_ROWS;
+  const rows: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly source: EnvironmentThreadShell["source"];
+  }> = [];
+  for (const key of hidden) {
+    const ref = parseThreadKey(key);
+    const source = get(environmentThreadShells.environmentThreadIndexAtom(ref.environmentId)).get(
+      ref.threadId,
+    );
+    if (source !== undefined && source.archivedAt === null && source.settledOverride === "settled") {
+      rows.push({ environmentId: ref.environmentId, source });
+    }
+  }
+  return rows.length === 0 ? EMPTY_HIDDEN_OLDER_ROWS : rows;
+}).pipe(Atom.withLabel("older-settled-hidden-active-rows"));`,
+      oss25Rel,
+    );
+    oss25Src = replaceExact(
+      oss25Src,
+      `  const shelfKey = JSON.stringify(shelfScopes);
+  const shelf = useAtomValue(olderSettledThreads.shelfAtom(shelfScopes));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the requested older settled pages into the thread family registry while shown`,
+      `  const shelfKey = JSON.stringify(shelfScopes);
+  const shelf = useAtomValue(olderSettledThreads.shelfAtom(shelfScopes));
+  const hiddenSettledRows = useAtomValue(hiddenActiveSettledRowsAtom);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the requested older settled pages into the thread family registry while shown`,
+      oss25Rel,
+    );
+    oss25Src = replaceExact(
+      oss25Src,
+      `  const olderOf = (environmentId: EnvironmentId) => shelf.get(environmentId)?.older ?? null;
+  const pagesOf = (environmentId: EnvironmentId) => shelf.get(environmentId)?.pages;
+  const frontier = settledShelfFrontier([...shelf.values()]);
+  const loaded = shelfScopes.filter(({ pages }) => pages > 0);
+  return {
+    environments: shelf,
+    visibleCount: input.expanded ? input.visibleCount : 0,
+    pages,
+    grow: (next: ReadonlyMap<EnvironmentId, number>) => setRequested({ scopeKey, pages: next }),
+    isListed: (thread: EnvironmentThreadShell) => isListedSettledThread(thread.source, frontier),
+    /** Older settled threads in scope that are not local; add it to the local Settled rows. */
+    unloadedCount: (threads: ReadonlyArray<EnvironmentThreadShell>) =>
+      unloadedOlderSettledCount({ olderSettled: olderOf, scopes, threads }),
+    loading: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "pending"),`,
+      `  const olderOf = (environmentId: EnvironmentId) => shelf.get(environmentId)?.older ?? null;
+  const pagesOf = (environmentId: EnvironmentId) => shelf.get(environmentId)?.pages;
+  const withHiddenRows = (
+    threads: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly source: EnvironmentThreadShell["source"];
+    }>,
+  ) => {
+    if (hiddenSettledRows.length === 0) return threads;
+    const seen = new Set(
+      threads.map((thread) =>
+        threadKey({ environmentId: thread.environmentId, threadId: thread.source.id }),
+      ),
+    );
+    const extras = hiddenSettledRows.filter(
+      (row) => !seen.has(threadKey({ environmentId: row.environmentId, threadId: row.source.id })),
+    );
+    return extras.length === 0 ? threads : [...threads, ...extras];
+  };
+  const frontier = settledShelfFrontier([...shelf.values()]);
+  const loaded = shelfScopes.filter(({ pages }) => pages > 0);
+  return {
+    environments: shelf,
+    visibleCount: input.expanded ? input.visibleCount : 0,
+    pages,
+    grow: (next: ReadonlyMap<EnvironmentId, number>) => setRequested({ scopeKey, pages: next }),
+    isListed: (thread: EnvironmentThreadShell) => isListedSettledThread(thread.source, frontier),
+    /** Older settled threads in scope that are not local; add it to the local Settled rows. */
+    unloadedCount: (
+      threads: ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly source: EnvironmentThreadShell["source"];
+      }>,
+    ) =>
+      unloadedOlderSettledCount({
+        olderSettled: olderOf,
+        pages: pagesOf,
+        scopes,
+        threads: withHiddenRows(threads),
+      }),
+    /** Unloaded older settled threads in scopes that can currently load more pages. */
+    loadableUnloadedCount: (
+      threads: ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly source: EnvironmentThreadShell["source"];
+      }>,
+    ) =>
+      unloadedOlderSettledCount({
+        olderSettled: olderOf,
+        pages: pagesOf,
+        scopes: scopes.filter((scope) => pagesOf(scope.environmentId)?.frontier != null),
+        threads: withHiddenRows(threads),
+      }),
+    loading: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "pending"),`,
+      oss25Rel,
+    );
+    writeText(oss25Rel, oss25Src);
+  }
+  assertIncludes(oss25Src, "loadableUnloadedCount", oss25Rel);
+
+  // 25c. apps/web/src/components/Sidebar.logic.ts
+  const sbl25Rel = "apps/web/src/components/Sidebar.logic.ts";
+  let sbl25Src = readText(sbl25Rel);
+  if (!sbl25Src.includes("export function resolveSidebarSettledShelfCounts")) {
+    sbl25Src = replaceExact(
+      sbl25Src,
+      `      (scopedProjectKeys === null ||
+        scopedProjectKeys.has(\`\${thread.environmentId}:\${thread.projectId}\`)),
+  );
+}`,
+      `      (scopedProjectKeys === null ||
+        scopedProjectKeys.has(\`\${thread.environmentId}:\${thread.projectId}\`)),
+  );
+}
+
+/**
+ * Computes the Settled shelf's total count and revealable \`Show N more\` count.
+ *
+ * \`allThreads\` must include every non-archived shell the client holds (including
+ * \`delegatedUnderParent\` rows hidden under a listed parent), so older delegated tasks already
+ * loaded on the client are subtracted from the server's \`older.counts\` instead of leaving a dead
+ * \`Show N more\` button after all pages have finished loading.
+ */
+export function resolveSidebarSettledShelfCounts<
+  TThread extends { readonly archivedAt: string | null },
+>(input: {
+  readonly allThreads: readonly TThread[];
+  readonly settledThreadsCount: number;
+  readonly visibleSettledThreadsCount: number;
+  readonly unloadedCount: (threads: readonly TThread[]) => number;
+  readonly loadableUnloadedCount?: ((threads: readonly TThread[]) => number) | undefined;
+}): {
+  readonly settledCount: number;
+  readonly hiddenSettledCount: number;
+} {
+  const activeThreads = input.allThreads.filter((thread) => thread.archivedAt === null);
+  const totalUnloaded = input.unloadedCount(activeThreads);
+  const loadableUnloaded = (input.loadableUnloadedCount ?? input.unloadedCount)(activeThreads);
+  return {
+    settledCount: input.settledThreadsCount + totalUnloaded,
+    hiddenSettledCount: Math.max(
+      0,
+      input.settledThreadsCount + loadableUnloaded - input.visibleSettledThreadsCount,
+    ),
+  };
+}`,
+      sbl25Rel,
+    );
+    writeText(sbl25Rel, sbl25Src);
+  }
+  assertIncludes(sbl25Src, "export function resolveSidebarSettledShelfCounts", sbl25Rel);
+
+  // 25d. apps/web/src/components/Sidebar.tsx
+  const sb25Rel = "apps/web/src/components/Sidebar.tsx";
+  let sb25Src = readText(sb25Rel);
+  if (!sb25Src.includes("resolveSidebarSettledShelfCounts")) {
+    sb25Src = replaceExact(
+      sb25Src,
+      `  resolveSidebarRowStatus,
+  resolveThreadLastVisitedAt,
+  filterSidebarV2VisibleThreads,
+  groupSidebarThreadsByProject,`,
+      `  resolveSidebarRowStatus,
+  resolveThreadLastVisitedAt,
+  filterSidebarV2VisibleThreads,
+  resolveSidebarSettledShelfCounts,
+  groupSidebarThreadsByProject,`,
+      sb25Rel,
+    );
+    sb25Src = replaceExact(
+      sb25Src,
+      `  const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
+  useOlderSettledShelfGrowth(olderSettledShelf, listedSettledThreads);
+  const settledCount =
+    settledThreads.length + olderSettledShelf.unloadedCount(partition.visibleThreads);`,
+      `  const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
+  useOlderSettledShelfGrowth(olderSettledShelf, listedSettledThreads);`,
+      sb25Rel,
+    );
+    sb25Src = replaceExact(
+      sb25Src,
+      `      if (routeThread !== undefined) visible.push(routeThread);
+    }
+    return visible.length === settledThreads.length ? settledThreads : visible;
+  })();`,
+      `      if (routeThread !== undefined) visible.push(routeThread);
+    }
+    return visible.length === settledThreads.length ? settledThreads : visible;
+  })();
+  const { settledCount, hiddenSettledCount } = resolveSidebarSettledShelfCounts({
+    allThreads: threads,
+    settledThreadsCount: settledThreads.length,
+    visibleSettledThreadsCount: visibleSettledThreads.length,
+    unloadedCount: olderSettledShelf.unloadedCount,
+    loadableUnloadedCount: olderSettledShelf.loadableUnloadedCount,
+  });`,
+      sb25Rel,
+    );
+    sb25Src = replaceExact(
+      sb25Src,
+      `    settledVisibleCount,
+    settledCount,
+    olderSettledShelf,
+    hiddenSettledCount: Math.max(0, settledCount - visibleSettledThreads.length),
+    showMoreSettled: () =>`,
+      `    settledVisibleCount,
+    settledCount,
+    olderSettledShelf,
+    hiddenSettledCount,
+    showMoreSettled: () =>`,
+      sb25Rel,
+    );
+    sb25Src = replaceExact(
+      sb25Src,
+      `                  {settledShelfExpanded && hiddenSettledCount > 0 ? (
+                    <li className="list-none">
+                      <button
+                        type="button"
+                        data-sidebar-row="settled:more"
+                        data-sidebar-parent="shelf:settled"
+                        aria-disabled={olderSettledShelf.loading}
+                        onClick={() => {
+                          if (olderSettledShelf.loading) return;
+                          olderSettledShelf.retry();
+                          showMoreSettled();
+                        }}`,
+      `                  {settledShelfExpanded &&
+                  (hiddenSettledCount > 0 ||
+                    olderSettledShelf.loading ||
+                    olderSettledShelf.failed) ? (
+                    <li className="list-none">
+                      <button
+                        type="button"
+                        data-sidebar-row="settled:more"
+                        data-sidebar-parent="shelf:settled"
+                        aria-disabled={olderSettledShelf.loading}
+                        onClick={() => {
+                          if (olderSettledShelf.loading) return;
+                          const retryingFailedRead = olderSettledShelf.failed;
+                          olderSettledShelf.retry();
+                          if (
+                            !retryingFailedRead ||
+                            renderedSettledThreads.length >= settledVisibleCount
+                          ) {
+                            showMoreSettled();
+                          }
+                        }}`,
+      sb25Rel,
+    );
+    writeText(sb25Rel, sb25Src);
+  }
+  assertIncludes(sb25Src, "resolveSidebarSettledShelfCounts", sb25Rel);
+}
+
 console.log(
   `[apply-overlay] Successfully applied & verified ${DISPLAY_BRAND_NAME} overlay on pure official base (${TARGET_REPO}).`,
 );

@@ -614,6 +614,38 @@ export function filterSidebarV2VisibleThreads<
   );
 }
 
+/**
+ * Computes the Settled shelf's total count and revealable `Show N more` count.
+ *
+ * `allThreads` must include every non-archived shell the client holds (including
+ * `delegatedUnderParent` rows hidden under a listed parent), so older delegated tasks already
+ * loaded on the client are subtracted from the server's `older.counts` instead of leaving a dead
+ * `Show N more` button after all pages have finished loading.
+ */
+export function resolveSidebarSettledShelfCounts<
+  TThread extends { readonly archivedAt: string | null },
+>(input: {
+  readonly allThreads: readonly TThread[];
+  readonly settledThreadsCount: number;
+  readonly visibleSettledThreadsCount: number;
+  readonly unloadedCount: (threads: readonly TThread[]) => number;
+  readonly loadableUnloadedCount?: ((threads: readonly TThread[]) => number) | undefined;
+}): {
+  readonly settledCount: number;
+  readonly hiddenSettledCount: number;
+} {
+  const activeThreads = input.allThreads.filter((thread) => thread.archivedAt === null);
+  const totalUnloaded = input.unloadedCount(activeThreads);
+  const loadableUnloaded = (input.loadableUnloadedCount ?? input.unloadedCount)(activeThreads);
+  return {
+    settledCount: input.settledThreadsCount + totalUnloaded,
+    hiddenSettledCount: Math.max(
+      0,
+      input.settledThreadsCount + loadableUnloaded - input.visibleSettledThreadsCount,
+    ),
+  };
+}
+
 export function buildBulkTitleRegenerationContextMenuItem(input: {
   supportedCount: number;
   actionableCount: number;

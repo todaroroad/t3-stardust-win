@@ -229,6 +229,7 @@ import {
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
   filterSidebarV2VisibleThreads,
+  resolveSidebarSettledShelfCounts,
   groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
   buildBulkTitleRegenerationContextMenuItem,
@@ -596,8 +597,6 @@ function useSidebarThreads(input: {
   });
   const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettledThreads);
-  const settledCount =
-    settledThreads.length + olderSettledShelf.unloadedCount(partition.visibleThreads);
   const clickedMatchesRoute =
     input.clickedCardOrigin !== undefined &&
     input.clickedCardOrigin !== null &&
@@ -625,6 +624,13 @@ function useSidebarThreads(input: {
     }
     return visible.length === settledThreads.length ? settledThreads : visible;
   })();
+  const { settledCount, hiddenSettledCount } = resolveSidebarSettledShelfCounts({
+    allThreads: threads,
+    settledThreadsCount: settledThreads.length,
+    visibleSettledThreadsCount: visibleSettledThreads.length,
+    unloadedCount: olderSettledShelf.unloadedCount,
+    loadableUnloadedCount: olderSettledShelf.loadableUnloadedCount,
+  });
   const renderedSettledThreads = settledShelfExpanded
     ? visibleSettledThreads
     : routeThreadOnly(visibleSettledThreads, effectiveShelfRouteKey);
@@ -715,7 +721,7 @@ function useSidebarThreads(input: {
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
-    hiddenSettledCount: Math.max(0, settledCount - visibleSettledThreads.length),
+    hiddenSettledCount,
     showMoreSettled: () =>
       setSettledTail((current) => ({
         scopeKey: current.scopeKey,
@@ -4838,7 +4844,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     }
                     return items;
                   })()}
-                  {settledShelfExpanded && hiddenSettledCount > 0 ? (
+                  {settledShelfExpanded &&
+                  (hiddenSettledCount > 0 ||
+                    olderSettledShelf.loading ||
+                    olderSettledShelf.failed) ? (
                     <li className="list-none">
                       <button
                         type="button"
@@ -4847,8 +4856,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         aria-disabled={olderSettledShelf.loading}
                         onClick={() => {
                           if (olderSettledShelf.loading) return;
+                          const retryingFailedRead = olderSettledShelf.failed;
                           olderSettledShelf.retry();
-                          showMoreSettled();
+                          if (
+                            !retryingFailedRead ||
+                            renderedSettledThreads.length >= settledVisibleCount
+                          ) {
+                            showMoreSettled();
+                          }
                         }}
                         className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default"
                       >
