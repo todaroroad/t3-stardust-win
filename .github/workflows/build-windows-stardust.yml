@@ -497,6 +497,21 @@ jobs:
                 const notesChanged = !hasPrevRef || Boolean(sh("git", ["diff", "--name-only", `${prevTag}..HEAD`, "--", notesPath]));
                 if (notesChanged) {
                   changeBody = extractSection(md, /^##\s+(?:待发布|Unreleased|Next)\b/i);
+                  if (!changeBody && prevTag) {
+                    const topVerMatch = md
+                      .replace(/\r\n/g, "\n")
+                      .split("\n")
+                      .find((line) => /^##\s+v?\d+\.\d+\.\d+\b/.test(line.trim()));
+                    if (topVerMatch) {
+                      const prevEsc = prevTag.replace(/^v/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                      if (!new RegExp(`^##\\s+v?${prevEsc}(?:\\b|\\s|\\()`).test(topVerMatch.trim())) {
+                        changeBody = extractSection(
+                          md,
+                          new RegExp(`^${topVerMatch.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`),
+                        );
+                      }
+                    }
+                  }
                 }
               }
             }
