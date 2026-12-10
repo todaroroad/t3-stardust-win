@@ -8,6 +8,8 @@ import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/
 import type {
   ChatAttachment,
   EnvironmentId,
+  OrchestrationV2RemoteTaskChild,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   ProjectId,
@@ -40,6 +42,7 @@ import {
   useThreadShells,
 } from "../../state/entities";
 import { environmentProjects } from "../../state/projects";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { readPreparedConnection } from "../../state/session";
 import {
   environmentThreadShells,
@@ -70,6 +73,7 @@ export interface ThreadExportPreferences {
   readonly multiBundleMode: MultiThreadBundleMode;
   readonly loadFullHistory: boolean;
   readonly includeReasoning: boolean;
+  readonly includeDelegatedSubthreads: boolean;
   readonly includeToolSummary: boolean;
   readonly inlineImagesBase64: boolean;
 }
@@ -79,6 +83,7 @@ const DEFAULT_EXPORT_PREFS: ThreadExportPreferences = {
   multiBundleMode: "zip",
   loadFullHistory: true,
   includeReasoning: true,
+  includeDelegatedSubthreads: true,
   includeToolSummary: false,
   inlineImagesBase64: true,
 };
@@ -162,6 +167,10 @@ export function readThreadExportPreferences(): ThreadExportPreferences {
         typeof parsed.includeReasoning === "boolean"
           ? parsed.includeReasoning
           : DEFAULT_EXPORT_PREFS.includeReasoning,
+      includeDelegatedSubthreads:
+        typeof parsed.includeDelegatedSubthreads === "boolean"
+          ? parsed.includeDelegatedSubthreads
+          : DEFAULT_EXPORT_PREFS.includeDelegatedSubthreads,
       includeToolSummary:
         typeof parsed.includeToolSummary === "boolean"
           ? parsed.includeToolSummary
@@ -355,13 +364,16 @@ async function waitForProjectionReady(
 async function loadThreadProjectionForExport(
   ref: ScopedThreadRef,
   prefs: ThreadExportPreferences,
+  options?: { readonly timeoutMs?: number; readonly maxPages?: number },
 ): Promise<OrchestrationV2ThreadProjection> {
+  const timeoutMs = options?.timeoutMs ?? 12_000;
+  const maxPages = options?.maxPages ?? 45;
   const stateAtom = environmentThreadStateAtom(ref.environmentId, ref.threadId);
   const unmount = appAtomRegistry.mount(stateAtom);
   try {
-    await waitForProjectionReady(ref);
+    await waitForProjectionReady(ref, timeoutMs);
     if (prefs.loadFullHistory) {
-      for (let pageIdx = 0; pageIdx < 45; pageIdx++) {
+      for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
         const cur = appAtomRegistry.get(stateAtom);
         if (!AsyncResult.isSuccess(cur) || Option.isNone(cur.value.data)) break;
         if (!cur.value.history.hasMoreHistory) break;
@@ -479,7 +491,20 @@ interface ExportedAttachmentView {
   readonly src: string | null;
 }
 
-interface ExportedRound {
+export interface ExportedSubthread {
+  readonly id: string;
+  readonly title: string;
+  readonly statusLabel: string;
+  readonly modelName: string | null;
+  readonly environmentLabel: string | null;
+  readonly durationSec: number | null;
+  readonly prompt: string | null;
+  readonly resultSummary: string | null;
+  readonly rounds: ReadonlyArray<ExportedRound>;
+  readonly fallbackNotice: string | null;
+}
+
+export interface ExportedRound {
   readonly index: number;
   readonly timestamp: string;
   readonly modelName: string | null;
@@ -487,11 +512,101 @@ interface ExportedRound {
   readonly userAttachments: ReadonlyArray<ExportedAttachmentView>;
   readonly reasoningBlocks: ReadonlyArray<{ readonly text: string; readonly durationSec: number | null }>;
   readonly toolSteps: ReadonlyArray<string>;
+  readonly subthreads: ReadonlyArray<ExportedSubthread>;
   readonly assistantBlocks: ReadonlyArray<{
     readonly text: string;
     readonly isPlan?: boolean;
     readonly attachments: ReadonlyArray<ExportedAttachmentView>;
   }>;
+}
+
+const MAX_SUBTHREAD_EXPORT_DEPTH = 2;
+const SUBTHREAD_EXPORT_CONCURRENCY = 3;
+
+async function mapWithConcurrency<T, R>(
+  items: ReadonlyArray<T>,
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const idx = cursor++;
+      if (idx >= items.length) break;
+      results[idx] = await worker(items[idx]!, idx);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+function formatSubagentStatusLabel(status: string | null | undefined): string {
+  switch (status) {
+    case "completed":
+      return "已完成";
+    case "failed":
+      return "失败";
+    case "cancelled":
+      return "已取消";
+    case "interrupted":
+      return "已中断";
+    case "running":
+    case "in_progress":
+      return "执行中";
+    case "waiting":
+      return "等待确认";
+    case "pending":
+    case "idle":
+      return "排队中";
+    default:
+      return "已记录";
+  }
+}
+
+type SubagentTurnItem = Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }>;
+
+async function recoverOmittedSubagentBodies(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  subItem: SubagentTurnItem,
+): Promise<{ readonly prompt: string; readonly result: string }> {
+  let prompt = !subItem.promptOmitted ? subItem.prompt.trim() : "";
+  let result = !subItem.resultOmitted ? (subItem.result?.trim() ?? "") : "";
+  if (prompt && result) return { prompt, result };
+  if (!subItem.promptOmitted && !subItem.resultOmitted) return { prompt, result };
+
+  try {
+    const queryPromise = executeAtomQuery(
+      appAtomRegistry,
+      orchestrationEnvironment.turnItem({
+        environmentId,
+        input: { threadId, itemId: subItem.id },
+      }),
+      {
+        label: "export subagent turn item",
+        reportFailure: false,
+        reportDefect: false,
+        refresh: false,
+      },
+    );
+    const timeoutPromise = new Promise<null>((resolve) =>
+      window.setTimeout(() => resolve(null), 3_000),
+    );
+    const res = await Promise.race([queryPromise, timeoutPromise]);
+    if (res && res._tag === "Success" && res.value.item && res.value.item.type === "subagent") {
+      if (!prompt && res.value.item.prompt.trim()) {
+        prompt = res.value.item.prompt.trim();
+      }
+      if (!result && res.value.item.result?.trim()) {
+        result = res.value.item.result.trim();
+      }
+    }
+  } catch {
+    // non-fatal fallback
+  }
+  return { prompt, result };
 }
 
 function summarizeToolItem(item: OrchestrationV2TurnItem): string | null {
@@ -517,7 +632,12 @@ async function extractExportedRounds(
   environmentId: EnvironmentId,
   projection: OrchestrationV2ThreadProjection,
   prefs: ThreadExportPreferences,
+  depth = 0,
+  visitedThreadKeys?: ReadonlySet<string>,
 ): Promise<ReadonlyArray<ExportedRound>> {
+  const activeVisited = new Set<string>(visitedThreadKeys ?? []);
+  activeVisited.add(scopedThreadKey(scopeThreadRef(environmentId, projection.thread.id)));
+
   const rolledBackRunIds = new Set(
     projection.runs.filter((r) => r.status === "rolled_back").map((r) => String(r.id)),
   );
@@ -529,13 +649,30 @@ async function extractExportedRounds(
   }
   const planById = new Map(projection.plans.map((p) => [String(p.id), p]));
 
+  const subagentById = new Map<string, OrchestrationV2Subagent>(
+    projection.subagents.map((s) => [String(s.id), s]),
+  );
+  const subagentItemById = new Map<string, SubagentTurnItem>();
+  for (const ti of projection.turnItems) {
+    if (ti.type === "subagent") {
+      subagentItemById.set(String(ti.subagentId), ti);
+    }
+  }
+  for (const row of projection.visibleTurnItems) {
+    if (row.item.type === "subagent") {
+      subagentItemById.set(String(row.item.subagentId), row.item);
+    }
+  }
+
   interface MutableRound {
     timestampMs: number | null;
     modelName: string | null;
+    runIds: Set<string>;
     userText: string | null;
     userRawAttachments: ReadonlyArray<ChatAttachment>;
     reasoningBlocks: Array<{ text: string; durationSec: number | null }>;
     toolSteps: string[];
+    subagentIds: string[];
     assistantBlocks: Array<{
       text: string;
       isPlan?: boolean;
@@ -545,21 +682,27 @@ async function extractExportedRounds(
 
   const rawRounds: MutableRound[] = [];
   let current: MutableRound | null = null;
+  const assignedSubagentIds = new Set<string>();
 
   const ensureCurrent = (tsMs: number | null, runId: string | null): MutableRound => {
     if (!current) {
       current = {
         timestampMs: tsMs,
         modelName: runId ? (runModelById.get(runId) ?? null) : null,
+        runIds: runId ? new Set([runId]) : new Set(),
         userText: null,
         userRawAttachments: [],
         reasoningBlocks: [],
         toolSteps: [],
+        subagentIds: [],
         assistantBlocks: [],
       };
       rawRounds.push(current);
-    } else if (!current.modelName && runId && runModelById.has(runId)) {
-      current.modelName = runModelById.get(runId) ?? null;
+    } else {
+      if (runId) current.runIds.add(runId);
+      if (!current.modelName && runId && runModelById.has(runId)) {
+        current.modelName = runModelById.get(runId) ?? null;
+      }
     }
     return current;
   };
@@ -575,14 +718,29 @@ async function extractExportedRounds(
       current = {
         timestampMs: itemMs,
         modelName: runKey ? (runModelById.get(runKey) ?? null) : null,
+        runIds: runKey ? new Set([runKey]) : new Set(),
         userText: item.text,
         userRawAttachments: item.attachments ?? [],
         reasoningBlocks: [],
         toolSteps: [],
+        subagentIds: [],
         assistantBlocks: [],
       };
       rawRounds.push(current);
       continue;
+    }
+
+    if (current && runKey) {
+      current.runIds.add(runKey);
+    }
+
+    if (item.type === "subagent") {
+      const subId = String(item.subagentId);
+      if (!assignedSubagentIds.has(subId)) {
+        assignedSubagentIds.add(subId);
+        const target = ensureCurrent(itemMs, runKey);
+        target.subagentIds.push(subId);
+      }
     }
 
     if (item.type === "reasoning") {
@@ -628,42 +786,201 @@ async function extractExportedRounds(
     }
   }
 
+  // Catch any subagents inside folded deferredWork runs that were omitted from visibleTurnItems
+  if (prefs.includeDelegatedSubthreads && projection.subagents.length > 0 && rawRounds.length > 0) {
+    const sortedSubs = [...projection.subagents].toSorted((a, b) => {
+      const ma = instantToMs(a.startedAt ?? a.updatedAt) ?? 0;
+      const mb = instantToMs(b.startedAt ?? b.updatedAt) ?? 0;
+      return ma - mb;
+    });
+    for (const sub of sortedSubs) {
+      if (sub.runId !== null && rolledBackRunIds.has(String(sub.runId))) continue;
+      const subId = String(sub.id);
+      if (assignedSubagentIds.has(subId)) continue;
+
+      let matchedRound: MutableRound | undefined;
+      if (sub.runId !== null) {
+        const rk = String(sub.runId);
+        matchedRound = rawRounds.find((r) => r.runIds.has(rk));
+      }
+      if (!matchedRound) {
+        const subStart = instantToMs(sub.startedAt ?? sub.updatedAt);
+        if (subStart !== null) {
+          matchedRound =
+            rawRounds.findLast((r) => r.timestampMs !== null && r.timestampMs <= subStart) ??
+            rawRounds[rawRounds.length - 1];
+        } else {
+          matchedRound = rawRounds[rawRounds.length - 1];
+        }
+      }
+      if (matchedRound) {
+        assignedSubagentIds.add(subId);
+        matchedRound.subagentIds.push(subId);
+      }
+    }
+  }
+
+  const resolveSubthread = async (subId: string): Promise<ExportedSubthread | null> => {
+    const subRecord = subagentById.get(subId);
+    const subItem = subagentItemById.get(subId);
+    if (!subRecord && !subItem) return null;
+
+    const childThreadId = subRecord?.childThreadId ?? subItem?.childThreadId ?? null;
+    const remoteChild: OrchestrationV2RemoteTaskChild | undefined =
+      subRecord?.remoteChild ?? subItem?.remoteChild;
+    const targetRef: ScopedThreadRef | null =
+      childThreadId !== null
+        ? scopeThreadRef(environmentId, childThreadId)
+        : remoteChild !== undefined
+          ? scopeThreadRef(remoteChild.environmentId, remoteChild.threadId)
+          : null;
+    const envLabel = remoteChild?.label?.trim() || null;
+    const shell = targetRef ? readThreadShell(targetRef) : null;
+
+    let title = (
+      subRecord?.title ||
+      remoteChild?.title ||
+      shell?.title ||
+      subItem?.title ||
+      "委派子对话"
+    ).trim();
+    let modelName =
+      subRecord?.executedModel?.trim() ||
+      subRecord?.modelSelection?.model?.trim() ||
+      subRecord?.model?.trim() ||
+      null;
+    const statusLabel = formatSubagentStatusLabel(subRecord?.status ?? subItem?.status);
+    const startMs = instantToMs(subRecord?.startedAt ?? subItem?.startedAt);
+    const endMs = instantToMs(subRecord?.completedAt ?? subItem?.completedAt);
+    const durationSec =
+      startMs !== null && endMs !== null && endMs > startMs
+        ? Math.round(((endMs - startMs) / 1000) * 10) / 10
+        : null;
+
+    let prompt =
+      (subRecord && !subRecord.promptOmitted ? subRecord.prompt.trim() : "") ||
+      (subItem && !subItem.promptOmitted ? subItem.prompt.trim() : "");
+    let resultSummary =
+      (subRecord && !subRecord.resultOmitted ? (subRecord.result?.trim() ?? "") : "") ||
+      (subItem && !subItem.resultOmitted ? (subItem.result?.trim() ?? "") : "");
+
+    let childRounds: ReadonlyArray<ExportedRound> = [];
+    let fallbackNotice: string | null = null;
+
+    if (targetRef !== null) {
+      const childKey = scopedThreadKey(targetRef);
+      if (!activeVisited.has(childKey)) {
+        const isRemote = String(targetRef.environmentId) !== String(environmentId);
+        const conn = readPreparedConnection(targetRef.environmentId);
+        if (isRemote && !conn) {
+          fallbackNotice = envLabel
+            ? `远端节点「${envLabel}」当前未在线，已嵌入父对话保存的派单指令与结果摘要。`
+            : "远端子对话环境当前未在线，已嵌入父对话保存的派单指令与结果摘要。";
+        } else {
+          try {
+            const childProj = await loadThreadProjectionForExport(targetRef, prefs, {
+              timeoutMs: 5_000,
+              maxPages: 18,
+            });
+            if ((!title || title === "委派子对话") && childProj.thread.title.trim()) {
+              title = childProj.thread.title.trim();
+            }
+            if (!modelName && childProj.thread.modelSelection?.model) {
+              modelName = childProj.thread.modelSelection.model;
+            }
+            childRounds = await extractExportedRounds(
+              targetRef.environmentId,
+              childProj,
+              prefs,
+              depth + 1,
+              activeVisited,
+            );
+            if (!modelName && childRounds[0]?.modelName) {
+              modelName = childRounds[0].modelName;
+            }
+          } catch {
+            fallbackNotice = envLabel
+              ? `未能拉取远端节点「${envLabel}」的完整子线程历史，已降级导出派单指令与结果摘要。`
+              : "未能拉取子线程完整历史，已降级导出派单指令与结果摘要。";
+          }
+        }
+      }
+    }
+
+    if (childRounds.length === 0 && subItem && (!prompt || !resultSummary)) {
+      const recovered = await recoverOmittedSubagentBodies(
+        environmentId,
+        projection.thread.id,
+        subItem,
+      );
+      if (!prompt && recovered.prompt) prompt = recovered.prompt;
+      if (!resultSummary && recovered.result) resultSummary = recovered.result;
+    }
+
+    if (childRounds.length === 0 && !prompt && !resultSummary && !title) {
+      return null;
+    }
+
+    return {
+      id: subId,
+      title: title || "委派子对话",
+      statusLabel,
+      modelName,
+      environmentLabel: envLabel,
+      durationSec,
+      prompt: prompt || null,
+      resultSummary: resultSummary || null,
+      rounds: childRounds,
+      fallbackNotice,
+    };
+  };
+
+  const shouldEmbedSubthreads =
+    prefs.includeDelegatedSubthreads && depth < MAX_SUBTHREAD_EXPORT_DEPTH;
+
   const nonEmpty = rawRounds.filter(
     (r) =>
       Boolean(r.userText?.trim()) ||
       r.userRawAttachments.length > 0 ||
       r.assistantBlocks.length > 0 ||
       r.reasoningBlocks.length > 0 ||
-      r.toolSteps.length > 0,
+      r.toolSteps.length > 0 ||
+      (shouldEmbedSubthreads && r.subagentIds.length > 0),
   );
 
   const out: ExportedRound[] = [];
   for (let i = 0; i < nonEmpty.length; i++) {
     const r = nonEmpty[i]!;
-    const userAttachments = await Promise.all(
-      r.userRawAttachments.map((att) =>
-        resolveAttachmentDataOrUrl(
-          environmentId,
-          att,
-          prefs.format === "html" && prefs.inlineImagesBase64,
-        ),
-      ),
-    );
-    const assistantBlocks = await Promise.all(
-      r.assistantBlocks.map(async (b) => ({
-        text: b.text,
-        ...(b.isPlan ? { isPlan: true } : {}),
-        attachments: await Promise.all(
-          b.rawAttachments.map((att) =>
-            resolveAttachmentDataOrUrl(
-              environmentId,
-              att,
-              prefs.format === "html" && prefs.inlineImagesBase64,
-            ),
+    const [userAttachments, assistantBlocks, resolvedSubs] = await Promise.all([
+      Promise.all(
+        r.userRawAttachments.map((att) =>
+          resolveAttachmentDataOrUrl(
+            environmentId,
+            att,
+            prefs.format === "html" && prefs.inlineImagesBase64,
           ),
         ),
-      })),
-    );
+      ),
+      Promise.all(
+        r.assistantBlocks.map(async (b) => ({
+          text: b.text,
+          ...(b.isPlan ? { isPlan: true } : {}),
+          attachments: await Promise.all(
+            b.rawAttachments.map((att) =>
+              resolveAttachmentDataOrUrl(
+                environmentId,
+                att,
+                prefs.format === "html" && prefs.inlineImagesBase64,
+              ),
+            ),
+          ),
+        })),
+      ),
+      shouldEmbedSubthreads && r.subagentIds.length > 0
+        ? mapWithConcurrency(r.subagentIds, SUBTHREAD_EXPORT_CONCURRENCY, resolveSubthread)
+        : Promise.resolve([]),
+    ]);
+
     out.push({
       index: i + 1,
       timestamp: formatLocalDateTime(r.timestampMs),
@@ -672,6 +989,7 @@ async function extractExportedRounds(
       userAttachments,
       reasoningBlocks: r.reasoningBlocks,
       toolSteps: r.toolSteps,
+      subthreads: resolvedSubs.filter((s): s is ExportedSubthread => s !== null),
       assistantBlocks,
     });
   }
@@ -827,7 +1145,104 @@ function renderMarkdownToHtml(markdown: string): string {
   return html.join("\n");
 }
 
-function buildExportedMarkdown(input: {
+function appendSubthreadMarkdown(lines: string[], sub: ExportedSubthread, level = 0): void {
+  const metaParts = [
+    sub.environmentLabel,
+    sub.modelName,
+    sub.statusLabel,
+    sub.rounds.length > 0 ? `${sub.rounds.length} 轮` : null,
+    sub.durationSec !== null ? `${sub.durationSec}s` : null,
+  ].filter(Boolean);
+  const metaSuffix = metaParts.length > 0 ? `（${metaParts.join(" · ")}）` : "";
+
+  lines.push(
+    `<details><summary><strong>委派子对话：${escapeHtml(sub.title)}</strong>${escapeHtml(metaSuffix)}</summary>`,
+  );
+  lines.push("");
+
+  if (sub.fallbackNotice) {
+    lines.push(`> ${sub.fallbackNotice}`);
+    lines.push("");
+  }
+
+  const hTag = level === 0 ? "####" : "#####";
+  if (sub.rounds.length > 0) {
+    for (const cr of sub.rounds) {
+      const crMeta = [cr.timestamp, cr.modelName].filter(Boolean).join(" · ");
+      lines.push(`${hTag} 子对话第 ${cr.index} 轮${crMeta ? ` · ${crMeta}` : ""}`);
+      lines.push("");
+
+      if (cr.userText?.trim() || cr.userAttachments.length > 0) {
+        lines.push("**派单 / 用户输入：**");
+        lines.push("");
+        if (cr.userText?.trim()) {
+          lines.push(cr.userText.trim());
+          lines.push("");
+        }
+        for (const att of cr.userAttachments) {
+          lines.push(`- 附件：\`${att.name}\``);
+        }
+        if (cr.userAttachments.length > 0) lines.push("");
+      }
+
+      for (const think of cr.reasoningBlocks) {
+        const durTxt = think.durationSec !== null ? `（${think.durationSec}s）` : "";
+        lines.push(`<details><summary>子代理思考过程${durTxt}</summary>`);
+        lines.push("");
+        lines.push(think.text);
+        lines.push("");
+        lines.push("</details>");
+        lines.push("");
+      }
+
+      if (cr.toolSteps.length > 0) {
+        lines.push(`<details><summary>子代理工具调用（${cr.toolSteps.length} 步）</summary>`);
+        lines.push("");
+        for (const step of cr.toolSteps) {
+          lines.push(`- ${step}`);
+        }
+        lines.push("");
+        lines.push("</details>");
+        lines.push("");
+      }
+
+      for (const nestedSub of cr.subthreads) {
+        appendSubthreadMarkdown(lines, nestedSub, level + 1);
+      }
+
+      for (const block of cr.assistantBlocks) {
+        lines.push(block.isPlan ? "**子代理实施方案：**" : "**子代理回复：**");
+        lines.push("");
+        if (block.text) {
+          lines.push(block.text);
+          lines.push("");
+        }
+        for (const att of block.attachments) {
+          lines.push(`- 产物附件：\`${att.name}\``);
+        }
+        if (block.attachments.length > 0) lines.push("");
+      }
+    }
+  } else {
+    if (sub.prompt) {
+      lines.push(`${hTag} 派单任务指令`);
+      lines.push("");
+      lines.push(sub.prompt);
+      lines.push("");
+    }
+    if (sub.resultSummary) {
+      lines.push(`${hTag} 子代理返回结果`);
+      lines.push("");
+      lines.push(sub.resultSummary);
+      lines.push("");
+    }
+  }
+
+  lines.push("</details>");
+  lines.push("");
+}
+
+export function buildExportedMarkdown(input: {
   readonly title: string;
   readonly projectName: string;
   readonly threadId: string;
@@ -888,6 +1303,10 @@ function buildExportedMarkdown(input: {
       lines.push("");
     }
 
+    for (const sub of round.subthreads) {
+      appendSubthreadMarkdown(lines, sub, 0);
+    }
+
     for (const block of round.assistantBlocks) {
       lines.push(block.isPlan ? "### 实施计划" : "### AI 回答");
       lines.push("");
@@ -908,7 +1327,105 @@ function buildExportedMarkdown(input: {
   return lines.join("\n");
 }
 
-function buildExportedHtml(input: {
+function renderSubthreadHtml(sub: ExportedSubthread): string {
+  const pills: string[] = [];
+  if (sub.environmentLabel) {
+    pills.push(`<span class="subthread-pill">${escapeHtml(sub.environmentLabel)}</span>`);
+  }
+  if (sub.modelName) {
+    pills.push(`<span class="subthread-pill">${escapeHtml(sub.modelName)}</span>`);
+  }
+  const statusDetail = [
+    sub.statusLabel,
+    sub.rounds.length > 0 ? `${sub.rounds.length} 轮` : null,
+    sub.durationSec !== null ? `${sub.durationSec}s` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (statusDetail) {
+    pills.push(`<span class="subthread-pill">${escapeHtml(statusDetail)}</span>`);
+  }
+
+  const noticeHtml = sub.fallbackNotice
+    ? `<div class="subthread-notice">${escapeHtml(sub.fallbackNotice)}</div>`
+    : "";
+
+  const bodyHtml =
+    sub.rounds.length > 0
+      ? sub.rounds
+          .map((cr) => {
+            const crMeta = [cr.timestamp, cr.modelName].filter(Boolean).join(" · ");
+            const crUserAtt = cr.userAttachments
+              .map((att) =>
+                att.isImage && att.src
+                  ? `<figure class="att-img"><img src="${att.src}" alt="${escapeHtml(att.name)}" /><figcaption>${escapeHtml(att.name)}</figcaption></figure>`
+                  : `<span class="att-chip">${escapeHtml(att.name)}</span>`,
+              )
+              .join("");
+            const crUserHtml =
+              cr.userText?.trim() || cr.userAttachments.length > 0
+                ? `<div class="subthread-prompt"><div class="subthread-role">派单 / 用户输入</div><div class="md-body">${cr.userText?.trim() ? renderMarkdownToHtml(cr.userText) : ""}</div>${crUserAtt ? `<div class="att-list">${crUserAtt}</div>` : ""}</div>`
+                : "";
+            const crThinkHtml = cr.reasoningBlocks
+              .map((th) => {
+                const dur = th.durationSec !== null ? ` · ${th.durationSec}s` : "";
+                return `<details class="think-box"><summary>子代理思考过程${dur}</summary><div class="think-body">${renderMarkdownToHtml(th.text)}</div></details>`;
+              })
+              .join("\n");
+            const crToolsHtml =
+              cr.toolSteps.length > 0
+                ? `<details class="tool-box"><summary>子代理工具调用（${cr.toolSteps.length} 步）</summary><ul>${cr.toolSteps.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ul></details>`
+                : "";
+            const crNestedSubsHtml = cr.subthreads.map(renderSubthreadHtml).join("\n");
+            const crAiHtml = cr.assistantBlocks
+              .map((b) => {
+                const attHtml = b.attachments
+                  .map((att) =>
+                    att.isImage && att.src
+                      ? `<figure class="att-img"><img src="${att.src}" alt="${escapeHtml(att.name)}" /><figcaption>${escapeHtml(att.name)}</figcaption></figure>`
+                      : `<span class="att-chip">${escapeHtml(att.name)}</span>`,
+                  )
+                  .join("");
+                return `<div class="ai-block${b.isPlan ? " ai-plan" : ""}">${b.isPlan ? `<div class="plan-badge">实施方案</div>` : ""}<div class="md-body">${renderMarkdownToHtml(b.text)}</div>${attHtml ? `<div class="att-list">${attHtml}</div>` : ""}</div>`;
+              })
+              .join("\n");
+
+            return `<div class="subthread-round">
+  <div class="subthread-round-head">
+    <span class="subthread-round-tag">子对话 #${cr.index}</span>
+    ${crMeta ? `<span class="round-meta">${escapeHtml(crMeta)}</span>` : ""}
+  </div>
+  ${crUserHtml}
+  ${crThinkHtml}
+  ${crToolsHtml}
+  ${crNestedSubsHtml}
+  ${crAiHtml}
+</div>`;
+          })
+          .join("\n")
+      : `${
+          sub.prompt
+            ? `<div class="subthread-prompt"><div class="subthread-role">派单任务指令</div><div class="md-body">${renderMarkdownToHtml(sub.prompt)}</div></div>`
+            : ""
+        }${
+          sub.resultSummary
+            ? `<div class="ai-block"><div class="subthread-role">子代理返回结果</div><div class="md-body">${renderMarkdownToHtml(sub.resultSummary)}</div></div>`
+            : ""
+        }`;
+
+  return `<details class="subthread-box">
+  <summary class="subthread-summary">
+    <span class="subthread-title">委派子对话：${escapeHtml(sub.title)}</span>
+    <span class="subthread-badges">${pills.join("")}</span>
+  </summary>
+  <div class="subthread-body">
+    ${noticeHtml}
+    ${bodyHtml}
+  </div>
+</details>`;
+}
+
+export function buildExportedHtml(input: {
   readonly title: string;
   readonly projectName: string;
   readonly threadId: string;
@@ -952,6 +1469,8 @@ function buildExportedHtml(input: {
           ? `<details class="tool-box"><summary>工具调用摘要（${r.toolSteps.length} 步）</summary><ul>${r.toolSteps.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ul></details>`
           : "";
 
+      const subthreadsHtml = r.subthreads.map(renderSubthreadHtml).join("\n");
+
       const assistantHtml = r.assistantBlocks
         .map((b) => {
           const attHtml = b.attachments
@@ -973,6 +1492,7 @@ function buildExportedHtml(input: {
   ${userHtml}
   ${thinkHtml}
   ${toolsHtml}
+  ${subthreadsHtml}
   ${assistantHtml}
 </section>`;
     })
@@ -1141,6 +1661,86 @@ function buildExportedHtml(input: {
     user-select: none;
   }
   .think-body { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+  .subthread-box {
+    background: var(--surface-2);
+    border: 1px solid var(--user-border);
+    border-left: 3px solid #10b981;
+    border-radius: 11px;
+    padding: 9px 14px;
+    margin-bottom: 12px;
+  }
+  .subthread-summary {
+    cursor: pointer;
+    user-select: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .subthread-badges { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .subthread-pill {
+    font-size: 11px;
+    font-weight: 500;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .subthread-body {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .subthread-notice {
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    padding: 6px 10px;
+  }
+  .subthread-round {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 11px 14px;
+  }
+  .subthread-round-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .subthread-round-tag {
+    font-size: 11px;
+    font-weight: 700;
+    color: #10b981;
+  }
+  .subthread-prompt {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 8px 12px;
+    margin-bottom: 8px;
+    font-size: 13.5px;
+  }
+  .subthread-role {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
   .ai-block { font-size: 14.5px; margin-top: 8px; }
   .ai-plan {
     border: 1px solid var(--user-border);
@@ -1234,7 +1834,7 @@ function buildExportedHtml(input: {
         <div class="doc-sub">项目：${escapeHtml(input.projectName)} · 共 ${input.rounds.length} 轮 · 导出于 ${escapeHtml(input.exportedAt)}</div>
       </div>
       <div class="toolbar">
-        <button type="button" class="tool-btn" onclick="toggleAllDetails()">展开/收起思考</button>
+        <button type="button" class="tool-btn" onclick="toggleAllDetails()">展开/收起折叠块</button>
         <button type="button" class="tool-btn" onclick="toggleTheme()">深/浅色切换</button>
       </div>
     </header>
@@ -2075,12 +2675,18 @@ function ExportOptionsForm({
   };
 
   const toggleRows: ReadonlyArray<{
-    readonly key: "loadFullHistory" | "includeReasoning" | "includeToolSummary" | "inlineImagesBase64";
+    readonly key:
+      | "loadFullHistory"
+      | "includeReasoning"
+      | "includeDelegatedSubthreads"
+      | "includeToolSummary"
+      | "inlineImagesBase64";
     readonly label: string;
     readonly hidden?: boolean;
   }> = [
     { key: "loadFullHistory", label: "自动补全未展开的早期分页历史（从第 1 轮起）" },
     { key: "includeReasoning", label: "包含模型思考链（默认折叠可点开）" },
+    { key: "includeDelegatedSubthreads", label: "包含委派子对话内容（默认折叠子卡片）" },
     { key: "includeToolSummary", label: "包含工具调用与终端命令摘要" },
     {
       key: "inlineImagesBase64",

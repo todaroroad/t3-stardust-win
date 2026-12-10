@@ -71,6 +71,8 @@ const requiredBundleMarkers = [
   { id: "usage-burn-forecast", marker: "t3-burn-row" },
   { id: "usage-split-grid", marker: "t3-quota-col-1" },
   { id: "session-stats-bar", marker: "data-stardust-session-stats" },
+  { id: "session-stats-v2", marker: "session-stats-v2" },
+  { id: "export-delegated-subthreads", marker: "subthread-box" },
   { id: "t3m-brand", marker: "T3M版" },
 ];
 

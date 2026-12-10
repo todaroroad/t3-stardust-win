@@ -122,6 +122,7 @@
         "apps/web/src/components/chat/canvasStore.ts",
         "apps/web/src/components/chat/ChatMarkdownMedia.tsx",
         "apps/web/src/components/chat/MarkdownCarouselBlock.tsx",
+        "apps/web/src/t3m/stats/",
         "apps/web/src/components/chat/StardustSessionStatsBar.tsx",
         "apps/web/src/components/chat/StardustLiveExecutionCapsule.tsx",
         "apps/web/src/components/chat/StardustThreadArtifactsSection.tsx",

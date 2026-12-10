@@ -212,6 +212,22 @@
       "priority": "P1",
       "file": "apps/web/src/components/ChatMarkdown.tsx",
       "mustInclude": ["MarkdownCarouselBlock"]
+    },
+    {
+      "id": "P1.stats.panel-v2",
+      "priority": "P1",
+      "file": "apps/web/src/t3m/stats/T3mSessionStatsPanel.tsx",
+      "mustInclude": [
+        "data-t3m-feature=\"session-stats-v2\"",
+        "SessionThroughputSparkline",
+        "t3m-context-window-tab"
+      ]
+    },
+    {
+      "id": "P1.export.delegated-subthreads",
+      "priority": "P1",
+      "file": "apps/web/src/components/chat/StardustThreadExport.tsx",
+      "mustInclude": ["includeDelegatedSubthreads", "subthread-box", "委派子对话："]
     }
   ]
 }
