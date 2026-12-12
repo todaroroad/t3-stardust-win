@@ -1480,11 +1480,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   // Components are created here rather than in itemNode, where the compiler cannot cache them:
   // a fresh element would re-render each one whenever the row does.
-  const projectClickLabel = props.project
-    ? props.isProjectScoped
-      ? "返回所有项目"
-      : `进入项目「${props.projectDisplayName || props.project.title}」`
-    : "";
+  const projectClickLabel =
+    props.project || props.projectDisplayName
+      ? props.isProjectScoped
+        ? "返回所有项目"
+        : `进入项目「${props.projectDisplayName || props.project?.title || ""}」`
+      : "";
   const projectFavicon = props.project ? (
     props.onProjectClick ? (
       <SharedTooltipTrigger
@@ -1645,14 +1646,35 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return projectFavicon;
       case "projectName":
         return props.projectDisplayName ? (
-          <span
-            className={cn(
-              "truncate font-normal text-secondary-label text-xs",
-              sidebarRowItemFlexClassName(token, titleStretches),
-            )}
-          >
-            {props.projectDisplayName}
-          </span>
+          props.onProjectClick ? (
+            <button
+              type="button"
+              tabIndex={-1}
+              title={projectClickLabel}
+              aria-label={projectClickLabel}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                props.onProjectClick?.(thread.environmentId, thread.projectId);
+              }}
+              className={cn(
+                "cursor-pointer truncate rounded-xs text-left font-normal text-secondary-label text-xs outline-none transition-colors duration-150 hover:text-sidebar-foreground hover:underline decoration-sidebar-foreground/35 underline-offset-2",
+                sidebarRowItemFlexClassName(token, titleStretches),
+              )}
+            >
+              {props.projectDisplayName}
+            </button>
+          ) : (
+            <span
+              className={cn(
+                "truncate font-normal text-secondary-label text-xs",
+                sidebarRowItemFlexClassName(token, titleStretches),
+              )}
+            >
+              {props.projectDisplayName}
+            </span>
+          )
         ) : null;
       case "environment":
         if (props.environmentLabel === null) return null;
@@ -2571,13 +2593,43 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                   )}
                   <span>{envText}</span>
                 </span>
-                <span
-                  className="inline-flex min-w-0 flex-1 items-center gap-1 truncate text-muted-foreground/80"
-                  title={folderInfo.fullPath ?? folderInfo.label}
-                >
-                  <FolderIcon className="size-2.5 shrink-0 text-muted-foreground/65" aria-hidden />
-                  <span className="truncate">{folderInfo.label}</span>
-                </span>
+                {props.onProjectClick ? (
+                  <span
+                    role="button"
+                    tabIndex={-1}
+                    aria-label={
+                      props.isProjectScoped
+                        ? "返回所有项目"
+                        : `进入项目「${props.projectDisplayName || props.project?.title || folderInfo.label}」`
+                    }
+                    title={
+                      props.isProjectScoped
+                        ? "返回所有项目"
+                        : `进入项目「${props.projectDisplayName || props.project?.title || folderInfo.label}」`
+                    }
+                    onPointerDown={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                    }}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      props.onProjectClick?.(thread.environmentId, thread.projectId);
+                    }}
+                    className="inline-flex min-w-0 flex-1 cursor-pointer items-center gap-1 truncate rounded-xs text-muted-foreground/80 transition-colors duration-150 hover:text-sidebar-foreground hover:underline decoration-sidebar-foreground/35 underline-offset-2"
+                  >
+                    <FolderIcon className="size-2.5 shrink-0 text-muted-foreground/65" aria-hidden />
+                    <span className="truncate">{folderInfo.label}</span>
+                  </span>
+                ) : (
+                  <span
+                    className="inline-flex min-w-0 flex-1 items-center gap-1 truncate text-muted-foreground/80"
+                    title={folderInfo.fullPath ?? folderInfo.label}
+                  >
+                    <FolderIcon className="size-2.5 shrink-0 text-muted-foreground/65" aria-hidden />
+                    <span className="truncate">{folderInfo.label}</span>
+                  </span>
+                )}
               </span>
             );
           })()}

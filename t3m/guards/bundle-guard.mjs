@@ -58,9 +58,23 @@ if (fs.existsSync(quotaRuntimePath)) {
   }
 }
 
+const enhancerPath = path.join(t3mStaticDir, "stardust-enhancer.js");
+if (fs.existsSync(enhancerPath)) {
+  const enh = fs.readFileSync(enhancerPath, "utf8");
+  for (const required of ["t3m:rail-favorites:v1", "t3m:reveal-rail-project", "t3-fav-popover"]) {
+    if (!enh.includes(required)) {
+      errors.push(`client/t3m/stardust-enhancer.js missing marker: ${required}`);
+    }
+  }
+  if (enh.includes("t3m:open-category-settings")) {
+    errors.push("client/t3m/stardust-enhancer.js still contains removed t3m:open-category-settings action");
+  }
+}
+
 // 2. Scan compiled client JS chunks for all required T3M features (100% native TSX, zero minified regex patching)
 const requiredBundleMarkers = [
   { id: "t3m-sidebar", marker: "t3m-sidebar" },
+  { id: "rail-project-reveal", marker: "t3m:reveal-rail-project" },
   { id: "topbar-quota", marker: "topbar-quota" },
   { id: "effort-slider", marker: "effort-slider" },
   { id: "model-picker-quota", marker: "model-picker-quota" },

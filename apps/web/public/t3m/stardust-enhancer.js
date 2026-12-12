@@ -1,8 +1,8 @@
 /**
- * T3M版 Built-in Enhancer Suite v4.0.6 (Desktop Electron + Web + Installed PWA)
+ * T3M版 Built-in Enhancer Suite v4.1.0 (Desktop Electron + Web + Installed PWA)
  *
- *  1) Telegram-style Left Vertical Project Folder Rail (68px, pinned divider, dual-color live badges)
- *  2) Bottom Utility Actions: 分组 (Custom Sidebar Categories Dialog) · 提醒 (Removable Completed List) · 管理 (Centered Project Popup) · 添加
+ *  1) Telegram-style Left Vertical Project Folder Rail + macOS Finder-style Multi-Favorites Links (68px, pinned divider, dual-color live badges)
+ *  2) Bottom Utility Actions: 提醒 (Removable Completed List) · 导出 · 工作流
  *  3) Native OS Notification Passthrough (zero custom OS/toast notification duplication so Windows click-to-jump works natively)
  *  4) Turn-Fold & Live Working Row Model + Token Usage Pills + Hi-Res Vinyl Glass Audio Preview Deck CSS
  */
@@ -19,15 +19,10 @@
     const RAIL_WIDTH = 68;
     const COMPLETED_LIST_KEY = 't3m:completed-threads:v1';
     const RAIL_ORDER_KEY = 't3m:project-rail-order:v1';
+    const RAIL_FAVORITES_KEY = 't3m:rail-favorites:v1';
     const RAIL_UTILITY_ORDER_KEY = 't3m:rail-utility-order:v1';
     const RAIL_UTILITY_TOP_SET_KEY = 't3m:rail-utility-top:v1';
-    const DEFAULT_UTILITY_ORDER = [
-      '__notify__',
-      '__export__',
-      '__group__',
-      '__manage__',
-      'add-project',
-    ];
+    const DEFAULT_UTILITY_ORDER = ['__notify__', '__export__'];
     const IS_ELECTRON = Boolean(window.desktopBridge);
 
     const MODEL_NAMES = {
@@ -208,6 +203,14 @@
       'list-checks':
         '<rect width="7" height="7" x="3" y="3" rx="1"/><path d="m4.5 6.5 1.5 1.5 2.5-3"/><path d="M14 5h7"/><path d="M14 9h7"/><rect width="7" height="7" x="3" y="14" rx="1"/><path d="M14 16h7"/><path d="M14 20h7"/>',
       'panel-top': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/>',
+      'folder-heart':
+        '<path d="M11 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v1.5"/><path d="M13.9 17.45c-1.2-1.2-1.14-2.8-.2-3.73a2.43 2.43 0 0 1 3.44 0l.36.34.36-.34a2.43 2.43 0 0 1 3.45.01c.95.95 1 2.53-.2 3.74L17.5 21Z"/>',
+      plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+      'trash-2':
+        '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
+      search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+      'link-2':
+        '<path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/>',
       x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     };
 
@@ -1363,6 +1366,16 @@
         closeExportPopover();
       }
 
+      const favPop = document.getElementById('t3-fav-popover');
+      if (
+        favPop &&
+        favPop.getAttribute('data-open') === '1' &&
+        !favPop.contains(e.target) &&
+        !e.target?.closest?.('[data-rail-kind="favorite"]')
+      ) {
+        closeFavPopover();
+      }
+
       const pop = document.getElementById('t3-notif-popover');
       if (!pop || pop.getAttribute('data-open') !== '1') return;
       if (pop.contains(e.target) || e.target?.closest?.('[data-rail-value="__notify__"]')) return;
@@ -1371,8 +1384,15 @@
     const onDocKeyDown = (e) => {
       if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (e.key === 'Escape') {
+        const favBackdrop = document.getElementById('t3-fav-dialog-backdrop');
+        if (favBackdrop && favBackdrop.getAttribute('data-open') === '1') {
+          e.preventDefault();
+          closeFavoriteEditorDialog();
+          return;
+        }
         closeRailContextMenu();
         closeExportPopover();
+        closeFavPopover();
         closeNotifPopover();
         closeWorkflowQuickHubFromRail();
       }
@@ -1427,6 +1447,221 @@
     let cachedRailOrder = null;
     let cachedUtilityOrder = null;
     let cachedUtilityTopSet = null;
+    let cachedRailFavorites = null;
+    let railFavoritesVer = 0;
+    let activeFavPopoverId = null;
+    let latestEnrichedProjects = [];
+    let railLocateTimer = 0;
+
+    const FAVORITE_ICON_CHOICES = [
+      'folder-heart',
+      'star',
+      'bookmark',
+      'sparkles',
+      'flame',
+      'rocket',
+      'code-2',
+      'pen-line',
+      'trending-up',
+      'server',
+      'bot',
+      'globe-2',
+    ];
+    const FAVORITE_COLOR_CHOICES = [
+      'amber',
+      'sky',
+      'emerald',
+      'indigo',
+      'rose',
+      'cyan',
+      'orange',
+      'purple',
+    ];
+
+    function normalizeFavoriteEntry(raw, fallbackIdx) {
+      if (!raw || typeof raw !== 'object') return null;
+      const id =
+        typeof raw.id === 'string' && raw.id.trim()
+          ? raw.id.trim()
+          : `fav_${Date.now()}_${fallbackIdx}`;
+      const name =
+        typeof raw.name === 'string' && raw.name.trim()
+          ? raw.name.trim().slice(0, 28)
+          : `收藏夹 ${fallbackIdx + 1}`;
+      const icon =
+        typeof raw.icon === 'string' && LUCIDE_SVGS[raw.icon] ? raw.icon : 'folder-heart';
+      const color =
+        typeof raw.color === 'string' && COLOR_MAP[raw.color]
+          ? raw.color
+          : FAVORITE_COLOR_CHOICES[fallbackIdx % FAVORITE_COLOR_CHOICES.length];
+      const projectKeys = uniqueStringList(Array.isArray(raw.projectKeys) ? raw.projectKeys : []);
+      return { id, name, icon, color, projectKeys };
+    }
+
+    function loadRailFavorites() {
+      if (cachedRailFavorites !== null) return cachedRailFavorites;
+      try {
+        const raw = localStorage.getItem(RAIL_FAVORITES_KEY);
+        if (!raw) {
+          cachedRailFavorites = [];
+          return cachedRailFavorites;
+        }
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) {
+          cachedRailFavorites = [];
+          return cachedRailFavorites;
+        }
+        const seenIds = new Set();
+        const out = [];
+        for (let i = 0; i < parsed.length; i++) {
+          const entry = normalizeFavoriteEntry(parsed[i], i);
+          if (!entry || seenIds.has(entry.id)) continue;
+          seenIds.add(entry.id);
+          out.push(entry);
+        }
+        cachedRailFavorites = out;
+        return cachedRailFavorites;
+      } catch {
+        cachedRailFavorites = [];
+        return cachedRailFavorites;
+      }
+    }
+
+    function saveRailFavorites(list) {
+      const seenIds = new Set();
+      const clean = [];
+      if (Array.isArray(list)) {
+        for (let i = 0; i < list.length; i++) {
+          const entry = normalizeFavoriteEntry(list[i], i);
+          if (!entry || seenIds.has(entry.id)) continue;
+          seenIds.add(entry.id);
+          clean.push(entry);
+        }
+      }
+      cachedRailFavorites = clean;
+      railFavoritesVer++;
+      try {
+        localStorage.setItem(RAIL_FAVORITES_KEY, JSON.stringify(clean));
+      } catch {}
+      invalidateRailSignatures();
+      renderProjectRail();
+      if (activeFavPopoverId) {
+        if (clean.some((f) => f.id === activeFavPopoverId)) {
+          renderFavPopoverContent(activeFavPopoverId);
+        } else {
+          closeFavPopover();
+        }
+      }
+    }
+
+    function pulseRailButtonBySelector(selector, attrName = 'data-rail-located') {
+      const btn = document.querySelector(selector);
+      if (!btn) return;
+      document.querySelectorAll(`.t3-rail-btn[${attrName}="1"]`).forEach((el) => {
+        el.removeAttribute(attrName);
+      });
+      btn.setAttribute(attrName, '1');
+      if (railLocateTimer) clearTimeout(railLocateTimer);
+      railLocateTimer = window.setTimeout(() => {
+        railLocateTimer = 0;
+        btn.removeAttribute(attrName);
+      }, 950);
+    }
+
+    function revealRailProjectButton(projectKey, attempt = 0) {
+      if (!projectKey || projectKey === 'all') return;
+      renderProjectRail();
+      const scrollBox = document.querySelector('#t3-project-rail .t3-rail-scroll');
+      if (!scrollBox) {
+        if (attempt < 2) {
+          requestAnimationFrame(() => revealRailProjectButton(projectKey, attempt + 1));
+        }
+        return;
+      }
+      const targetBtn = [
+        ...scrollBox.querySelectorAll('button.t3-rail-btn[data-rail-kind="project"]'),
+      ].find((b) => b.getAttribute('data-rail-value') === projectKey);
+      if (!targetBtn) {
+        if (attempt < 2) {
+          requestAnimationFrame(() => revealRailProjectButton(projectKey, attempt + 1));
+        }
+        return;
+      }
+
+      const sRect = scrollBox.getBoundingClientRect();
+      const bRect = targetBtn.getBoundingClientRect();
+      if (sRect.height > 0 && bRect.height > 0) {
+        const offsetInScroll = bRect.top - sRect.top + scrollBox.scrollTop;
+        const maxTop = Math.max(0, scrollBox.scrollHeight - scrollBox.clientHeight);
+        const centeredTop = Math.max(
+          0,
+          Math.min(maxTop, Math.round(offsetInScroll - (scrollBox.clientHeight - bRect.height) / 2))
+        );
+        const reduceMotion = Boolean(
+          window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        );
+        scrollBox.scrollTo({
+          top: centeredTop,
+          behavior: reduceMotion ? 'auto' : 'smooth',
+        });
+      }
+
+      document.querySelectorAll('.t3-rail-btn[data-rail-located="1"]').forEach((el) => {
+        el.removeAttribute('data-rail-located');
+      });
+      targetBtn.setAttribute('data-rail-located', '1');
+      if (railLocateTimer) clearTimeout(railLocateTimer);
+      railLocateTimer = window.setTimeout(() => {
+        railLocateTimer = 0;
+        targetBtn.removeAttribute('data-rail-located');
+      }, 950);
+    }
+
+    function addProjectToFavorite(favId, projectKey) {
+      if (!favId || !projectKey) return false;
+      const favs = loadRailFavorites();
+      const next = favs.map((f) => {
+        if (f.id !== favId) return f;
+        if (f.projectKeys.includes(projectKey)) return f;
+        return { ...f, projectKeys: [...f.projectKeys, projectKey] };
+      });
+      saveRailFavorites(next);
+      pulseRailButtonBySelector(`#t3-project-rail button[data-rail-value="fav:${favId}"]`);
+      return true;
+    }
+
+    function toggleProjectInFavorite(favId, projectKey) {
+      if (!favId || !projectKey) return;
+      const favs = loadRailFavorites();
+      const next = favs.map((f) => {
+        if (f.id !== favId) return f;
+        const exists = f.projectKeys.includes(projectKey);
+        return {
+          ...f,
+          projectKeys: exists
+            ? f.projectKeys.filter((k) => k !== projectKey)
+            : [...f.projectKeys, projectKey],
+        };
+      });
+      saveRailFavorites(next);
+    }
+
+    function moveFavoriteItem(favId, direction) {
+      const favs = [...loadRailFavorites()];
+      const idx = favs.findIndex((f) => f.id === favId);
+      const swapIdx = idx + direction;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= favs.length) return;
+      const tmp = favs[idx];
+      favs[idx] = favs[swapIdx];
+      favs[swapIdx] = tmp;
+      saveRailFavorites(favs);
+    }
+
+    function deleteFavoriteById(favId) {
+      const favs = loadRailFavorites().filter((f) => f.id !== favId);
+      if (activeFavPopoverId === favId) closeFavPopover();
+      saveRailFavorites(favs);
+    }
 
     function loadRailOrder() {
       if (cachedRailOrder !== null) return cachedRailOrder;
@@ -2057,6 +2292,28 @@
         menu.appendChild(btn);
       }
 
+      const sepFav = document.createElement('div');
+      sepFav.className = 't3-rcm-sep';
+      menu.appendChild(sepFav);
+
+      const favSubBtn = document.createElement('button');
+      favSubBtn.type = 'button';
+      favSubBtn.className = 't3-rcm-item t3-rcm-item--sub';
+      favSubBtn.setAttribute('role', 'menuitem');
+      favSubBtn.setAttribute('aria-haspopup', 'menu');
+      favSubBtn.innerHTML = `<span class="t3-rcm-icon">${svgIcon('folder-heart', 14)}</span><span class="t3-rcm-label">加入收藏夹</span><span class="t3-rcm-arrow">${svgIcon('chevron-right', 13)}</span>`;
+      favSubBtn.addEventListener('pointerenter', () => {
+        closeRailSubmenu();
+        openProjectFavoriteSubmenu(favSubBtn, item);
+      });
+      favSubBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeRailSubmenu();
+        openProjectFavoriteSubmenu(favSubBtn, item);
+      });
+      menu.appendChild(favSubBtn);
+
       const sep = document.createElement('div');
       sep.className = 't3-rcm-sep';
       menu.appendChild(sep);
@@ -2068,6 +2325,7 @@
       exportSubBtn.setAttribute('aria-haspopup', 'menu');
       exportSubBtn.innerHTML = `<span class="t3-rcm-icon">${svgIcon('folder-down', 14)}</span><span class="t3-rcm-label">导出项目文件夹</span><span class="t3-rcm-arrow">${svgIcon('chevron-right', 13)}</span>`;
       exportSubBtn.addEventListener('pointerenter', () => {
+        closeRailSubmenu();
         openProjectExportSubmenu(exportSubBtn, item);
       });
       exportSubBtn.addEventListener('click', (ev) => {
@@ -2151,6 +2409,13 @@
       if (expPop && expPop.getAttribute('data-open') === '1') {
         const btn = document.querySelector('#t3-project-rail button[data-rail-value="__export__"]');
         if (btn) positionRailPopoverAtAnchor(expPop, btn, false);
+      }
+      const favPop = document.getElementById('t3-fav-popover');
+      if (favPop && favPop.getAttribute('data-open') === '1' && activeFavPopoverId) {
+        const btn = document.querySelector(
+          `#t3-project-rail button[data-rail-value="fav:${activeFavPopoverId}"]`
+        );
+        if (btn) positionRailPopoverAtAnchor(favPop, btn, true);
       }
     }
 
@@ -2260,6 +2525,7 @@
         return;
       }
       closeExportPopover();
+      closeFavPopover();
       closeWorkflowQuickHubFromRail();
       closeRailContextMenu();
       const pop = ensureNotifPopover();
@@ -2274,6 +2540,743 @@
       lastResizeWidth = window.innerWidth;
       setFloatingOpenState(pop, true);
       positionRailPopoverAtAnchor(pop, anchorBtn, true);
+    }
+
+    // ==================== Left Rail Favorites Popover & Editor (#t3-fav-popover / #t3-fav-dialog) ====================
+    function resolveFavoriteLinkedItems(fav, enrichedPool = latestEnrichedProjects) {
+      if (!fav || !Array.isArray(fav.projectKeys)) return [];
+      const byVal = new Map();
+      for (const it of enrichedPool) {
+        if (it && it.value) byVal.set(it.value, it);
+      }
+      const linked = [];
+      for (const key of fav.projectKeys) {
+        const found = byVal.get(key);
+        if (found) linked.push(found);
+      }
+      return linked;
+    }
+
+    function ensureFavPopover() {
+      let pop = document.getElementById('t3-fav-popover');
+      if (!pop) {
+        pop = document.createElement('div');
+        pop.id = 't3-fav-popover';
+        pop.setAttribute('data-quota-ui-managed', 'true');
+        pop.setAttribute('role', 'dialog');
+        pop.setAttribute('aria-label', '收藏夹项目快捷清单');
+        pop.setAttribute('data-open', '0');
+        document.body.appendChild(pop);
+      }
+      return pop;
+    }
+
+    function syncFavButtonOpenAttr(openFavId) {
+      document
+        .querySelectorAll('#t3-project-rail button[data-rail-kind="favorite"]')
+        .forEach((btn) => {
+          const isMatch = openFavId && btn.getAttribute('data-rail-value') === `fav:${openFavId}`;
+          if (isMatch) btn.setAttribute('data-popover-open', '1');
+          else btn.removeAttribute('data-popover-open');
+        });
+    }
+
+    function closeFavPopover() {
+      activeFavPopoverId = null;
+      const pop = document.getElementById('t3-fav-popover');
+      if (pop && pop.getAttribute('data-open') === '1') {
+        setFloatingOpenState(pop, false);
+      }
+      syncFavButtonOpenAttr(null);
+    }
+
+    function selectMultipleProjectsFromFavorite(projectKeys) {
+      if (!Array.isArray(projectKeys) || projectKeys.length === 0) return;
+      if (projectKeys.length === 1) {
+        invokeProjectSelection(projectKeys[0], null, { revealInRail: true });
+        return;
+      }
+      const bridge = window.__t3mProjectRailBridge;
+      if (bridge && typeof bridge.selectProjectScopes === 'function') {
+        if (bridge.selectProjectScopes(projectKeys, { revealFirstInRail: false })) {
+          renderProjectRail();
+          return;
+        }
+      }
+      invokeProjectSelection(projectKeys[0], null, { revealInRail: true });
+    }
+
+    function renderFavPopoverContent(favId) {
+      const pop = ensureFavPopover();
+      pop.innerHTML = '';
+      const fav = loadRailFavorites().find((f) => f.id === favId);
+      if (!fav) {
+        closeFavPopover();
+        return;
+      }
+      const linkedItems = resolveFavoriteLinkedItems(fav);
+      const colorHex = COLOR_MAP[fav.color] || COLOR_MAP.amber;
+
+      const header = document.createElement('div');
+      header.className = 't3-fp-header';
+      header.innerHTML = `
+        <div class="t3-fp-title-wrap">
+          <span class="t3-fp-title-icon" style="color:${colorHex}">${svgIcon(fav.icon || 'folder-heart', 15)}</span>
+          <span class="t3-fp-title"></span>
+          <span class="t3-fp-count">${linkedItems.length}</span>
+        </div>
+        <div class="t3-fp-header-actions">
+          ${linkedItems.length >= 2 ? '<button type="button" class="t3-fp-merge-btn" data-act="merge" title="在会话栏合并筛选显示此收藏夹内全部项目的会话">合并查看全部</button>' : ''}
+          <button type="button" class="t3-fp-icon-btn" data-act="edit" aria-label="编辑收藏夹" title="编辑名称、图标与链接项目">${svgIcon('pen-line', 13)}</button>
+        </div>
+      `;
+      header.querySelector('.t3-fp-title').textContent = fav.name;
+      const mergeBtn = header.querySelector('[data-act="merge"]');
+      if (mergeBtn) {
+        mergeBtn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const keys = linkedItems.map((it) => it.value);
+          closeFavPopover();
+          selectMultipleProjectsFromFavorite(keys);
+        });
+      }
+      header.querySelector('[data-act="edit"]').addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeFavPopover();
+        openFavoriteEditorDialog(fav);
+      });
+      pop.appendChild(header);
+
+      const list = document.createElement('div');
+      list.className = 't3-fp-list';
+      if (linkedItems.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 't3-fp-empty';
+        empty.innerHTML = `
+          <div class="t3-fp-empty-text">此收藏夹暂未添加项目链接（也可以直接把下方项目拖到此图标上）</div>
+          <button type="button" class="t3-fp-empty-btn">${svgIcon('plus', 13)}<span>选择项目加入此收藏夹</span></button>
+        `;
+        empty.querySelector('.t3-fp-empty-btn').addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeFavPopover();
+          openFavoriteEditorDialog(fav);
+        });
+        list.appendChild(empty);
+      } else {
+        for (const proj of linkedItems) {
+          const row = document.createElement('div');
+          row.className = 't3-fp-row';
+          if (proj.selected) row.setAttribute('data-selected', '1');
+
+          const jumpBtn = document.createElement('button');
+          jumpBtn.type = 'button';
+          jumpBtn.className = 't3-fp-row-jump';
+
+          const iconSpan = document.createElement('span');
+          iconSpan.className = 't3-fp-row-icon';
+          iconSpan.style.setProperty('--item-color', proj.colorHex || 'var(--primary)');
+          if (proj.iconSvg) {
+            iconSpan.innerHTML = proj.iconSvg;
+          } else {
+            const mono = document.createElement('span');
+            mono.className = 't3-rail-monogram';
+            mono.textContent = proj.monogram || 'P';
+            iconSpan.appendChild(mono);
+          }
+
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 't3-fp-row-name';
+          nameSpan.textContent = proj.label;
+
+          jumpBtn.appendChild(iconSpan);
+          jumpBtn.appendChild(nameSpan);
+
+          if (proj.runningCount > 0 || proj.activeCount > 0) {
+            const pill = document.createElement('span');
+            pill.className =
+              proj.runningCount > 0 ? 't3-fp-row-badge t3-fp-row-badge--run' : 't3-fp-row-badge';
+            pill.textContent =
+              proj.runningCount > 0 ? `${proj.runningCount} 运行中` : String(proj.activeCount);
+            jumpBtn.appendChild(pill);
+          }
+
+          jumpBtn.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeFavPopover();
+            invokeProjectSelection(proj.value, ev, { revealInRail: true });
+          });
+
+          const unlinkBtn = document.createElement('button');
+          unlinkBtn.type = 'button';
+          unlinkBtn.className = 't3-fp-row-unlink';
+          unlinkBtn.title = '从收藏夹移除快捷链接（不影响下方原项目）';
+          unlinkBtn.setAttribute('aria-label', '从收藏夹移除快捷链接');
+          unlinkBtn.innerHTML = svgIcon('x', 12);
+          unlinkBtn.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            toggleProjectInFavorite(fav.id, proj.value);
+          });
+
+          row.appendChild(jumpBtn);
+          row.appendChild(unlinkBtn);
+          list.appendChild(row);
+        }
+      }
+      pop.appendChild(list);
+
+      if (linkedItems.length > 0) {
+        const footer = document.createElement('button');
+        footer.type = 'button';
+        footer.className = 't3-fp-footer-btn';
+        footer.innerHTML = `${svgIcon('plus', 12)}<span>添加或管理链接项目…</span>`;
+        footer.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeFavPopover();
+          openFavoriteEditorDialog(fav);
+        });
+        pop.appendChild(footer);
+      }
+    }
+
+    function toggleFavPopover(favId, anchorBtn) {
+      if (isBlockingModalOpen()) {
+        closeAllFloatingPopovers();
+        return;
+      }
+      closeNotifPopover();
+      closeExportPopover();
+      closeWorkflowQuickHubFromRail();
+      closeRailContextMenu();
+      const pop = ensureFavPopover();
+      if (pop.getAttribute('data-open') === '1' && activeFavPopoverId === favId) {
+        closeFavPopover();
+        return;
+      }
+      activeFavPopoverId = favId;
+      renderFavPopoverContent(favId);
+      pop.style.left = '-9999px';
+      pop.style.top = '-9999px';
+      pop.style.bottom = 'auto';
+      lastResizeWidth = window.innerWidth;
+      setFloatingOpenState(pop, true);
+      syncFavButtonOpenAttr(favId);
+      positionRailPopoverAtAnchor(pop, anchorBtn, true);
+    }
+
+    function openProjectFavoriteSubmenu(triggerBtn, item) {
+      const sub = ensureRailSubmenu();
+      sub.innerHTML = '';
+      triggerBtn.setAttribute('data-sub-open', '1');
+
+      const favs = loadRailFavorites();
+      if (favs.length > 0) {
+        for (const fav of favs) {
+          const isLinked = fav.projectKeys.includes(item.value);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 't3-rcm-item';
+          btn.setAttribute('role', 'menuitemcheckbox');
+          btn.setAttribute('aria-checked', isLinked ? 'true' : 'false');
+          const cHex = COLOR_MAP[fav.color] || COLOR_MAP.amber;
+          btn.innerHTML = `<span class="t3-rcm-icon" style="color:${cHex}">${svgIcon(fav.icon || 'folder-heart', 14)}</span><span class="t3-rcm-label"></span><span class="t3-rcm-hint"></span>`;
+          btn.querySelector('.t3-rcm-label').textContent = fav.name;
+          if (isLinked) {
+            btn.querySelector('.t3-rcm-hint').innerHTML = svgIcon('check', 13);
+            btn.querySelector('.t3-rcm-hint').style.color = 'var(--primary)';
+          } else {
+            btn.querySelector('.t3-rcm-hint').textContent = `${fav.projectKeys.length}`;
+          }
+          btn.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeRailContextMenu();
+            toggleProjectInFavorite(fav.id, item.value);
+          });
+          sub.appendChild(btn);
+        }
+        const sep = document.createElement('div');
+        sep.className = 't3-rcm-sep';
+        sub.appendChild(sep);
+      }
+
+      const createBtn = document.createElement('button');
+      createBtn.type = 'button';
+      createBtn.className = 't3-rcm-item';
+      createBtn.setAttribute('role', 'menuitem');
+      createBtn.innerHTML = `<span class="t3-rcm-icon" style="color:var(--primary)">${svgIcon('plus', 14)}</span><span class="t3-rcm-label">新建收藏夹并加入…</span>`;
+      createBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeRailContextMenu();
+        openFavoriteEditorDialog(null, [item.value]);
+      });
+      sub.appendChild(createBtn);
+
+      const parentMenu = document.getElementById('t3-rail-ctx-menu');
+      if (parentMenu && sub.previousElementSibling !== parentMenu) {
+        document.body.appendChild(sub);
+      }
+      sub.style.left = '-9999px';
+      sub.style.top = '-9999px';
+      setFloatingOpenState(sub, true);
+
+      const parentRect = parentMenu ? parentMenu.getBoundingClientRect() : triggerBtn.getBoundingClientRect();
+      const trigRect = triggerBtn.getBoundingClientRect();
+      const subRect = sub.getBoundingClientRect();
+
+      let left = parentRect.right + 5;
+      if (left + subRect.width > window.innerWidth - 8) {
+        left = Math.max(8, parentRect.left - subRect.width - 5);
+      }
+      const top = Math.min(
+        window.innerHeight - subRect.height - 10,
+        Math.max(8, trigRect.top - 5)
+      );
+      sub.style.left = `${Math.round(left)}px`;
+      sub.style.top = `${Math.round(top)}px`;
+    }
+
+    function openAllProjectsContextMenu(mouseEvent) {
+      mouseEvent.preventDefault();
+      mouseEvent.stopPropagation();
+      if (isBlockingModalOpen()) {
+        closeAllFloatingPopovers();
+        return;
+      }
+      hideRailTooltip();
+      closeNotifPopover();
+      closeExportPopover();
+      closeFavPopover();
+      closeWorkflowQuickHubFromRail();
+      closeRailSubmenu();
+
+      const menu = ensureRailContextMenu();
+      menu.innerHTML = '';
+
+      const titleBar = document.createElement('div');
+      titleBar.className = 't3-rcm-header';
+      titleBar.textContent = '所有项目 · 收藏夹';
+      menu.appendChild(titleBar);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 't3-rcm-item';
+      btn.setAttribute('role', 'menuitem');
+      btn.innerHTML = `<span class="t3-rcm-icon" style="color:var(--primary)">${svgIcon('plus', 14)}</span><span class="t3-rcm-label">新建收藏夹…</span>`;
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeRailContextMenu();
+        openFavoriteEditorDialog(null, []);
+      });
+      menu.appendChild(btn);
+
+      menu.style.left = '-9999px';
+      menu.style.top = '-9999px';
+      lastResizeWidth = window.innerWidth;
+      setFloatingOpenState(menu, true);
+      const mRect = menu.getBoundingClientRect();
+      const x = Math.min(window.innerWidth - Math.max(176, mRect.width) - 8, Math.max(8, mouseEvent.clientX + 6));
+      const y = Math.min(window.innerHeight - Math.max(96, mRect.height) - 10, Math.max(8, mouseEvent.clientY - 6));
+      menu.style.left = `${Math.round(x)}px`;
+      menu.style.top = `${Math.round(y)}px`;
+    }
+
+    function openFavoriteContextMenu(mouseEvent, fav, anchorBtn, favIndex, totalFavs) {
+      mouseEvent.preventDefault();
+      mouseEvent.stopPropagation();
+      if (isBlockingModalOpen()) {
+        closeAllFloatingPopovers();
+        return;
+      }
+      hideRailTooltip();
+      closeNotifPopover();
+      closeExportPopover();
+      closeFavPopover();
+      closeWorkflowQuickHubFromRail();
+      closeRailSubmenu();
+
+      const linkedItems = resolveFavoriteLinkedItems(fav);
+      const menu = ensureRailContextMenu();
+      menu.innerHTML = '';
+
+      const titleBar = document.createElement('div');
+      titleBar.className = 't3-rcm-header';
+      titleBar.textContent = `${fav.name}（${linkedItems.length} 个链接）`;
+      menu.appendChild(titleBar);
+
+      const entries = [
+        {
+          icon: 'folder-heart',
+          label: '打开快捷项目清单',
+          disabled: false,
+          onRun: () => {
+            if (anchorBtn) toggleFavPopover(fav.id, anchorBtn);
+          },
+        },
+        ...(linkedItems.length >= 2
+          ? [
+              {
+                icon: 'list-checks',
+                label: `合并查看全部 (${linkedItems.length})`,
+                disabled: false,
+                onRun: () => selectMultipleProjectsFromFavorite(linkedItems.map((x) => x.value)),
+              },
+            ]
+          : []),
+        {
+          icon: 'pen-line',
+          label: '编辑收藏夹…',
+          disabled: false,
+          onRun: () => openFavoriteEditorDialog(fav),
+        },
+        {
+          icon: 'plus',
+          label: '新建收藏夹…',
+          disabled: false,
+          onRun: () => openFavoriteEditorDialog(null, []),
+        },
+        { sep: true },
+        {
+          icon: 'arrow-up',
+          label: '向上移动',
+          disabled: favIndex <= 0,
+          onRun: () => moveFavoriteItem(fav.id, -1),
+        },
+        {
+          icon: 'arrow-down',
+          label: '向下移动',
+          disabled: favIndex < 0 || favIndex >= totalFavs - 1,
+          onRun: () => moveFavoriteItem(fav.id, 1),
+        },
+        { sep: true },
+        {
+          icon: 'trash-2',
+          label: '删除此收藏夹',
+          destructive: true,
+          disabled: false,
+          onRun: () => deleteFavoriteById(fav.id),
+        },
+      ];
+
+      for (const act of entries) {
+        if (act.sep) {
+          const sep = document.createElement('div');
+          sep.className = 't3-rcm-sep';
+          menu.appendChild(sep);
+          continue;
+        }
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 't3-rcm-item';
+        if (act.destructive) btn.style.color = 'var(--destructive, #ef4444)';
+        btn.setAttribute('role', 'menuitem');
+        if (act.disabled) btn.disabled = true;
+        btn.innerHTML = `<span class="t3-rcm-icon" ${act.destructive ? 'style="color:var(--destructive, #ef4444)"' : ''}>${svgIcon(act.icon, 14)}</span><span class="t3-rcm-label"></span>`;
+        btn.querySelector('.t3-rcm-label').textContent = act.label;
+        btn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeRailContextMenu();
+          if (!act.disabled) act.onRun();
+        });
+        menu.appendChild(btn);
+      }
+
+      menu.style.left = '-9999px';
+      menu.style.top = '-9999px';
+      lastResizeWidth = window.innerWidth;
+      setFloatingOpenState(menu, true);
+      const mRect = menu.getBoundingClientRect();
+      const x = Math.min(window.innerWidth - Math.max(190, mRect.width) - 8, Math.max(8, mouseEvent.clientX + 6));
+      const y = Math.min(window.innerHeight - Math.max(210, mRect.height) - 10, Math.max(8, mouseEvent.clientY - 6));
+      menu.style.left = `${Math.round(x)}px`;
+      menu.style.top = `${Math.round(y)}px`;
+    }
+
+    function closeFavoriteEditorDialog() {
+      const backdrop = document.getElementById('t3-fav-dialog-backdrop');
+      if (backdrop) {
+        setFloatingOpenState(backdrop, false);
+        backdrop.innerHTML = '';
+      }
+    }
+
+    function openFavoriteEditorDialog(existingFav = null, preselectedProjectKeys = []) {
+      closeAllFloatingPopovers();
+      let backdrop = document.getElementById('t3-fav-dialog-backdrop');
+      if (!backdrop) {
+        backdrop = document.createElement('div');
+        backdrop.id = 't3-fav-dialog-backdrop';
+        backdrop.setAttribute('data-quota-ui-managed', 'true');
+        backdrop.setAttribute('data-open', '0');
+        backdrop.addEventListener('pointerdown', (ev) => {
+          if (ev.target === backdrop) closeFavoriteEditorDialog();
+        });
+        document.body.appendChild(backdrop);
+      }
+
+      const curFavs = loadRailFavorites();
+      const isEdit = Boolean(existingFav && existingFav.id);
+      const defaultName = isEdit
+        ? existingFav.name
+        : preselectedProjectKeys.length === 1
+          ? latestEnrichedProjects.find((p) => p.value === preselectedProjectKeys[0])?.label ||
+            `收藏夹 ${curFavs.length + 1}`
+          : `收藏夹 ${curFavs.length + 1}`;
+      let chosenIcon =
+        isEdit && LUCIDE_SVGS[existingFav.icon]
+          ? existingFav.icon
+          : FAVORITE_ICON_CHOICES[curFavs.length % FAVORITE_ICON_CHOICES.length];
+      let chosenColor =
+        isEdit && COLOR_MAP[existingFav.color]
+          ? existingFav.color
+          : FAVORITE_COLOR_CHOICES[curFavs.length % FAVORITE_COLOR_CHOICES.length];
+      const selectedKeys = new Set(
+        isEdit ? existingFav.projectKeys : uniqueStringList(preselectedProjectKeys)
+      );
+      let filterText = '';
+
+      backdrop.innerHTML = `
+        <div id="t3-fav-dialog" role="dialog" aria-modal="true" aria-label="${isEdit ? '编辑收藏夹' : '新建收藏夹'}">
+          <div class="t3-fd-header">
+            <div class="t3-fd-title-row">
+              <span class="t3-fd-preview-icon"></span>
+              <div>
+                <div class="t3-fd-title">${isEdit ? '编辑收藏夹' : '新建收藏夹'}</div>
+                <div class="t3-fd-subtitle">类似 Mac 访达收藏夹 · 仅保存项目快捷链接，不改变下方原项目顺序</div>
+              </div>
+            </div>
+            <button type="button" class="t3-fd-close" aria-label="关闭">${svgIcon('x', 15)}</button>
+          </div>
+          <div class="t3-fd-body">
+            <label class="t3-fd-field">
+              <span class="t3-fd-label">收藏夹名称</span>
+              <input type="text" class="t3-fd-input" maxlength="28" placeholder="例如：常用主力 / 自媒体 / 云端运维" />
+            </label>
+            <div class="t3-fd-row-split">
+              <div class="t3-fd-field">
+                <span class="t3-fd-label">图标</span>
+                <div class="t3-fd-icons"></div>
+              </div>
+              <div class="t3-fd-field">
+                <span class="t3-fd-label">强调色</span>
+                <div class="t3-fd-colors"></div>
+              </div>
+            </div>
+            <div class="t3-fd-field">
+              <div class="t3-fd-proj-head">
+                <span class="t3-fd-label">勾选要链接的项目 <span class="t3-fd-sel-count"></span></span>
+                <div class="t3-fd-proj-tools">
+                  <button type="button" class="t3-fd-mini-link" data-act="clear-sel">清空已选</button>
+                </div>
+              </div>
+              <div class="t3-fd-search-wrap">
+                <span class="t3-fd-search-ic">${svgIcon('search', 13)}</span>
+                <input type="search" class="t3-fd-search" placeholder="筛选项目文件夹…" />
+              </div>
+              <div class="t3-fd-proj-list"></div>
+            </div>
+          </div>
+          <div class="t3-fd-footer">
+            <div class="t3-fd-footer-left">
+              ${isEdit ? `<button type="button" class="t3-fd-btn t3-fd-btn--danger" data-act="delete">${svgIcon('trash-2', 13)}<span>删除收藏夹</span></button>` : ''}
+            </div>
+            <div class="t3-fd-footer-right">
+              <button type="button" class="t3-fd-btn" data-act="cancel">取消</button>
+              <button type="button" class="t3-fd-btn t3-fd-btn--primary" data-act="save">${isEdit ? '保存修改' : '创建收藏夹'}</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const dialog = backdrop.querySelector('#t3-fav-dialog');
+      const previewIcon = dialog.querySelector('.t3-fd-preview-icon');
+      const nameInput = dialog.querySelector('.t3-fd-input');
+      const iconsWrap = dialog.querySelector('.t3-fd-icons');
+      const colorsWrap = dialog.querySelector('.t3-fd-colors');
+      const selCountEl = dialog.querySelector('.t3-fd-sel-count');
+      const searchInput = dialog.querySelector('.t3-fd-search');
+      const projListEl = dialog.querySelector('.t3-fd-proj-list');
+
+      nameInput.value = defaultName;
+
+      const syncPreviewAndPickers = () => {
+        const hex = COLOR_MAP[chosenColor] || COLOR_MAP.amber;
+        previewIcon.style.setProperty('--item-color', hex);
+        previewIcon.innerHTML = svgIcon(chosenIcon, 17);
+        iconsWrap.querySelectorAll('button').forEach((b) => {
+          b.setAttribute('data-active', b.dataset.icon === chosenIcon ? '1' : '0');
+          if (b.dataset.icon === chosenIcon) b.style.color = hex;
+          else b.style.removeProperty('color');
+        });
+        colorsWrap.querySelectorAll('button').forEach((b) => {
+          b.setAttribute('data-active', b.dataset.color === chosenColor ? '1' : '0');
+        });
+        selCountEl.textContent = `（已选 ${selectedKeys.size} 个）`;
+      };
+
+      for (const ic of FAVORITE_ICON_CHOICES) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 't3-fd-icon-choice';
+        b.dataset.icon = ic;
+        b.innerHTML = svgIcon(ic, 14);
+        b.addEventListener('click', () => {
+          chosenIcon = ic;
+          syncPreviewAndPickers();
+        });
+        iconsWrap.appendChild(b);
+      }
+
+      for (const col of FAVORITE_COLOR_CHOICES) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 't3-fd-color-choice';
+        b.dataset.color = col;
+        b.style.setProperty('--swatch-color', COLOR_MAP[col]);
+        b.setAttribute('aria-label', col);
+        b.addEventListener('click', () => {
+          chosenColor = col;
+          syncPreviewAndPickers();
+        });
+        colorsWrap.appendChild(b);
+      }
+
+      const renderProjectChecklist = () => {
+        projListEl.innerHTML = '';
+        const q = filterText.trim().toLowerCase();
+        const pool = latestEnrichedProjects.filter((p) => !q || p.label.toLowerCase().includes(q));
+        if (pool.length === 0) {
+          const emp = document.createElement('div');
+          emp.className = 't3-fp-empty-text';
+          emp.style.padding = '16px 8px';
+          emp.textContent = '没有匹配的项目文件夹';
+          projListEl.appendChild(emp);
+          return;
+        }
+        for (const p of pool) {
+          const checked = selectedKeys.has(p.value);
+          const itemBtn = document.createElement('button');
+          itemBtn.type = 'button';
+          itemBtn.className = 't3-fd-proj-item';
+          itemBtn.setAttribute('data-checked', checked ? '1' : '0');
+
+          const box = document.createElement('span');
+          box.className = 't3-fd-checkbox';
+          if (checked) box.innerHTML = svgIcon('check', 11);
+
+          const ic = document.createElement('span');
+          ic.className = 't3-fp-row-icon';
+          ic.style.setProperty('--item-color', p.colorHex || 'var(--primary)');
+          if (p.iconSvg) ic.innerHTML = p.iconSvg;
+          else {
+            const m = document.createElement('span');
+            m.className = 't3-rail-monogram';
+            m.textContent = p.monogram || 'P';
+            ic.appendChild(m);
+          }
+
+          const nm = document.createElement('span');
+          nm.className = 't3-fp-row-name';
+          nm.textContent = p.label;
+
+          itemBtn.appendChild(box);
+          itemBtn.appendChild(ic);
+          itemBtn.appendChild(nm);
+
+          if (p.activeCount > 0) {
+            const cnt = document.createElement('span');
+            cnt.className = 't3-fp-row-badge';
+            cnt.textContent = `${p.activeCount} 活跃`;
+            itemBtn.appendChild(cnt);
+          }
+
+          itemBtn.addEventListener('click', () => {
+            if (selectedKeys.has(p.value)) selectedKeys.delete(p.value);
+            else selectedKeys.add(p.value);
+            syncPreviewAndPickers();
+            renderProjectChecklist();
+          });
+          projListEl.appendChild(itemBtn);
+        }
+      };
+
+      const commitSave = () => {
+        const finalName = nameInput.value.trim() || defaultName || '收藏夹';
+        const orderedSelected = [
+          ...(isEdit
+            ? existingFav.projectKeys.filter((k) => selectedKeys.has(k))
+            : []),
+          ...[...selectedKeys].filter(
+            (k) => !(isEdit && existingFav.projectKeys.includes(k))
+          ),
+        ];
+        const list = [...loadRailFavorites()];
+        if (isEdit) {
+          const idx = list.findIndex((f) => f.id === existingFav.id);
+          const updated = {
+            id: existingFav.id,
+            name: finalName,
+            icon: chosenIcon,
+            color: chosenColor,
+            projectKeys: orderedSelected,
+          };
+          if (idx >= 0) list[idx] = updated;
+          else list.push(updated);
+        } else {
+          list.push({
+            id: `fav_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: finalName,
+            icon: chosenIcon,
+            color: chosenColor,
+            projectKeys: orderedSelected,
+          });
+        }
+        closeFavoriteEditorDialog();
+        saveRailFavorites(list);
+      };
+
+      dialog.querySelector('.t3-fd-close').addEventListener('click', closeFavoriteEditorDialog);
+      dialog.querySelector('[data-act="cancel"]').addEventListener('click', closeFavoriteEditorDialog);
+      dialog.querySelector('[data-act="save"]').addEventListener('click', commitSave);
+      dialog.querySelector('[data-act="clear-sel"]').addEventListener('click', () => {
+        selectedKeys.clear();
+        syncPreviewAndPickers();
+        renderProjectChecklist();
+      });
+      const delBtn = dialog.querySelector('[data-act="delete"]');
+      if (delBtn && isEdit) {
+        delBtn.addEventListener('click', () => {
+          closeFavoriteEditorDialog();
+          deleteFavoriteById(existingFav.id);
+        });
+      }
+      searchInput.addEventListener('input', () => {
+        filterText = searchInput.value;
+        renderProjectChecklist();
+      });
+      nameInput.addEventListener('keydown', (ev) => {
+        if (ev.isComposing || ev.keyCode === 229) return;
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          commitSave();
+        }
+      });
+
+      syncPreviewAndPickers();
+      renderProjectChecklist();
+      setFloatingOpenState(backdrop, true);
+      requestAnimationFrame(() => {
+        nameInput.focus();
+        nameInput.select();
+      });
     }
 
     // ==================== Left Rail Export Secondary Menu (#t3-export-popover) ====================
@@ -2618,13 +3621,13 @@
 
     // ==================== Styles ====================
     function ensureStyles() {
-      for (const ver of ['v400', 'v401', 'v402', 'v403', 'v404', 'v405']) {
+      for (const ver of ['v400', 'v401', 'v402', 'v403', 'v404', 'v405', 'v406']) {
         const oldStyle = document.getElementById('t3-stardust-enhancer-' + ver + '-style');
         if (oldStyle) oldStyle.remove();
       }
-      if (document.getElementById('t3-stardust-enhancer-v406-style')) return;
+      if (document.getElementById('t3-stardust-enhancer-v410-style')) return;
       const style = document.createElement('style');
-      style.id = 't3-stardust-enhancer-v406-style';
+      style.id = 't3-stardust-enhancer-v410-style';
       style.textContent = `
         :root {
           --t3-rail-width: ${RAIL_WIDTH}px;
@@ -2651,6 +3654,8 @@
         @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
           #t3-notif-popover,
           #t3-export-popover,
+          #t3-fav-popover,
+          #t3-fav-dialog,
           #t3-rail-ctx-menu,
           #t3-rail-ctx-submenu,
           #t3-rail-tooltip {
@@ -2732,11 +3737,602 @@
         }
 
         .t3-rail-top {
-          padding: ${IS_ELECTRON ? 'calc(var(--workspace-topbar-height, 48px) + 2px)' : '8px'} 4px 2px;
+          padding: ${IS_ELECTRON ? 'calc(var(--workspace-topbar-height, 48px) + 2px)' : '8px'} 4px 1px;
           flex-shrink: 0;
           display: flex;
           flex-direction: column;
           align-items: center;
+        }
+
+        .t3-rail-favs {
+          flex-shrink: 0;
+          max-height: min(32vh, 248px);
+          overflow-y: auto;
+          overflow-x: hidden;
+          padding: 1px 4px 2px;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 2px;
+          scrollbar-width: none;
+          overscroll-behavior: contain;
+        }
+        .t3-rail-favs::-webkit-scrollbar {
+          display: none;
+        }
+
+        .t3-rail-btn.t3-rail-btn--fav {
+          min-height: 48px;
+          padding: 5px 2px 4px;
+        }
+        .t3-rail-btn.t3-rail-btn--fav .t3-rail-icon-wrap {
+          width: 25px;
+          height: 25px;
+          border-radius: 7.5px;
+        }
+        .t3-rail-btn.t3-rail-btn--fav[data-fav-linked-active="1"]:not([aria-selected="true"]) {
+          background: color-mix(in srgb, var(--item-color, var(--primary)) 8%, transparent);
+          color: var(--sidebar-foreground, var(--foreground));
+        }
+        .t3-rail-btn.t3-rail-btn--fav-plus {
+          min-height: 22px;
+          height: 22px;
+          width: 44px;
+          padding: 0;
+          border-radius: 7px;
+          justify-content: center;
+          opacity: 0.52;
+        }
+        .t3-rail-btn.t3-rail-btn--fav-plus:hover {
+          opacity: 1;
+        }
+        .t3-rail-btn.t3-rail-btn--fav-plus .t3-rail-label {
+          display: none;
+        }
+        .t3-rail-btn[data-fav-drop-target="1"] {
+          background: color-mix(in srgb, var(--primary) 18%, transparent) !important;
+          box-shadow: inset 0 0 0 1.5px var(--primary) !important;
+          color: var(--sidebar-foreground, var(--foreground)) !important;
+          transform: scale(1.03);
+        }
+        .t3-rail-btn[data-rail-located="1"] {
+          box-shadow: inset 0 0 0 1.5px var(--primary), 0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent);
+          transition: box-shadow 180ms ease, background-color 140ms ease;
+        }
+
+        /* Favorites Quick Popover (#t3-fav-popover) */
+        #t3-fav-popover {
+          position: fixed;
+          z-index: 48;
+          width: 288px;
+          max-width: calc(100vw - 24px);
+          max-height: calc(100dvh - 24px);
+          overflow-y: auto;
+          display: none;
+          flex-direction: column;
+          gap: 6px;
+          padding: 9px;
+          border-radius: 14px;
+          background: var(--t3-float-bg);
+          border: 1px solid var(--t3-float-border);
+          box-shadow: var(--t3-float-shadow);
+          -webkit-backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.12));
+          backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.12));
+          color: var(--t3-float-fg);
+          user-select: none;
+          -webkit-app-region: no-drag;
+        }
+        #t3-fav-popover[data-open="1"] {
+          display: flex;
+        }
+        .t3-fp-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+          padding: 2px 3px 7px;
+          border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+        }
+        .t3-fp-title-wrap {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          min-width: 0;
+          flex: 1 1 auto;
+        }
+        .t3-fp-title-icon {
+          display: inline-flex;
+          flex-shrink: 0;
+        }
+        .t3-fp-title {
+          font-size: 12.5px;
+          font-weight: 650;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .t3-fp-count {
+          font-size: 10.5px;
+          font-weight: 600;
+          font-variant-numeric: tabular-nums;
+          padding: 1px 5.5px;
+          border-radius: 999px;
+          color: var(--muted-foreground);
+          background: color-mix(in srgb, var(--foreground) 7%, transparent);
+          flex-shrink: 0;
+        }
+        .t3-fp-header-actions {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          flex-shrink: 0;
+        }
+        .t3-fp-merge-btn {
+          height: 24px;
+          padding: 0 8px;
+          border-radius: 6px;
+          border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+          background: color-mix(in srgb, var(--foreground) 4%, transparent);
+          color: var(--foreground);
+          font-size: 11px;
+          font-weight: 550;
+          cursor: pointer;
+          transition: background-color 130ms ease, border-color 130ms ease;
+        }
+        .t3-fp-merge-btn:hover {
+          background: color-mix(in srgb, var(--primary) 13%, transparent);
+          border-color: color-mix(in srgb, var(--primary) 42%, transparent);
+        }
+        .t3-fp-icon-btn {
+          width: 24px;
+          height: 24px;
+          border-radius: 6px;
+          border: 0;
+          background: transparent;
+          color: var(--muted-foreground);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          transition: background-color 120ms ease, color 120ms ease;
+        }
+        .t3-fp-icon-btn:hover {
+          background: color-mix(in srgb, var(--foreground) 8%, transparent);
+          color: var(--foreground);
+        }
+        .t3-fp-list {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          max-height: 280px;
+          overflow-y: auto;
+        }
+        .t3-fp-row {
+          display: flex;
+          align-items: center;
+          gap: 2px;
+          border-radius: 8px;
+          padding-right: 3px;
+          transition: background-color 120ms ease;
+        }
+        .t3-fp-row:hover {
+          background: color-mix(in srgb, var(--foreground) 7%, transparent);
+        }
+        .t3-fp-row[data-selected="1"] {
+          background: color-mix(in srgb, var(--primary) 12%, transparent);
+        }
+        .t3-fp-row-jump {
+          flex: 1 1 auto;
+          min-width: 0;
+          border: 0;
+          background: transparent;
+          color: var(--foreground);
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 5.5px 7px;
+          border-radius: 8px;
+          cursor: pointer;
+          text-align: left;
+        }
+        .t3-fp-row-icon {
+          width: 22px;
+          height: 22px;
+          border-radius: 6px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
+          color: var(--item-color, var(--primary));
+          background: color-mix(in srgb, var(--item-color, var(--primary)) 14%, transparent);
+          box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--item-color, var(--primary)) 22%, transparent);
+        }
+        .t3-fp-row-icon > svg {
+          width: 13px;
+          height: 13px;
+        }
+        .t3-fp-row-name {
+          flex: 1 1 auto;
+          min-width: 0;
+          font-size: 12.5px;
+          font-weight: 500;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .t3-fp-row-badge {
+          font-size: 10.5px;
+          font-weight: 600;
+          font-variant-numeric: tabular-nums;
+          padding: 1px 5.5px;
+          border-radius: 999px;
+          color: var(--muted-foreground);
+          background: color-mix(in srgb, var(--foreground) 7%, transparent);
+          flex-shrink: 0;
+        }
+        .t3-fp-row-badge--run {
+          color: var(--primary);
+          background: color-mix(in srgb, var(--primary) 15%, transparent);
+        }
+        .t3-fp-row-unlink {
+          width: 22px;
+          height: 22px;
+          border: 0;
+          border-radius: 6px;
+          background: transparent;
+          color: var(--muted-foreground);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          opacity: 0;
+          cursor: pointer;
+          flex-shrink: 0;
+          transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+        }
+        .t3-fp-row:hover .t3-fp-row-unlink,
+        .t3-fp-row-unlink:focus-visible {
+          opacity: 0.78;
+        }
+        .t3-fp-row-unlink:hover {
+          opacity: 1 !important;
+          background: color-mix(in srgb, var(--destructive, #ef4444) 14%, transparent);
+          color: var(--destructive, #ef4444);
+        }
+        .t3-fp-empty {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 8px;
+          padding: 12px 8px;
+          text-align: center;
+        }
+        .t3-fp-empty-text {
+          font-size: 11.5px;
+          line-height: 1.45;
+          color: var(--muted-foreground);
+        }
+        .t3-fp-empty-btn,
+        .t3-fp-footer-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+          width: 100%;
+          height: 28px;
+          border-radius: 8px;
+          border: 1px dashed color-mix(in srgb, var(--border) 88%, transparent);
+          background: transparent;
+          color: var(--muted-foreground);
+          font-size: 11.5px;
+          font-weight: 500;
+          cursor: pointer;
+          transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+        }
+        .t3-fp-empty-btn:hover,
+        .t3-fp-footer-btn:hover {
+          background: color-mix(in srgb, var(--foreground) 5%, transparent);
+          color: var(--foreground);
+          border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+        }
+
+        /* Favorite Editor Modal (#t3-fav-dialog-backdrop) */
+        #t3-fav-dialog-backdrop {
+          position: fixed;
+          inset: 0;
+          z-index: 60;
+          background: rgba(15, 23, 42, 0.42);
+          -webkit-backdrop-filter: blur(4px);
+          backdrop-filter: blur(4px);
+          display: none;
+          align-items: center;
+          justify-content: center;
+          padding: 16px;
+          -webkit-app-region: no-drag;
+        }
+        #t3-fav-dialog-backdrop[data-open="1"] {
+          display: flex;
+        }
+        #t3-fav-dialog {
+          width: 420px;
+          max-width: 100%;
+          max-height: min(620px, calc(100dvh - 32px));
+          display: flex;
+          flex-direction: column;
+          border-radius: 16px;
+          background: var(--t3-float-bg);
+          border: 1px solid var(--t3-float-border);
+          box-shadow: var(--t3-float-shadow);
+          -webkit-backdrop-filter: blur(var(--glass-blur, 18px)) saturate(1.14);
+          backdrop-filter: blur(var(--glass-blur, 18px)) saturate(1.14);
+          color: var(--t3-float-fg);
+          overflow: hidden;
+        }
+        .t3-fd-header {
+          display: flex;
+          align-items: flex-start;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 14px 15px 11px;
+          border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+        }
+        .t3-fd-title-row {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          min-width: 0;
+        }
+        .t3-fd-preview-icon {
+          width: 34px;
+          height: 34px;
+          border-radius: 10px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
+          color: var(--item-color, var(--primary));
+          background: color-mix(in srgb, var(--item-color, var(--primary)) 15%, transparent);
+          box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--item-color, var(--primary)) 28%, transparent);
+        }
+        .t3-fd-title {
+          font-size: 14px;
+          font-weight: 650;
+          line-height: 1.25;
+        }
+        .t3-fd-subtitle {
+          margin-top: 2px;
+          font-size: 11px;
+          color: var(--muted-foreground);
+        }
+        .t3-fd-close {
+          width: 26px;
+          height: 26px;
+          border: 0;
+          border-radius: 7px;
+          background: transparent;
+          color: var(--muted-foreground);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+        }
+        .t3-fd-close:hover {
+          background: color-mix(in srgb, var(--foreground) 8%, transparent);
+          color: var(--foreground);
+        }
+        .t3-fd-body {
+          padding: 12px 15px;
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+          overflow-y: auto;
+          min-height: 0;
+        }
+        .t3-fd-field {
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+        }
+        .t3-fd-label {
+          font-size: 11.5px;
+          font-weight: 600;
+          color: var(--muted-foreground);
+        }
+        .t3-fd-sel-count {
+          font-weight: 500;
+          font-variant-numeric: tabular-nums;
+        }
+        .t3-fd-input,
+        .t3-fd-search {
+          width: 100%;
+          height: 32px;
+          padding: 0 10px;
+          border-radius: 8px;
+          border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+          background: color-mix(in srgb, var(--background) 65%, transparent);
+          color: var(--foreground);
+          font-size: 12.5px;
+          outline: none;
+          box-sizing: border-box;
+        }
+        .t3-fd-input:focus,
+        .t3-fd-search:focus {
+          border-color: var(--primary);
+          box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 20%, transparent);
+        }
+        .t3-fd-row-split {
+          display: grid;
+          grid-template-columns: 1fr auto;
+          gap: 12px;
+          align-items: start;
+        }
+        .t3-fd-icons {
+          display: grid;
+          grid-template-columns: repeat(6, 28px);
+          gap: 4px;
+        }
+        .t3-fd-icon-choice {
+          width: 28px;
+          height: 28px;
+          border-radius: 7px;
+          border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+          background: color-mix(in srgb, var(--foreground) 3%, transparent);
+          color: var(--muted-foreground);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          transition: background-color 110ms ease, border-color 110ms ease;
+        }
+        .t3-fd-icon-choice[data-active="1"] {
+          border-color: currentColor;
+          background: color-mix(in srgb, currentColor 14%, transparent);
+        }
+        .t3-fd-colors {
+          display: grid;
+          grid-template-columns: repeat(4, 22px);
+          gap: 6px;
+          padding-top: 3px;
+        }
+        .t3-fd-color-choice {
+          width: 20px;
+          height: 20px;
+          border-radius: 999px;
+          border: 2px solid transparent;
+          background: var(--swatch-color);
+          cursor: pointer;
+          transition: transform 110ms ease, box-shadow 110ms ease;
+        }
+        .t3-fd-color-choice[data-active="1"] {
+          transform: scale(1.12);
+          border-color: var(--background);
+          box-shadow: 0 0 0 2px var(--swatch-color);
+        }
+        .t3-fd-proj-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+        }
+        .t3-fd-mini-link {
+          border: 0;
+          background: transparent;
+          color: var(--muted-foreground);
+          font-size: 11px;
+          cursor: pointer;
+          padding: 0 2px;
+        }
+        .t3-fd-mini-link:hover {
+          color: var(--foreground);
+          text-decoration: underline;
+        }
+        .t3-fd-search-wrap {
+          position: relative;
+        }
+        .t3-fd-search-ic {
+          position: absolute;
+          left: 9px;
+          top: 50%;
+          transform: translateY(-50%);
+          color: var(--muted-foreground);
+          display: inline-flex;
+          pointer-events: none;
+        }
+        .t3-fd-search {
+          height: 29px;
+          padding-left: 28px;
+          font-size: 12px;
+        }
+        .t3-fd-proj-list {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          max-height: 196px;
+          overflow-y: auto;
+          padding: 4px;
+          border-radius: 9px;
+          border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+          background: color-mix(in srgb, var(--background) 42%, transparent);
+        }
+        .t3-fd-proj-item {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          width: 100%;
+          padding: 5px 7px;
+          border: 0;
+          border-radius: 7px;
+          background: transparent;
+          color: var(--foreground);
+          cursor: pointer;
+          text-align: left;
+          transition: background-color 110ms ease;
+        }
+        .t3-fd-proj-item:hover {
+          background: color-mix(in srgb, var(--foreground) 6%, transparent);
+        }
+        .t3-fd-proj-item[data-checked="1"] {
+          background: color-mix(in srgb, var(--primary) 10%, transparent);
+        }
+        .t3-fd-checkbox {
+          width: 15px;
+          height: 15px;
+          border-radius: 4px;
+          border: 1.5px solid color-mix(in srgb, var(--muted-foreground) 55%, transparent);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
+          color: var(--primary-foreground, #fff);
+        }
+        .t3-fd-proj-item[data-checked="1"] .t3-fd-checkbox {
+          background: var(--primary);
+          border-color: var(--primary);
+        }
+        .t3-fd-footer {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 10px 15px 13px;
+          border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+        }
+        .t3-fd-footer-right {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+        }
+        .t3-fd-btn {
+          height: 30px;
+          padding: 0 12px;
+          border-radius: 8px;
+          border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+          background: color-mix(in srgb, var(--foreground) 4%, transparent);
+          color: var(--foreground);
+          font-size: 12px;
+          font-weight: 550;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          cursor: pointer;
+          transition: background-color 120ms ease, border-color 120ms ease;
+        }
+        .t3-fd-btn:hover {
+          background: color-mix(in srgb, var(--foreground) 9%, transparent);
+        }
+        .t3-fd-btn--primary {
+          background: var(--primary);
+          border-color: var(--primary);
+          color: var(--primary-foreground, #fff);
+        }
+        .t3-fd-btn--primary:hover {
+          background: color-mix(in srgb, var(--primary) 88%, #000 12%);
+        }
+        .t3-fd-btn--danger {
+          color: var(--destructive, #ef4444);
+          border-color: color-mix(in srgb, var(--destructive, #ef4444) 35%, transparent);
+          background: color-mix(in srgb, var(--destructive, #ef4444) 8%, transparent);
+        }
+        .t3-fd-btn--danger:hover {
+          background: color-mix(in srgb, var(--destructive, #ef4444) 16%, transparent);
         }
 
         .t3-rail-scroll {
@@ -3801,11 +5397,18 @@
       return line;
     }
 
+    function clearFavDropHighlights() {
+      document.querySelectorAll('.t3-rail-btn[data-fav-drop-target="1"]').forEach((el) => {
+        el.removeAttribute('data-fav-drop-target');
+      });
+    }
+
     function cleanupRailDragVisuals() {
       const ghost = document.getElementById('t3-rail-drag-ghost');
       if (ghost) ghost.remove();
       const line = document.getElementById('t3-rail-drop-line');
       if (line) line.setAttribute('data-visible', '0');
+      clearFavDropHighlights();
       document.querySelectorAll('.t3-rail-btn[data-dragging="1"]').forEach((el) => {
         el.removeAttribute('data-dragging');
       });
@@ -3818,12 +5421,82 @@
     function computeRailDropTarget(drag, rawClientY) {
       const rail = document.getElementById('t3-project-rail');
       if (!rail) return null;
+      clearFavDropHighlights();
       const railRect = rail.getBoundingClientRect();
       const dragHeight = Number(drag.height) > 0 ? Number(drag.height) : 54;
       const dragOffsetY = Number.isFinite(drag.offsetY) ? drag.offsetY : dragHeight / 2;
       const probeY = rawClientY - dragOffsetY + dragHeight / 2;
 
+      if (drag.kind === 'favorite') {
+        const favBox = rail.querySelector('.t3-rail-favs');
+        if (!favBox) return null;
+        const favRect = favBox.getBoundingClientRect();
+        const favBtns = [...favBox.querySelectorAll('button.t3-rail-btn[data-rail-kind="favorite"]')];
+        if (favBtns.length <= 1) return null;
+        const origIdx = favBtns.findIndex((b) => b.getAttribute('data-fav-id') === drag.favId);
+        const otherBtns = favBtns.filter((b) => b.getAttribute('data-fav-id') !== drag.favId);
+        let insertIndex = otherBtns.length;
+        for (let i = 0; i < otherBtns.length; i++) {
+          const r = otherBtns[i].getBoundingClientRect();
+          if (probeY < r.top + r.height / 2) {
+            insertIndex = i;
+            break;
+          }
+        }
+        const isNoOp = origIdx >= 0 && insertIndex === origIdx;
+        let indicatorY = favRect.top + 3;
+        if (insertIndex <= 0) {
+          indicatorY = otherBtns[0].getBoundingClientRect().top - 2;
+        } else if (insertIndex >= otherBtns.length) {
+          indicatorY = otherBtns[otherBtns.length - 1].getBoundingClientRect().bottom + 1;
+        } else {
+          const prevRect = otherBtns[insertIndex - 1].getBoundingClientRect();
+          const nextRect = otherBtns[insertIndex].getBoundingClientRect();
+          indicatorY = (prevRect.bottom + nextRect.top) / 2;
+        }
+        indicatorY = Math.max(favRect.top + 2, Math.min(favRect.bottom - 2, indicatorY));
+        return {
+          kind: 'favorite',
+          insertIndex,
+          isNoOp,
+          indicatorLeft: railRect.left + 10,
+          indicatorWidth: railRect.width - 20,
+          indicatorY,
+        };
+      }
+
       if (drag.kind === 'project') {
+        const favBox = rail.querySelector('.t3-rail-favs');
+        if (favBox) {
+          const favRect = favBox.getBoundingClientRect();
+          if (probeY >= favRect.top - 4 && probeY <= favRect.bottom + 2) {
+            const favTargets = [
+              ...favBox.querySelectorAll(
+                'button.t3-rail-btn[data-rail-kind="favorite"], button.t3-rail-btn[data-rail-value="__fav_add__"]'
+              ),
+            ];
+            for (const fBtn of favTargets) {
+              const r = fBtn.getBoundingClientRect();
+              if (probeY >= r.top - 3 && probeY <= r.bottom + 3) {
+                fBtn.setAttribute('data-fav-drop-target', '1');
+                if (fBtn.getAttribute('data-rail-value') === '__fav_add__') {
+                  return {
+                    kind: 'create-favorite-from-drop',
+                    isNoOp: false,
+                    hideLine: true,
+                  };
+                }
+                return {
+                  kind: 'link-to-favorite',
+                  favId: fBtn.getAttribute('data-fav-id'),
+                  isNoOp: false,
+                  hideLine: true,
+                };
+              }
+            }
+          }
+        }
+
         const scrollBox = rail.querySelector('.t3-rail-scroll');
         if (!scrollBox) return null;
         const scRect = scrollBox.getBoundingClientRect();
@@ -3978,6 +5651,32 @@
         return;
       }
 
+      if (drag.kind === 'project' && dropTarget.kind === 'link-to-favorite') {
+        pendingRailRenderAfterDrag = false;
+        addProjectToFavorite(dropTarget.favId, drag.value);
+        return;
+      }
+
+      if (drag.kind === 'project' && dropTarget.kind === 'create-favorite-from-drop') {
+        pendingRailRenderAfterDrag = false;
+        invalidateRailSignatures();
+        renderProjectRail();
+        openFavoriteEditorDialog(null, [drag.value]);
+        return;
+      }
+
+      if (drag.kind === 'favorite' && dropTarget.kind === 'favorite') {
+        const curFavs = [...loadRailFavorites()];
+        const moving = curFavs.find((f) => f.id === drag.favId);
+        if (!moving) return;
+        const others = curFavs.filter((f) => f.id !== drag.favId);
+        const clamped = Math.max(0, Math.min(others.length, dropTarget.insertIndex));
+        others.splice(clamped, 0, moving);
+        pendingRailRenderAfterDrag = false;
+        saveRailFavorites(others);
+        return;
+      }
+
       if (drag.kind === 'project' && dropTarget.kind === 'project') {
         const nextPinned = Boolean(dropTarget.targetPinned);
         if (nextPinned !== Boolean(drag.pinned)) {
@@ -4053,7 +5752,7 @@
       const target = computeRailDropTarget(drag, drag.lastY);
       drag.dropTarget = target;
       const line = ensureDragOverlays();
-      if (target && !target.isNoOp) {
+      if (target && !target.isNoOp && !target.hideLine) {
         line.style.left = `${Math.round(target.indicatorLeft)}px`;
         line.style.width = `${Math.round(target.indicatorWidth)}px`;
         line.style.top = `${Math.round(target.indicatorY)}px`;
@@ -4145,6 +5844,7 @@
             closeRailContextMenu();
             closeNotifPopover();
             closeExportPopover();
+            closeFavPopover();
             closeWorkflowQuickHubFromRail();
             btn.setAttribute('data-dragging', '1');
             try {
@@ -4300,11 +6000,12 @@
       }
     }
 
-    function invokeProjectSelection(targetValue, mouseEvent) {
+    function invokeProjectSelection(targetValue, mouseEvent, options) {
       const shiftKey = Boolean(mouseEvent?.shiftKey);
+      const revealInRail = Boolean(options?.revealInRail);
       const bridge = window.__t3mProjectRailBridge;
       if (bridge && typeof bridge.selectProjectScope === 'function') {
-        const handled = bridge.selectProjectScope(targetValue, shiftKey);
+        const handled = bridge.selectProjectScope(targetValue, shiftKey, { revealInRail });
         if (handled) {
           renderProjectRail();
           return;
@@ -4343,6 +6044,7 @@
         !shiftKey;
 
       if (isSingleSelected) {
+        if (revealInRail) requestAnimationFrame(() => revealRailProjectButton(targetValue));
         leaveNonChat();
         return;
       }
@@ -4358,6 +6060,7 @@
         cancel: () => {},
         allowPropagation: () => {},
       });
+      if (revealInRail) requestAnimationFrame(() => revealRailProjectButton(targetValue));
       leaveNonChat();
     }
 
@@ -4386,7 +6089,7 @@
 
     function updateRailButton(btn, cfg) {
       btn.__t3Cfg = cfg;
-      const nextClassName = `t3-rail-btn${cfg.compact ? ' t3-rail-btn--compact' : ''}${cfg.utility ? ' t3-rail-btn--utility' : ''}`;
+      const nextClassName = `t3-rail-btn${cfg.compact ? ' t3-rail-btn--compact' : ''}${cfg.utility ? ' t3-rail-btn--utility' : ''}${cfg.extraClass ? ` ${cfg.extraClass}` : ''}`;
       if (btn.className !== nextClassName) {
         btn.className = nextClassName;
       }
@@ -4397,6 +6100,8 @@
       syncElementAttr(btn, 'data-notif-active', cfg.notifActive ? '1' : null);
       syncElementAttr(btn, 'data-export-on', cfg.exportState != null ? (cfg.exportState ? '1' : '0') : null);
       syncElementAttr(btn, 'data-popover-open', cfg.popoverOpen ? '1' : null);
+      syncElementAttr(btn, 'data-fav-id', cfg.favId || null);
+      syncElementAttr(btn, 'data-fav-linked-active', cfg.favLinkedActive ? '1' : null);
       syncElementAttr(btn, 'aria-label', cfg.ariaLabel || cfg.label);
       syncElementAttr(btn, 'data-rail-value', cfg.value);
 
@@ -4599,6 +6304,8 @@
       return Boolean(
         document.getElementById('t3-notif-popover')?.getAttribute('data-open') === '1' ||
           document.getElementById('t3-export-popover')?.getAttribute('data-open') === '1' ||
+          document.getElementById('t3-fav-popover')?.getAttribute('data-open') === '1' ||
+          document.getElementById('t3-fav-dialog-backdrop')?.getAttribute('data-open') === '1' ||
           document.getElementById('t3-rail-ctx-menu')?.getAttribute('data-open') === '1' ||
           document.getElementById('t3-rail-ctx-submenu')?.getAttribute('data-open') === '1' ||
           document.getElementById('t3-rail-tooltip')?.getAttribute('data-visible') === '1' ||
@@ -4611,6 +6318,8 @@
       closeRailContextMenu();
       closeNotifPopover();
       closeExportPopover();
+      closeFavPopover();
+      closeFavoriteEditorDialog();
     }
 
     function closeAllFloatingPopovers() {
@@ -4807,19 +6516,34 @@
         document.getElementById('t3-notif-popover')?.getAttribute('data-open') === '1';
       const exportEnabled = isThreadExportEnabled();
 
-      const rawRailInputSig = buildRawRailInputSignature({
-        selectedSet,
-        projectItems,
-        projects,
-        threads,
-        bridge,
-        utilityOrder,
-        utilityTopSet,
-        wfSummary,
-        exportPopOpen,
-        notifPopOpen,
-        exportEnabled,
-      });
+      const favPopOpen =
+        document.getElementById('t3-fav-popover')?.getAttribute('data-open') === '1'
+          ? activeFavPopoverId || '1'
+          : '0';
+      const favs = loadRailFavorites();
+      const favsSig =
+        railFavoritesVer +
+        ':' +
+        favPopOpen +
+        ':' +
+        favs.map((f) => `${f.id}:${f.name}:${f.icon}:${f.color}:${f.projectKeys.join(',')}`).join(';');
+
+      const rawRailInputSig =
+        buildRawRailInputSignature({
+          selectedSet,
+          projectItems,
+          projects,
+          threads,
+          bridge,
+          utilityOrder,
+          utilityTopSet,
+          wfSummary,
+          exportPopOpen,
+          notifPopOpen,
+          exportEnabled,
+        }) +
+        '|' +
+        favsSig;
 
       const existingRail = document.getElementById('t3-project-rail');
       if (
@@ -4901,9 +6625,12 @@
       });
 
       const { pinnedTier, unpinnedTier, combined: enriched } = sortRailItemsWithOrder(rawEnriched);
+      latestEnrichedProjects = enriched;
       const allCombinedValues = enriched.map((e) => e.value);
 
       const railSignature =
+        favsSig +
+        '|' +
         [...selectedSet].sort().join(',') +
         '|' +
         loadRailOrder().join(',') +
@@ -4996,10 +6723,11 @@
 
       let dragCap = rail.querySelector(':scope > .t3-rail-drag-cap');
       let topBox = rail.querySelector(':scope > .t3-rail-top');
+      let favBox = rail.querySelector(':scope > .t3-rail-favs');
       let scrollBox = rail.querySelector(':scope > .t3-rail-scroll');
       let bottomBox = rail.querySelector(':scope > .t3-rail-bottom');
 
-      if (!topBox || !scrollBox || !bottomBox) {
+      if (!topBox || !favBox || !scrollBox || !bottomBox) {
         rail.innerHTML = '';
         if (IS_ELECTRON) {
           dragCap = document.createElement('div');
@@ -5009,6 +6737,9 @@
         }
         topBox = document.createElement('div');
         topBox.className = 't3-rail-top';
+        favBox = document.createElement('div');
+        favBox.className = 't3-rail-favs';
+        favBox.setAttribute('aria-label', '项目收藏夹');
         scrollBox = document.createElement('div');
         scrollBox.className = 't3-rail-scroll';
         scrollBox.setAttribute('role', 'tablist');
@@ -5016,6 +6747,7 @@
         bottomBox = document.createElement('div');
         bottomBox.className = 't3-rail-bottom';
         rail.appendChild(topBox);
+        rail.appendChild(favBox);
         rail.appendChild(scrollBox);
         rail.appendChild(bottomBox);
       } else if (IS_ELECTRON && !dragCap) {
@@ -5060,59 +6792,6 @@
           badgeCount: 0,
           onClick: (_e, btnEl) => toggleExportPopover(btnEl),
         },
-        __group__: {
-          value: '__group__',
-          label: '分组',
-          shortLabel: '分组',
-          ariaLabel: '自定义侧边栏分类与关键词',
-          tipTitle: '侧边栏分类设置',
-          tipSub: '自定义标签 · 关键词 · 支持拖动 · 右键可上下移动',
-          compact: true,
-          utility: true,
-          iconKey: 'svg:layers',
-          iconSvg: svgIcon('layers', 16),
-          badgeCount: 0,
-          onClick: () => {
-            window.dispatchEvent(new CustomEvent('t3m:open-category-settings'));
-          },
-        },
-        __manage__: {
-          value: '__manage__',
-          label: '管理',
-          shortLabel: '管理',
-          ariaLabel: '搜索、置顶与管理项目',
-          tipTitle: '搜索与管理项目',
-          tipSub: '置顶排序 · 项目设置 · 支持拖动 · 右键可上下移动',
-          compact: true,
-          utility: true,
-          iconKey: 'svg:sliders-horizontal',
-          iconSvg: svgIcon('sliders-horizontal', 16),
-          badgeCount: 0,
-          onClick: () => {
-            const curBridge = window.__t3mProjectRailBridge;
-            if (curBridge && typeof curBridge.openProjectManager === 'function') {
-              curBridge.openProjectManager();
-              return;
-            }
-            const curTrigger =
-              document.querySelector('[data-slot="sidebar"] [data-slot="combobox-trigger"]') || triggerBtn;
-            curTrigger?.click();
-          },
-        },
-        'add-project': {
-          value: 'add-project',
-          label: '添加',
-          shortLabel: '添加',
-          ariaLabel: '添加新项目',
-          tipTitle: '添加项目',
-          tipSub: '注册本地目录或克隆仓库 · 支持拖动 · 右键可上下移动',
-          compact: true,
-          utility: true,
-          iconKey: 'svg:folder-plus',
-          iconSvg: svgIcon('folder-plus', 16),
-          badgeCount: 0,
-          onClick: (e) => invokeProjectSelection('add-project', e),
-        },
       };
 
       const topUtilityValues = utilityOrder.filter((id) => utilityTopSet.has(id));
@@ -5136,7 +6815,7 @@
           shortLabel: '所有项目',
           ariaLabel: `所有项目，${allStatusText}`,
           tipTitle: '所有项目',
-          tipSub: allStatusText,
+          tipSub: `${allStatusText} · 右键可新建收藏夹`,
           role: 'tab',
           selected: allSelected,
           colorHex: 'var(--primary)',
@@ -5145,6 +6824,7 @@
           badgeCount: stats.totalActive,
           badgeRunning: stats.totalRunning > 0,
           onClick: (e) => invokeProjectSelection('all', e),
+          onContextMenu: (e) => openAllProjectsContextMenu(e),
         },
       });
       const pinnedTierValues = pinnedTier.map((e) => e.value);
@@ -5163,9 +6843,93 @@
           },
         });
       }
-      topSpecs.push({
+
+      // 1.5 macOS Finder-style Multi-Favorites Links directly below "所有项目"
+      const favSpecs = [];
+      for (let fIdx = 0; fIdx < favs.length; fIdx++) {
+        const fav = favs[fIdx];
+        const linkedItems = resolveFavoriteLinkedItems(fav, enriched);
+        const linkedKeys = linkedItems.map((x) => x.value);
+        let favActiveCount = 0;
+        let favRunningCount = 0;
+        for (const li of linkedItems) {
+          favActiveCount += li.activeCount || 0;
+          favRunningCount += li.runningCount || 0;
+        }
+        const isMergedScopeMatch =
+          linkedKeys.length >= 2 &&
+          selectedSet.size === linkedKeys.length &&
+          linkedKeys.every((k) => selectedSet.has(k));
+        const containsCurrentProject =
+          !selectedSet.has('all') && linkedKeys.some((k) => selectedSet.has(k));
+        const isPopOpen = favPopOpen === fav.id;
+        const cHex = COLOR_MAP[fav.color] || COLOR_MAP.amber;
+        const subDesc =
+          linkedItems.length === 0
+            ? '空收藏夹 · 点击或将项目拖入此处添加快捷链接'
+            : linkedItems.length === 1
+              ? `快捷直达：${linkedItems[0].label} · 右键管理或添加更多项目`
+              : `${linkedItems.length} 个项目快捷链接 · 点击展开清单 · 右键合并查看或编辑`;
+
+        favSpecs.push({
+          kind: 'button',
+          railKey: `btn:fav:${fav.id}`,
+          cfg: {
+            value: `fav:${fav.id}`,
+            favId: fav.id,
+            extraClass: 't3-rail-btn--fav',
+            label: fav.name,
+            shortLabel: shortRailLabel(fav.name),
+            ariaLabel: `收藏夹 ${fav.name}，${linkedItems.length} 个项目`,
+            tipTitle: `收藏夹 · ${fav.name}`,
+            tipSub: subDesc,
+            role: 'tab',
+            selected: isMergedScopeMatch,
+            favLinkedActive: containsCurrentProject,
+            popoverOpen: isPopOpen,
+            colorHex: cHex,
+            iconKey: `svg:${fav.icon || 'folder-heart'}`,
+            iconSvg: svgIcon(fav.icon || 'folder-heart', 15),
+            badgeCount: favActiveCount,
+            badgeRunning: favRunningCount > 0,
+            dragMeta: { kind: 'favorite', favId: fav.id, value: `fav:${fav.id}` },
+            onClick: (e, btnEl) => {
+              if (linkedItems.length === 1) {
+                closeFavPopover();
+                invokeProjectSelection(linkedItems[0].value, e, { revealInRail: true });
+              } else {
+                toggleFavPopover(fav.id, btnEl);
+              }
+            },
+            onContextMenu: (e, btnEl) =>
+              openFavoriteContextMenu(e, fav, btnEl, fIdx, favs.length),
+          },
+        });
+      }
+
+      favSpecs.push({
+        kind: 'button',
+        railKey: 'btn:__fav_add__',
+        cfg: {
+          value: '__fav_add__',
+          extraClass: favs.length > 0 ? 't3-rail-btn--fav-plus' : 't3-rail-btn--fav-empty',
+          label: '收藏夹',
+          shortLabel: '收藏夹',
+          ariaLabel: '新建项目收藏夹',
+          tipTitle: '新建收藏夹',
+          tipSub: '类似 Mac 访达收藏夹 · 仅保存快捷链接，不打乱原项目位置 · 支持将项目直接拖入此处',
+          compact: true,
+          utility: true,
+          iconKey: favs.length > 0 ? 'svg:plus' : 'svg:folder-heart',
+          iconSvg: svgIcon(favs.length > 0 ? 'plus' : 'folder-heart', favs.length > 0 ? 13 : 15),
+          badgeCount: 0,
+          onClick: () => openFavoriteEditorDialog(null, []),
+          onContextMenu: (e) => openAllProjectsContextMenu(e),
+        },
+      });
+      favSpecs.push({
         kind: 'divider',
-        railKey: 'div:top',
+        railKey: 'div:fav',
         className: 't3-rail-divider',
       });
 
@@ -5190,7 +6954,7 @@
         if (item.pinned) subParts.push('已置顶');
         if (item.runningCount > 0) subParts.push(`${item.runningCount} 运行中`);
         else if (item.activeCount > 0) subParts.push(`${item.activeCount} 活跃`);
-        subParts.push('支持拖动排序 · 右键可置顶或导出文件夹');
+        subParts.push('支持拖动排序或拖入上方收藏夹 · 右键可加入收藏夹 / 置顶 / 导出');
 
         const tierForItem = item.pinned ? pinnedTier : unpinnedTier;
         scrollSpecs.push({
@@ -5275,6 +7039,7 @@
             }
             closeNotifPopover();
             closeExportPopover();
+            closeFavPopover();
             closeRailContextMenu();
             const hub = window.__t3mWorkflowHub;
             if (hub && typeof hub.toggle === 'function') {
@@ -5296,8 +7061,12 @@
       });
 
       patchRailZone(topBox, topSpecs);
+      patchRailZone(favBox, favSpecs);
       patchRailZone(bottomBox, bottomSpecs);
       patchRailZone(scrollBox, scrollSpecs);
+      if (activeFavPopoverId && document.getElementById('t3-fav-popover')?.getAttribute('data-open') === '1') {
+        renderFavPopoverContent(activeFavPopoverId);
+      }
     }
 
     function dismissPopoversIfModalOrRouteCovered() {
@@ -5604,7 +7373,7 @@
             activeEl.tagName === 'TEXTAREA' ||
             activeEl.isContentEditable) &&
           activeEl.closest?.(
-            '#t3-notif-popover, #t3-export-popover, #t3-rail-ctx-menu, #t3-rail-ctx-submenu, [aria-label="工作流快捷总览"], [data-project-scope-popup="true"]'
+            '#t3-notif-popover, #t3-export-popover, #t3-fav-popover, #t3-fav-dialog, #t3-rail-ctx-menu, #t3-rail-ctx-submenu, [aria-label="工作流快捷总览"], [data-project-scope-popup="true"]'
           )
       );
       if (crossedMobileBreakpoint || (widthDelta >= 24 && !focusInFloatingInput)) {
@@ -5661,14 +7430,25 @@
         !ev ||
         !ev.key ||
         ev.key === RAIL_ORDER_KEY ||
+        ev.key === RAIL_FAVORITES_KEY ||
         ev.key === RAIL_UTILITY_ORDER_KEY ||
         ev.key === RAIL_UTILITY_TOP_SET_KEY
       ) {
         if (!ev || !ev.key || ev.key === RAIL_ORDER_KEY) cachedRailOrder = null;
+        if (!ev || !ev.key || ev.key === RAIL_FAVORITES_KEY) {
+          cachedRailFavorites = null;
+          railFavoritesVer++;
+        }
         if (!ev || !ev.key || ev.key === RAIL_UTILITY_ORDER_KEY) cachedUtilityOrder = null;
         if (!ev || !ev.key || ev.key === RAIL_UTILITY_TOP_SET_KEY) cachedUtilityTopSet = null;
         invalidateRailSignatures();
         renderProjectRail();
+      }
+    };
+    const onRevealRailProject = (ev) => {
+      const targetKey = ev?.detail?.projectKey;
+      if (typeof targetKey === 'string' && targetKey) {
+        requestAnimationFrame(() => revealRailProjectButton(targetKey));
       }
     };
     document.addEventListener('visibilitychange', onVisChange);
@@ -5680,6 +7460,7 @@
     window.addEventListener('t3m:thread-export-prefs-changed', onExportChanged);
     window.addEventListener('t3m:workflow-hub-state', onWorkflowHubState);
     window.addEventListener('t3m:sidebar-bridge-sync', onSidebarBridgeSync);
+    window.addEventListener('t3m:reveal-rail-project', onRevealRailProject);
     window.addEventListener('storage', onStorageSync);
 
     window.__T3_WEB_ENHANCER_CLEANUP__ = () => {
@@ -5687,6 +7468,7 @@
       clearTimeout(initTimer);
       clearInterval(pollTimer);
       if (streamingBadgeTimer) clearTimeout(streamingBadgeTimer);
+      if (railLocateTimer) clearTimeout(railLocateTimer);
       document.removeEventListener('visibilitychange', onVisChange);
       window.removeEventListener('resize', onWindowResize);
       window.removeEventListener('hashchange', onRouteChange);
@@ -5696,6 +7478,7 @@
       window.removeEventListener('t3m:thread-export-prefs-changed', onExportChanged);
       window.removeEventListener('t3m:workflow-hub-state', onWorkflowHubState);
       window.removeEventListener('t3m:sidebar-bridge-sync', onSidebarBridgeSync);
+      window.removeEventListener('t3m:reveal-rail-project', onRevealRailProject);
       window.removeEventListener('storage', onStorageSync);
       document.removeEventListener('pointerdown', onDocPointerDown);
       document.removeEventListener('keydown', onDocKeyDown);

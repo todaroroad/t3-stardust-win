@@ -105,9 +105,14 @@
       "mustInclude": [
         "data-t3m-feature=\"t3m-sidebar\"",
         "StardustAllProjectsWorkbench",
-        "StardustSidebarCategoryModals",
         "StardustWorkflowQuickHubHost",
-        "resolveSidebarSettledShelfCounts"
+        "resolveSidebarSettledShelfCounts",
+        "t3m:reveal-rail-project",
+        "selectProjectScopes"
+      ],
+      "mustNotInclude": [
+        "StardustAllProjectsRecentSection",
+        "StardustSidebarCategoryModals"
       ]
     },
     {
@@ -127,7 +132,15 @@
       "id": "P1.static-assets.enhancer",
       "priority": "P1",
       "file": "apps/web/public/t3m/stardust-enhancer.js",
-      "mustInclude": ["stardust"]
+      "mustInclude": [
+        "stardust",
+        "t3m:rail-favorites:v1",
+        "t3m:reveal-rail-project",
+        "t3-fav-popover"
+      ],
+      "mustNotInclude": [
+        "t3m:open-category-settings"
+      ]
     },
     {
       "id": "P1.chat.addons",

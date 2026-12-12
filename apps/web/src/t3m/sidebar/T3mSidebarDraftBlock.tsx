@@ -319,9 +319,30 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               isProjectScoped={props.isProjectScoped ?? false}
               onProjectClick={props.onProjectClick}
             />
-            <span className="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label">
-              {props.projectDisplayName ?? "新草稿"}
-            </span>
+            {props.projectDisplayName && props.onProjectClick ? (
+              <button
+                type="button"
+                tabIndex={-1}
+                title={
+                  props.isProjectScoped
+                    ? "返回所有项目"
+                    : `进入项目「${props.projectDisplayName}」`
+                }
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  props.onProjectClick?.(props.environmentId, props.projectId);
+                }}
+                className="min-w-0 flex-1 cursor-pointer truncate text-left text-xs font-medium text-secondary-label outline-none transition-colors duration-150 hover:text-sidebar-foreground hover:underline decoration-sidebar-foreground/35 underline-offset-2"
+              >
+                {props.projectDisplayName}
+              </button>
+            ) : (
+              <span className="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label">
+                {props.projectDisplayName ?? "新草稿"}
+              </span>
+            )}
             <span className="shrink-0 text-[11px] font-medium text-amber-400/90">新草稿</span>
             <span
               className={cn(
@@ -430,9 +451,30 @@ const SidebarPendingThreadDraftRow = memo(function SidebarPendingThreadDraftRow(
               isProjectScoped={props.isProjectScoped ?? false}
               onProjectClick={props.onProjectClick}
             />
-            <span className="min-w-0 flex-1 truncate text-xs font-normal text-secondary-label">
-              {props.projectDisplayName}
-            </span>
+            {props.projectDisplayName && props.onProjectClick ? (
+              <button
+                type="button"
+                tabIndex={-1}
+                title={
+                  props.isProjectScoped
+                    ? "返回所有项目"
+                    : `进入项目「${props.projectDisplayName}」`
+                }
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  props.onProjectClick?.(thread.environmentId, thread.projectId);
+                }}
+                className="min-w-0 flex-1 cursor-pointer truncate text-left text-xs font-normal text-secondary-label outline-none transition-colors duration-150 hover:text-sidebar-foreground hover:underline decoration-sidebar-foreground/35 underline-offset-2"
+              >
+                {props.projectDisplayName}
+              </button>
+            ) : (
+              <span className="min-w-0 flex-1 truncate text-xs font-normal text-secondary-label">
+                {props.projectDisplayName}
+              </span>
+            )}
             <span className="ml-auto flex h-5 shrink-0 items-center gap-1">
               <span className="text-[11px] font-medium text-amber-400/90 group-hover/sidebar-row:hidden">
                 待发送

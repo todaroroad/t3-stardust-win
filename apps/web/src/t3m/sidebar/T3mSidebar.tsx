@@ -3,28 +3,18 @@ import {
   clearSidebarCardClickNavigation,
   markSidebarCardClickNavigation,
   observeThreadCompletedHoldInRender,
-  openStardustThreadCategoryPicker,
   type SidebarCardClickOrigin,
   type SidebarCardClickSourceSlot,
   useActiveSidebarCardClickOrigin,
-  useCollapsedCategories,
   useHeldCompletedThreadsVersion,
   usePendingEditsCollapsed,
   usePinnedSectionCollapsed,
-  useRecentSectionCollapsed,
-  useStardustCategorySettings,
-  useThreadCategoryOverrides,
   wasRecentSidebarCardClick,
 } from "../../components/sidebar/stardustCategories";
 import {
-  computeStardustRecentThreads,
-  computeVisibleStardustCategoryThreadEntries,
-  StardustAllProjectsCategories,
   StardustAllProjectsPinnedHeader,
-  StardustAllProjectsRecentSection,
   StardustAllProjectsTopWorkbench,
 } from "../../components/sidebar/StardustAllProjectsWorkbench";
-import { StardustSidebarCategoryModals } from "../../components/sidebar/StardustSidebarCategoryModals";
 import {
   StardustThreadExportDialogHost,
   exportThreadsQuick,
@@ -1685,10 +1675,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
-  const stardustCatSettings = useStardustCategorySettings();
-  const collapsedCategories = useCollapsedCategories();
-  const categoryOverrides = useThreadCategoryOverrides();
-  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
   const existingDraftThreadKeys = useComposerDraftStore(
     useShallow((store) => {
       const keys: string[] = [];
@@ -1706,8 +1692,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isPinnedSectionCollapsed = usePinnedSectionCollapsed(
     isAllProjectsSidebarMode ? "all" : "scoped",
   );
-  const isRecentSectionCollapsed = useRecentSectionCollapsed();
   const hidePinnedRows = !isSearchingThreads && isPinnedSectionCollapsed;
+  const revealProjectInRail = useStableCallback((projectKey: string) => {
+    if (typeof window === "undefined" || !projectKey) return;
+    window.dispatchEvent(
+      new CustomEvent("t3m:reveal-rail-project", {
+        detail: { projectKey },
+      }),
+    );
+  });
   const handleJumpToProjectIcon = useStableCallback(
     (environmentId: EnvironmentId, projectId: ProjectId) => {
       const group = projectGroupByMemberKey.get(`${environmentId}:${projectId}`);
@@ -1717,6 +1710,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         setProjectScopeKeys([]);
       } else {
         setProjectScopeKeys([group.projectKey]);
+        revealProjectInRail(group.projectKey);
       }
     },
   );
@@ -1766,7 +1760,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
-    folderGroups: (boringSidebarEnabled || (scopedProjectGroups.length === 0 && stardustCatSettings.enabled && stardustCatSettings.preset === "project"))
+    folderGroups: boringSidebarEnabled
       ? scopedProjectGroups.length === 0
         ? // An archived project keeps a folder for its active threads, below the rest.
           [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
@@ -1775,23 +1769,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
     boringFoldersOnly: boringSidebarEnabled,
-    useSubfolderOrdering:
-      isAllProjectsSidebarMode &&
-      stardustCatSettings.enabled &&
-      stardustCatSettings.preset !== "project" &&
-      !boringSidebarEnabled,
+    useSubfolderOrdering: false,
     workingAtTop: true,
     hidePinnedRows,
     clickedCardOrigin: activeCardClickOrigin,
-    recentSectionVisible: isAllProjectsSidebarMode && !isRecentSectionCollapsed,
+    recentSectionVisible: false,
     pendingSectionVisible: !isSearchingThreads && !isPendingEditsCollapsed,
   });
-
-  const stardustCustomCatsActive =
-    isAllProjectsSidebarMode &&
-    stardustCatSettings.enabled &&
-    stardustCatSettings.preset !== "project" &&
-    projectFolders === null;
 
   const {
     visibleRowSlotIds,
@@ -1836,22 +1820,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
     }
 
-    const visibleRecentThreads =
-      isAllProjectsSidebarMode && !isRecentSectionCollapsed
-        ? computeStardustRecentThreads(listedThreads, localLastVisitedAtById)
-        : EMPTY_THREADS;
-
     const visiblePinnedThreads = hidePinnedRows ? EMPTY_THREADS : pinnedThreads;
-
-    const visibleCategoryEntries = stardustCustomCatsActive
-      ? computeVisibleStardustCategoryThreadEntries({
-          activeThreads: subfolderThreads,
-          settings: stardustCatSettings,
-          overrides: categoryOverrides,
-          collapsedSet: collapsedCategories,
-          projectDisplayNameByKey,
-        })
-      : [];
 
     const slotIds = new Set<string>();
     const visualKeys: string[] = [];
@@ -1877,43 +1846,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const k = threadShellKey(t);
       recordVisualSlot(k, pinnedSet.has(k) ? "working" : undefined);
     }
-    // 3. Recent 10 (in All Projects when expanded)
-    for (const t of visibleRecentThreads) {
-      recordVisualSlot(threadShellKey(t), "recent");
-    }
-    // 4. Pinned (when not collapsed)
+    // 3. Pinned (when not collapsed)
     for (const t of visiblePinnedThreads) {
       recordVisualSlot(threadShellKey(t), undefined);
     }
-    // 5. Middle active tier: Project folders / Custom categories / Base active rows
+    // 4. Middle active tier: Project folders / Base active rows
     if (projectFolders !== null) {
       for (const folder of projectFolders) {
         for (const t of folder.threads) {
           recordVisualSlot(threadShellKey(t), "folder");
         }
       }
-    } else if (stardustCustomCatsActive) {
-      for (const { categoryId, thread } of visibleCategoryEntries) {
-        recordVisualSlot(threadShellKey(thread), `cat:${categoryId}`);
-      }
     } else {
       for (const t of activeThreads) {
         recordVisualSlot(threadShellKey(t), undefined);
       }
     }
-    // 6. Snoozed shelf (visible rows)
+    // 5. Snoozed shelf (visible rows)
     for (const t of visibleSnoozedThreads) {
       recordVisualSlot(threadShellKey(t), undefined);
     }
-    // 7. Settled shelf (rendered rows)
+    // 6. Settled shelf (rendered rows)
     for (const t of renderedSettledThreads) {
       recordVisualSlot(threadShellKey(t), undefined);
     }
 
     // Deterministic primary slot priority for each visible threadKey:
     // base visible row (`pinned`/`working`[unpinned]/`active`/`snoozed`/`settled`)
-    // -> visible `folder` -> visible expanded `cat:*` -> `slot:working`[pinned]
-    // -> visible expanded `recent` -> visible expanded `pending`
+    // -> visible `folder` -> `slot:working`[pinned] -> visible expanded `pending`
     const primaryByKey = new Map<string, string>();
     const assignPrimary = (threadKey: string, slotTag?: string) => {
       if (primaryByKey.has(threadKey)) return;
@@ -1939,7 +1899,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const k = threadShellKey(t);
       if (!pinnedSet.has(k)) assignPrimary(k);
     }
-    if (projectFolders === null && !stardustCustomCatsActive) {
+    if (projectFolders === null) {
       for (const t of activeThreads) assignPrimary(threadShellKey(t));
     }
     for (const t of visibleSnoozedThreads) assignPrimary(threadShellKey(t));
@@ -1949,16 +1909,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         for (const t of folder.threads) assignPrimary(threadShellKey(t), "folder");
       }
     }
-    if (stardustCustomCatsActive) {
-      for (const { categoryId, thread } of visibleCategoryEntries) {
-        assignPrimary(threadShellKey(thread), `cat:${categoryId}`);
-      }
-    }
     for (const t of visibleWorkingThreads) {
       const k = threadShellKey(t);
       if (pinnedSet.has(k)) assignPrimary(k, "working");
     }
-    for (const t of visibleRecentThreads) assignPrimary(threadShellKey(t), "recent");
     for (const t of visiblePendingThreads) assignPrimary(threadShellKey(t), "pending");
 
     // Contiguous section-scoped order for action sweeps on canonical base rows:
@@ -1975,7 +1929,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (!pinnedSet.has(k)) pushSweep(k);
     }
     for (const t of visiblePinnedThreads) pushSweep(threadShellKey(t));
-    if (projectFolders === null && !stardustCustomCatsActive) {
+    if (projectFolders === null) {
       for (const t of activeThreads) pushSweep(threadShellKey(t));
     }
     for (const t of visibleSnoozedThreads) pushSweep(threadShellKey(t));
@@ -2521,12 +2475,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   // Folder rows only drag out to the composer in official compact folder mode;
   // in Stardust modes, `置顶`, `待唤醒` and `已收尾` remain draggable while subfolders/categories own `active`.
-  const stardustCustomCatsDrag =
-    isAllProjectsSidebarMode &&
-    stardustCatSettings.enabled &&
-    stardustCatSettings.preset !== "project";
-  const activeReplacedBySubfolders =
-    !boringSidebarEnabled && (projectFolders !== null || stardustCustomCatsDrag);
+  const activeReplacedBySubfolders = !boringSidebarEnabled && projectFolders !== null;
   const disableListReorderDrag = boringSidebarEnabled;
   const isContextDrag =
     disableListReorderDrag ||
@@ -2639,7 +2588,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             readonly projects: typeof projects;
             readonly threads: readonly EnvironmentThreadShell[];
           };
-          selectProjectScope: (targetValue: string, shiftKey?: boolean) => boolean;
+          selectProjectScope: (
+            targetValue: string,
+            shiftKey?: boolean,
+            options?: { readonly revealInRail?: boolean },
+          ) => boolean;
+          selectProjectScopes: (
+            targetValues: readonly string[],
+            options?: { readonly revealFirstInRail?: boolean },
+          ) => boolean;
           openProjectManager: () => void;
           getLocalVisitedMap: () => Readonly<Record<string, string>>;
           markThreadVisited: (scopedKey: string, visitedAt?: string) => void;
@@ -2669,7 +2626,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         projects,
         threads: listedThreads,
       }),
-      selectProjectScope: (targetValue, shiftKey = false) => {
+      selectProjectScope: (targetValue, shiftKey = false, options) => {
         suppressNextScopeChangeRef.current = false;
         if (targetValue === ADD_PROJECT_SCOPE_ITEM_VALUE) {
           dispatchProjectScopeMenu({ type: "open-changed", open: false });
@@ -2701,17 +2658,49 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (shiftKey) {
           toggleProjectScopeKey(targetValue);
           leaveNonChatRouteIfNeeded();
+          if (options?.revealInRail) revealProjectInRail(targetValue);
           return true;
         }
         const alreadySingleSelected =
           projectScopeKeys.length === 1 && projectScopeKeys[0] === targetValue;
         if (!alreadySingleSelected || threadSearchQuery.trim().length > 0) {
+          if (isSearchingThreads) clearThreadSearch();
           setProjectScopeKeys([targetValue]);
         } else {
           completeSidebarRouteReveal(routeReveal);
           scrollSidebarToTop(sidebarContentRef.current);
         }
+        if (options?.revealInRail) {
+          revealProjectInRail(targetValue);
+        }
         leaveNonChatRouteIfNeeded();
+        return true;
+      },
+      selectProjectScopes: (targetValues, options) => {
+        suppressNextScopeChangeRef.current = false;
+        const validKeys = new Set(
+          projectScopeItems
+            .filter((item) => item.value !== "all" && item.value !== ADD_PROJECT_SCOPE_ITEM_VALUE)
+            .map((item) => item.value),
+        );
+        const nextKeys = targetValues.filter((val, idx, arr) => validKeys.has(val) && arr.indexOf(val) === idx);
+        if (nextKeys.length === 0) return false;
+        if (isSearchingThreads) clearThreadSearch();
+        setProjectScopeKeys(nextKeys);
+        const curPath = router.state.location.pathname;
+        if (
+          curPath === "/workflows" ||
+          curPath === "/pull-requests" ||
+          curPath === "/issues" ||
+          curPath === "/usage" ||
+          curPath.startsWith("/settings") ||
+          curPath.startsWith("/projects/")
+        ) {
+          void router.navigate({ to: "/" });
+        }
+        if (options?.revealFirstInRail && nextKeys[0]) {
+          revealProjectInRail(nextKeys[0]);
+        }
         return true;
       },
       openProjectManager: () => {
@@ -3026,7 +3015,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     snoozedShelfExpanded,
     settledShelfExpanded,
     isPendingEditsCollapsed,
-    isRecentSectionCollapsed,
     isPinnedSectionCollapsed,
     showEmptyState,
   ].join(":");
@@ -3816,20 +3804,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
-          case "move-to-category":
-            openStardustThreadCategoryPicker({
-              threadKey,
-              title: thread.title,
-              projectName: threadProjectGroup?.displayName ?? null,
-            });
-            return;
           case "filter-by-project":
             if (threadProjectGroup) {
-              setProjectScopeKeys(
-                projectScopeKeys.includes(threadProjectGroup.projectKey)
-                  ? []
-                  : [threadProjectGroup.projectKey],
-              );
+              const removing = projectScopeKeys.includes(threadProjectGroup.projectKey);
+              setProjectScopeKeys(removing ? [] : [threadProjectGroup.projectKey]);
+              if (!removing) {
+                revealProjectInRail(threadProjectGroup.projectKey);
+              }
             }
             return;
           case "project-settings":
@@ -4722,17 +4703,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             folderRow ??
                             (slotTag === "pending"
                               ? "shelf:pending-edits"
-                              : slotTag === "recent"
-                                ? "sec:recent-10"
-                                : slotTag?.startsWith("cat:")
-                                  ? slotTag
-                                  : section === "pinned" && pinnedThreads.length > 0
-                                    ? "sec:pinned"
-                                    : section === "working" ||
-                                        section === "snoozed" ||
-                                        section === "settled"
-                                      ? `shelf:${section}`
-                                      : undefined)
+                              : section === "pinned" && pinnedThreads.length > 0
+                                ? "sec:pinned"
+                                : section === "working" ||
+                                    section === "snoozed" ||
+                                    section === "settled"
+                                  ? `shelf:${section}`
+                                  : undefined)
                           }
                           variantAction={
                             section === "snoozed"
@@ -4882,8 +4859,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     ];
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
-                        // Folders or custom categories draw active rows in their own place below.
-                        if ((projectFolders !== null || stardustCustomCatsActive) && item.section === "active") continue;
+                        // Folders draw active rows in their own place below.
+                        if (projectFolders !== null && item.section === "active") continue;
                         if (hidePinnedRows && item.section === "pinned") continue;
                         const rawKey = stripSidebarSlotId(item.key);
                         const rowThread = threadByKey.get(rawKey);
@@ -4962,18 +4939,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
                       switch (item.marker) {
                         case "pinned-header":
-                          if (isAllProjectsWorkbench) {
-                            items.push(
-                              <StardustAllProjectsRecentSection
-                                key="t3m-recent-10-section"
-                                allThreads={listedThreads}
-                                routeRowThreadKey={routeRowThreadKey}
-                                renderThreadRow={(t) =>
-                                  renderThreadRow(t, "active", undefined, "recent")
-                                }
-                              />,
-                            );
-                          }
                           if (pinnedThreads.length > 0) {
                             items.push(
                               <StardustAllProjectsPinnedHeader
@@ -5026,25 +4991,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               isDropTarget={dragTargetSection === "active"}
                             />,
                           );
-                          if (stardustCustomCatsActive) {
-                            items.push(
-                              <StardustAllProjectsCategories
-                                key="t3m-categories-workbench"
-                                activeThreads={subfolderThreads}
-                                workingThreads={workingThreads}
-                                routeRowThreadKey={routeRowThreadKey}
-                                projectDisplayNameByKey={projectDisplayNameByKey}
-                                renderThreadRow={(t, catId) =>
-                                  renderThreadRow(
-                                    t,
-                                    "active",
-                                    undefined,
-                                    catId ? `cat:${catId}` : "cat",
-                                  )
-                                }
-                              />,
-                            );
-                          }
                           break;
                         case "working-header":
                           items.push(
@@ -5165,24 +5111,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         </SidebarGroup>
       </SidebarContent>
       <SidebarChromeFooter topSlot={!isElectron ? sidebarThreadControls : undefined} />
-      <StardustSidebarCategoryModals
-        activeThreads={filterSidebarV2VisibleThreads(listedThreads, null, delegatedUnderParent).flatMap((t) => {
-          if (
-            serverConfigs.has(t.environmentId) &&
-            (t.settledOverride === "settled" || effectiveSnoozed(t, { now: snoozeNow }))
-          ) {
-            return [];
-          }
-          return [
-            {
-              key: scopedThreadKey(scopeThreadRef(t.environmentId, t.id)),
-              title: t.title,
-              projectName:
-                projectDisplayNameByKey.get(`${t.environmentId}:${t.projectId}`) ?? null,
-            },
-          ];
-        })}
-      />
       <StardustThreadExportDialogHost />
       <StardustWorkflowQuickHubHost />
     </SidebarFolderDrop>

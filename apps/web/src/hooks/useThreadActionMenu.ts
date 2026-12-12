@@ -1,6 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { openStardustThreadCategoryPicker } from "../components/sidebar/stardustCategories";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
@@ -213,18 +212,6 @@ export function useThreadActionMenu(input: {
         case "find":
           onFind?.(threadRef);
           return;
-        case "move-to-category": {
-          const project = projects.find(
-            (candidate) =>
-              candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
-          );
-          openStardustThreadCategoryPicker({
-            threadKey: scopedThreadKey(threadRef),
-            title: thread.title,
-            projectName: project?.title ?? null,
-          });
-          return;
-        }
         case "project-settings": {
           const project = projects.find(
             (candidate) =>
