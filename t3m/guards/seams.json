@@ -108,11 +108,13 @@
         "StardustWorkflowQuickHubHost",
         "resolveSidebarSettledShelfCounts",
         "t3m:reveal-rail-project",
-        "selectProjectScopes"
+        "jumpFromFavoriteToAllProjects",
+        "T3mFavoriteFolderHeader"
       ],
       "mustNotInclude": [
         "StardustAllProjectsRecentSection",
-        "StardustSidebarCategoryModals"
+        "StardustSidebarCategoryModals",
+        "selectProjectScopes"
       ]
     },
     {
@@ -134,12 +136,15 @@
       "file": "apps/web/public/t3m/stardust-enhancer.js",
       "mustInclude": [
         "stardust",
-        "t3m:rail-favorites:v1",
+        "t3m:thread-favorites:v1",
         "t3m:reveal-rail-project",
-        "t3-fav-popover"
+        "t3-fav-dialog"
       ],
       "mustNotInclude": [
-        "t3m:open-category-settings"
+        "t3m:open-category-settings",
+        "t3m:rail-favorites:v1",
+        "t3-fav-popover",
+        "t3-fd-subtitle"
       ]
     },
     {
@@ -235,6 +240,12 @@
         "SessionThroughputSparkline",
         "t3m-context-window-tab"
       ]
+    },
+    {
+      "id": "P1.favorites.thread-menu",
+      "priority": "P1",
+      "file": "apps/web/src/components/threadActionMenu.logic.ts",
+      "mustInclude": ["buildThreadFavoriteContextMenuItem", "favoriteThreadRef"]
     },
     {
       "id": "P1.export.delegated-subthreads",

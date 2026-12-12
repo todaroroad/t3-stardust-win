@@ -23,6 +23,7 @@ import {
   exportThreadsQuick,
   openThreadExportDialog,
 } from "../components/chat/StardustThreadExport";
+import { runThreadFavoriteContextMenuAction } from "../t3m/favorites/threadFavoritesStore";
 import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
@@ -166,8 +167,21 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      favoriteThreadRef: threadRef,
     });
     const run = async (action: ThreadActionMenuId) => {
+      const projectTitle =
+        projects.find(
+          (candidate) =>
+            candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
+        )?.title ?? null;
+      const favRes = runThreadFavoriteContextMenuAction(action, {
+        environmentId: threadRef.environmentId,
+        threadId: threadRef.threadId,
+        titleSnapshot: thread.title,
+        projectTitleSnapshot: projectTitle,
+      });
+      if (favRes.handled) return;
       const api = readLocalApi();
       if (!api) return;
       if (

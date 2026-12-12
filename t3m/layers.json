@@ -66,7 +66,7 @@
         "apps/web/src/components/sidebar/routeReveal.ts",
         "apps/web/src/components/sidebar/stardustCategories.ts",
         "apps/web/src/components/sidebar/StardustAllProjectsWorkbench.tsx",
-        "apps/web/src/components/sidebar/StardustSidebarCategoryModals.tsx",
+        "apps/web/src/t3m/favorites/",
         "apps/web/src/t3m/sidebar/",
         "apps/web/src/state/olderSettledShelf.ts",
         "packages/client-runtime/src/state/olderSettledThreads.ts",
@@ -76,16 +76,7 @@
         "apps/web/src/contextMenuFallback.ts",
         "apps/web/src/components/ProjectFavicon.tsx",
         "apps/web/src/lib/stardustSemanticIcons.ts",
-        "packages/contracts/src/sidebarCategories.ts",
-        "packages/contracts/src/index.ts",
-        "packages/contracts/src/rpc.ts",
-        "packages/contracts/src/clientRpcPermissions.ts",
-        "packages/client-runtime/src/state/server.ts",
-        "apps/server/src/auth/RpcAuthorization.ts",
-        "apps/server/src/observability/RpcInstrumentation.ts",
-        "apps/server/src/sidebar/SidebarCategorySuggestions.ts",
-        "apps/server/src/textGeneration/AntigravityTextGeneration.ts",
-        "apps/server/src/ws.ts"
+        "apps/server/src/textGeneration/AntigravityTextGeneration.ts"
       ]
     },
     {

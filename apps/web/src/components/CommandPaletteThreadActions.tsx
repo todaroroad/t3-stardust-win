@@ -18,8 +18,10 @@ import {
   MonitorUpIcon,
   PinIcon,
   PinOffIcon,
+  PlusIcon,
   RefreshCwIcon,
   SettingsIcon,
+  StarIcon,
   TimerIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -51,8 +53,10 @@ const ICONS: Record<string, LucideIcon> = {
   "monitor-up": MonitorUpIcon,
   pin: PinIcon,
   "pin-off": PinOffIcon,
+  plus: PlusIcon,
   "refresh-cw": RefreshCwIcon,
   settings: SettingsIcon,
+  star: StarIcon,
   timer: TimerIcon,
   trash: Trash2Icon,
 };

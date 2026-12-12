@@ -12,19 +12,13 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
-  HistoryIcon,
-  LayersIcon,
   PinIcon,
-  SparklesIcon,
   SquarePenIcon,
   WorkflowIcon,
 } from "lucide-react";
 import {
   memo,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
   useEffect,
   useMemo,
   useRef,
@@ -34,10 +28,6 @@ import { useShallow } from "zustand/react/shallow";
 
 import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
 import { cn } from "~/lib/utils";
-import {
-  resolveSemanticCategoryIcon,
-  StardustSemanticIcon,
-} from "~/lib/stardustSemanticIcons";
 import { serverEnvironment } from "~/state/server";
 import { useUiStateStore } from "~/uiStateStore";
 import {
@@ -45,32 +35,16 @@ import {
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
 } from "../../t3m/sidebar/T3mSidebar.logic";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
-  type CategoryOverrides,
-  getVisibleCategories,
   isThreadHeldCompletedUnread,
   type PinnedCollapseScopeMode,
-  resolveStardustThreadCategory,
-  setCategorySettingsDialogOpen,
-  setCollapsedCategories,
   setPinnedSectionCollapsed,
-  type StardustCategorySettings,
-  toggleCategoryCollapsed,
   togglePinnedSectionCollapsed,
-  toggleRecentSectionCollapsed,
-  uncollapseCategory,
-  UNSORTED_CATEGORY_ID,
-  useCollapsedCategories,
   useHeldCompletedThreadsVersion,
   usePinnedSectionCollapsed,
-  useRecentSectionCollapsed,
   useSidebarNoAutoLocate,
-  useStardustCategorySettings,
-  useThreadCategoryOverrides,
   wasRecentSidebarCardClick,
 } from "./stardustCategories";
-import { useStarredSuggestionModels } from "./StardustSidebarCategoryModals";
 
 export function isThreadActivelyRunning(t: EnvironmentThreadShell): boolean {
   const status = resolveSidebarRowStatus(t);
@@ -126,7 +100,10 @@ function readAckAttentionMap(): Readonly<Record<string, string>> {
 function writeAckAttentionMap(next: Readonly<Record<string, string>>) {
   try {
     const entries = Object.entries(next).slice(-200);
-    window.localStorage.setItem(ACK_ATTENTION_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+    window.localStorage.setItem(
+      ACK_ATTENTION_STORAGE_KEY,
+      JSON.stringify(Object.fromEntries(entries)),
+    );
   } catch {
     // ignore
   }
@@ -184,8 +161,6 @@ function eventContextMenuSource(event: ReactMouseEvent): ContextMenuSource {
     : "mouse";
 }
 
-const DISMISSED_SUGGEST_KEY = "t3m:dismissed-suggest-count:v1";
-
 /**
  * Top Alerts Tier in `所有项目`: `待处理` + `工作流`
  * (Official native `运行中` and `待编辑` render directly as native sidebar sections at the top!)
@@ -235,9 +210,7 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
     const next = current[key] === token ? current : { ...current, [key]: token };
     writeAckAttentionMap(next);
     setAcknowledgedMap(next);
-    window.dispatchEvent(
-      new CustomEvent("t3m:ack-attention-sync", { detail: { key, token } }),
-    );
+    window.dispatchEvent(new CustomEvent("t3m:ack-attention-sync", { detail: { key, token } }));
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs cross-panel workflow read acknowledgements from left-rail bell popover and multi-window storage
@@ -468,8 +441,7 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
       if (!t.workflowRun || t.archivedAt) continue;
       const rKey = `${t.workflowRun.environmentId}:${t.workflowRun.runId}`;
       if (seenRuns.has(rKey)) continue;
-      const active =
-        isThreadActivelyRunning(t) || t.hasPendingApprovals || t.hasPendingUserInput;
+      const active = isThreadActivelyRunning(t) || t.hasPendingApprovals || t.hasPendingUserInput;
       if (!active) continue;
       seenRuns.add(rKey);
       items.push({
@@ -533,8 +505,8 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
                           ? "运行异常"
                           : kind === "workflow_unread"
                             ? projName
-                              ? `${projName} · 工作流已出结果 · 点击直达`
-                              : "工作流已出结果 · 点击直达"
+                              ? `${projName} · 工作流已出结果`
+                              : "工作流已出结果"
                             : "待查看";
                   const ackToken =
                     kind === "workflow_unread"
@@ -560,7 +532,9 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
                         <AlertCircleIcon
                           className={cn(
                             "size-3.5 shrink-0",
-                            kind === "failed" ? "text-destructive" : "text-amber-600 dark:text-amber-400",
+                            kind === "failed"
+                              ? "text-destructive"
+                              : "text-amber-600 dark:text-amber-400",
                           )}
                         />
                       )}
@@ -577,7 +551,9 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
                         <div className="truncate font-medium text-sidebar-foreground">
                           {thread.title || thread.workflowRun?.workflow || "未命名会话"}
                         </div>
-                        <div className="truncate text-[10.5px] text-amber-600 dark:text-amber-400/90">{badgeLabel}</div>
+                        <div className="truncate text-[10.5px] text-amber-600 dark:text-amber-400/90">
+                          {badgeLabel}
+                        </div>
                       </button>
                       <div
                         className={cn(
@@ -663,13 +639,13 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
                     className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-sidebar-row-hover"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-medium text-sidebar-foreground">
-                        {wf.title}
-                      </div>
+                      <div className="truncate font-medium text-sidebar-foreground">{wf.title}</div>
                       <div
                         className={cn(
                           "truncate text-[10.5px]",
-                          wf.needsYou ? "text-amber-600 dark:text-amber-400" : "text-sidebar-muted-foreground",
+                          wf.needsYou
+                            ? "text-amber-600 dark:text-amber-400"
+                            : "text-sidebar-muted-foreground",
                         )}
                       >
                         {wf.subtitle}
@@ -704,7 +680,10 @@ function SectionStatusBadges(props: {
   return (
     <span className="inline-flex shrink-0 items-center gap-1.5">
       {props.hasDraft ? (
-        <span title="含未发送草稿" className="inline-flex items-center text-amber-600 dark:text-amber-400">
+        <span
+          title="含未发送草稿"
+          className="inline-flex items-center text-amber-600 dark:text-amber-400"
+        >
           <SquarePenIcon aria-hidden className="size-3 shrink-0" />
         </span>
       ) : null}
@@ -775,7 +754,11 @@ export const StardustAllProjectsPinnedHeader = memo(function StardustAllProjects
     for (const t of pinnedThreads) {
       const key = scopedThreadKey(scopeThreadRef(t.environmentId, t.id));
       if (!running && isThreadActivelyRunning(t)) running = true;
-      if (!unread && key !== routeRowThreadKey && isThreadUnreadCompleted(t, localLastVisitedAtById)) {
+      if (
+        !unread &&
+        key !== routeRowThreadKey &&
+        isThreadUnreadCompleted(t, localLastVisitedAtById)
+      ) {
         unread = true;
       }
       if (!draft && draftThreadKeys.has(key)) draft = true;
@@ -832,511 +815,5 @@ export const StardustAllProjectsPinnedHeader = memo(function StardustAllProjects
         </span>
       </button>
     </li>
-  );
-});
-
-function parseMsOrZero(iso: string | null | undefined): number {
-  if (!iso) return 0;
-  const parsed = Date.parse(iso);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-export function computeStardustRecentThreads(
-  allThreads: readonly EnvironmentThreadShell[],
-  localLastVisitedAtById: Readonly<Record<string, string>>,
-): readonly EnvironmentThreadShell[] {
-  const candidates: Array<{
-    readonly key: string;
-    readonly thread: EnvironmentThreadShell;
-    readonly usedMs: number;
-  }> = [];
-
-  for (const t of allThreads) {
-    if (t.deletedAt || t.archivedAt || t.lineage?.parentThreadId || isWorkflowStepThread(t)) {
-      continue;
-    }
-    const key = scopedThreadKey(scopeThreadRef(t.environmentId, t.id));
-    const visitedMs = resolveEffectiveVisitedMs(t, localLastVisitedAtById);
-    const usedMs = Math.max(
-      Number.isFinite(visitedMs) ? visitedMs : 0,
-      parseMsOrZero(t.latestUserAuthoredMessageAt),
-      parseMsOrZero(t.latestRun?.completedAt),
-      parseMsOrZero(t.latestRun?.requestedAt),
-      parseMsOrZero(t.updatedAt),
-      parseMsOrZero(t.createdAt),
-    );
-    candidates.push({ key, thread: t, usedMs });
-  }
-
-  candidates.sort((a, b) => b.usedMs - a.usedMs || a.key.localeCompare(b.key));
-  return candidates.slice(0, 10).map((item) => item.thread);
-}
-
-export function computeVisibleStardustCategoryThreadEntries(input: {
-  readonly activeThreads: readonly EnvironmentThreadShell[];
-  readonly settings: StardustCategorySettings;
-  readonly overrides: CategoryOverrides;
-  readonly collapsedSet: ReadonlySet<string>;
-  readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
-}): ReadonlyArray<{ readonly categoryId: string; readonly thread: EnvironmentThreadShell }> {
-  const { activeThreads, settings, overrides, collapsedSet, projectDisplayNameByKey } = input;
-  if (!settings.enabled || settings.preset === "project") return [];
-  const visibleCategories = getVisibleCategories(settings, overrides);
-  const buckets = new Map<string, EnvironmentThreadShell[]>();
-  for (const cat of visibleCategories) buckets.set(cat.id, []);
-  for (const t of activeThreads) {
-    const threadKey = scopedThreadKey(scopeThreadRef(t.environmentId, t.id));
-    const projName = projectDisplayNameByKey.get(`${t.environmentId}:${t.projectId}`) ?? null;
-    const catId = resolveStardustThreadCategory(
-      overrides,
-      threadKey,
-      { title: t.title, projectName: projName },
-      settings,
-      visibleCategories,
-    );
-    const bucket = buckets.get(catId) ?? buckets.get(UNSORTED_CATEGORY_ID);
-    bucket?.push(t);
-  }
-  const orderedCats = [
-    ...visibleCategories.filter((c) => c.id === UNSORTED_CATEGORY_ID),
-    ...visibleCategories.filter((c) => c.id !== UNSORTED_CATEGORY_ID),
-  ];
-  const out: Array<{ readonly categoryId: string; readonly thread: EnvironmentThreadShell }> = [];
-  for (const cat of orderedCats) {
-    if (collapsedSet.has(cat.id)) continue;
-    const list = buckets.get(cat.id) ?? [];
-    for (const thread of list) {
-      out.push({ categoryId: cat.id, thread });
-    }
-  }
-  return out;
-}
-
-/**
- * Collapsible `最近使用` (Top 10 Most Recently Used Conversations) in `所有项目`
- * Defaults to collapsed (`true`) until toggled by the user.
- */
-export const StardustAllProjectsRecentSection = memo(function StardustAllProjectsRecentSection({
-  allThreads,
-  routeRowThreadKey,
-  renderThreadRow,
-}: {
-  readonly allThreads: readonly EnvironmentThreadShell[];
-  readonly routeRowThreadKey: string | null;
-  readonly renderThreadRow: (thread: EnvironmentThreadShell) => ReactNode;
-}) {
-  const isCollapsed = useRecentSectionCollapsed();
-  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const draftThreadKeys = useUnsentDraftThreadKeySet();
-  const heldVersion = useHeldCompletedThreadsVersion();
-
-  const recentEntries = useMemo(() => {
-    void heldVersion;
-    const topThreads = computeStardustRecentThreads(allThreads, localLastVisitedAtById);
-    return topThreads.map((t) => {
-      const key = scopedThreadKey(scopeThreadRef(t.environmentId, t.id));
-      const completedToken =
-        t.latestRun?.status === "completed"
-          ? (t.latestRun.runId ?? t.latestRun.completedAt ?? "done")
-          : null;
-      const running = isThreadActivelyRunning(t);
-      const unreadDone =
-        !running &&
-        (isThreadHeldCompletedUnread(key, completedToken) ||
-          (key !== routeRowThreadKey && isThreadUnreadCompleted(t, localLastVisitedAtById)));
-      return {
-        key,
-        thread: t,
-        isRunning: running,
-        isUnreadDone: unreadDone,
-        hasDraft: draftThreadKeys.has(key),
-      };
-    });
-  }, [allThreads, localLastVisitedAtById, draftThreadKeys, routeRowThreadKey, heldVersion]);
-
-  const { hasRunning, hasUnreadCompleted, hasDraft, containsActiveRoute } = useMemo(() => {
-    let running = false;
-    let unread = false;
-    let draft = false;
-    let active = false;
-    for (const item of recentEntries) {
-      if (!running && item.isRunning) running = true;
-      if (!unread && item.isUnreadDone) unread = true;
-      if (!draft && item.hasDraft) draft = true;
-      if (!active && item.key === routeRowThreadKey) active = true;
-    }
-    return {
-      hasRunning: running,
-      hasUnreadCompleted: unread,
-      hasDraft: draft,
-      containsActiveRoute: active,
-    };
-  }, [recentEntries, routeRowThreadKey]);
-
-  if (recentEntries.length === 0) return null;
-
-  return (
-    <li className="list-none pt-1 select-none">
-      <button
-        type="button"
-        data-sidebar-row="sec:recent-10"
-        aria-expanded={!isCollapsed}
-        onClick={() => toggleRecentSectionCollapsed()}
-        className={cn(
-          "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover",
-          isCollapsed && containsActiveRoute && "bg-sidebar-row-active/45",
-        )}
-      >
-        <ChevronDownIcon
-          className={cn(
-            "size-3.5 shrink-0 text-sidebar-muted-foreground transition-transform duration-150",
-            isCollapsed && "-rotate-90",
-          )}
-        />
-        <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-cyan-500/14 text-cyan-600 dark:text-cyan-400">
-          <HistoryIcon className="size-3" />
-        </span>
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium">最近使用</span>
-        {isCollapsed ? (
-          <SectionStatusBadges
-            hasRunning={hasRunning}
-            hasUnreadCompleted={hasUnreadCompleted}
-            hasDraft={hasDraft}
-          />
-        ) : null}
-        <span className="shrink-0 text-xs text-sidebar-muted-foreground tabular-nums">
-          {recentEntries.length}
-        </span>
-      </button>
-      {!isCollapsed ? (
-        <ul role="presentation" className="mt-0.5 flex flex-col gap-px pl-1 pb-1">
-          {recentEntries.map(({ thread }) => renderThreadRow(thread))}
-        </ul>
-      ) : null}
-    </li>
-  );
-});
-
-/**
- * Middle Tier in `所有项目`: `分类` Auto-Grouping Section
- */
-export const StardustAllProjectsCategories = memo(function StardustAllProjectsCategories({
-  activeThreads,
-  workingThreads = [],
-  routeRowThreadKey,
-  projectDisplayNameByKey,
-  renderThreadRow,
-}: {
-  readonly activeThreads: readonly EnvironmentThreadShell[];
-  readonly workingThreads?: readonly EnvironmentThreadShell[] | undefined;
-  readonly routeRowThreadKey: string | null;
-  readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
-  readonly renderThreadRow: (thread: EnvironmentThreadShell, categoryId?: string) => ReactNode;
-}) {
-  const settings = useStardustCategorySettings();
-  const overrides = useThreadCategoryOverrides();
-  const collapsedSet = useCollapsedCategories();
-  const starredModels = useStarredSuggestionModels();
-  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const draftThreadKeys = useUnsentDraftThreadKeySet();
-  const heldVersion = useHeldCompletedThreadsVersion();
-  const noAutoLocate = useSidebarNoAutoLocate();
-
-  const [dismissedSuggestAtCount, setDismissedSuggestAtCount] = useState<number>(() => {
-    try {
-      return Number(window.localStorage.getItem(DISMISSED_SUGGEST_KEY) || "0") || 0;
-    } catch {
-      return 0;
-    }
-  });
-
-  const visibleCategories = useMemo(
-    () => getVisibleCategories(settings, overrides),
-    [settings, overrides],
-  );
-
-  const { occupiedSections, emptyCategories, unsortedCount } = useMemo(() => {
-    void heldVersion;
-    const buckets = new Map<string, EnvironmentThreadShell[]>();
-    const runningCatIds = new Set<string>();
-    for (const cat of visibleCategories) buckets.set(cat.id, []);
-
-    for (const wt of workingThreads) {
-      const wtKey = scopedThreadKey(scopeThreadRef(wt.environmentId, wt.id));
-      const wtProj = projectDisplayNameByKey.get(`${wt.environmentId}:${wt.projectId}`) ?? null;
-      const wtCat = resolveStardustThreadCategory(
-        overrides,
-        wtKey,
-        { title: wt.title, projectName: wtProj },
-        settings,
-        visibleCategories,
-      );
-      runningCatIds.add(buckets.has(wtCat) ? wtCat : UNSORTED_CATEGORY_ID);
-    }
-
-    for (const t of activeThreads) {
-      const threadKey = scopedThreadKey(scopeThreadRef(t.environmentId, t.id));
-      const projName = projectDisplayNameByKey.get(`${t.environmentId}:${t.projectId}`) ?? null;
-      const catId = resolveStardustThreadCategory(
-        overrides,
-        threadKey,
-        { title: t.title, projectName: projName },
-        settings,
-        visibleCategories,
-      );
-      const bucket = buckets.get(catId) ?? buckets.get(UNSORTED_CATEGORY_ID);
-      bucket?.push(t);
-    }
-
-    const occupied: Array<{
-      readonly id: string;
-      readonly label: string;
-      readonly threads: readonly EnvironmentThreadShell[];
-      readonly hasRunning: boolean;
-      readonly hasUnreadCompleted: boolean;
-      readonly hasDraft: boolean;
-    }> = [];
-    const empty: Array<(typeof visibleCategories)[number]> = [];
-
-    const orderedCats = [
-      ...visibleCategories.filter((c) => c.id === UNSORTED_CATEGORY_ID),
-      ...visibleCategories.filter((c) => c.id !== UNSORTED_CATEGORY_ID),
-    ];
-
-    for (const cat of orderedCats) {
-      const list = buckets.get(cat.id) ?? [];
-      if (list.length > 0) {
-        let hasRunning = runningCatIds.has(cat.id);
-        let hasUnreadCompleted = false;
-        let hasDraft = false;
-        for (const t of list) {
-          const key = scopedThreadKey(scopeThreadRef(t.environmentId, t.id));
-          if (!hasRunning && isThreadActivelyRunning(t)) hasRunning = true;
-          if (
-            !hasUnreadCompleted &&
-            key !== routeRowThreadKey &&
-            isThreadUnreadCompleted(t, localLastVisitedAtById)
-          ) {
-            hasUnreadCompleted = true;
-          }
-          if (!hasDraft && draftThreadKeys.has(key)) hasDraft = true;
-        }
-        occupied.push({
-          id: cat.id,
-          label: cat.label,
-          threads: list,
-          hasRunning,
-          hasUnreadCompleted,
-          hasDraft,
-        });
-      } else if (cat.id !== UNSORTED_CATEGORY_ID && !settings.hideEmptyCategories) {
-        empty.push(cat);
-      }
-    }
-
-    return {
-      occupiedSections: occupied,
-      emptyCategories: empty,
-      unsortedCount: (buckets.get(UNSORTED_CATEGORY_ID) ?? []).length,
-    };
-  }, [
-    activeThreads,
-    workingThreads,
-    overrides,
-    projectDisplayNameByKey,
-    settings,
-    visibleCategories,
-    routeRowThreadKey,
-    localLastVisitedAtById,
-    draftThreadKeys,
-    heldVersion,
-  ]);
-
-  // Auto-uncollapse only when navigating externally to a *different* conversation inside a collapsed category
-  const prevRouteKeyRef = useRef<string | null>(routeRowThreadKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals newly navigated thread inside its category unless triggered by a mirror card click
-  useEffect(() => {
-    if (prevRouteKeyRef.current === routeRowThreadKey) return;
-    prevRouteKeyRef.current = routeRowThreadKey;
-    if (noAutoLocate || !routeRowThreadKey || wasRecentSidebarCardClick(routeRowThreadKey)) return;
-    const hit = occupiedSections.find((sec) =>
-      sec.threads.some(
-        (t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)) === routeRowThreadKey,
-      ),
-    );
-    if (hit) {
-      uncollapseCategory(hit.id);
-    }
-  }, [routeRowThreadKey, occupiedSections, noAutoLocate]);
-
-  if (!settings.enabled || settings.preset === "project") return null;
-
-  const allOccupiedCollapsed =
-    occupiedSections.length > 0 && occupiedSections.every((sec) => collapsedSet.has(sec.id));
-
-  const showSuggestionBanner =
-    settings.suggestEnabled &&
-    starredModels.length > 0 &&
-    unsortedCount >= 5 &&
-    dismissedSuggestAtCount < unsortedCount;
-
-  return (
-    <>
-      <li className="list-none px-2.5 pt-2 pb-1 select-none">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-medium tracking-wide text-sidebar-muted-foreground">
-            分类
-          </span>
-          <div className="flex items-center gap-1">
-            {occupiedSections.length > 0 ? (
-              <button
-                type="button"
-                title={allOccupiedCollapsed ? "展开全部分类" : "折叠全部分类"}
-                onClick={() => {
-                  if (allOccupiedCollapsed) {
-                    setCollapsedCategories([]);
-                  } else {
-                    setCollapsedCategories(occupiedSections.map((sec) => sec.id));
-                  }
-                }}
-                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-              >
-                {allOccupiedCollapsed ? (
-                  <ChevronsUpDownIcon className="size-3" />
-                ) : (
-                  <ChevronsDownUpIcon className="size-3" />
-                )}
-                <span>{allOccupiedCollapsed ? "展开" : "折叠"}</span>
-              </button>
-            ) : null}
-            <button
-              type="button"
-              title="编辑侧边栏分类与关键词"
-              onClick={() => setCategorySettingsDialogOpen(true)}
-              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-            >
-              <LayersIcon className="size-3" />
-              <span>自定义</span>
-            </button>
-          </div>
-        </div>
-      </li>
-
-      {showSuggestionBanner ? (
-        <li className="list-none px-2 pb-1.5">
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/8 px-2.5 py-1.5 text-[11.5px]">
-            <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-sidebar-foreground">
-              <SparklesIcon className="size-3.5 shrink-0 text-primary" />
-              <span className="truncate">有 {unsortedCount} 个待归类会话可建议分类</span>
-            </span>
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setCategorySettingsDialogOpen(true)}
-                className="cursor-pointer rounded bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground"
-              >
-                查看
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDismissedSuggestAtCount(unsortedCount);
-                  try {
-                    window.localStorage.setItem(DISMISSED_SUGGEST_KEY, String(unsortedCount));
-                  } catch {
-                    // ignore
-                  }
-                }}
-                className="cursor-pointer px-1 text-[11px] text-sidebar-muted-foreground hover:text-sidebar-foreground"
-              >
-                忽略
-              </button>
-            </div>
-          </div>
-        </li>
-      ) : null}
-
-      {occupiedSections.map((sec) => {
-        const containsActiveRoute =
-          routeRowThreadKey !== null &&
-          sec.threads.some(
-            (t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)) === routeRowThreadKey,
-          );
-        const isCollapsed = collapsedSet.has(sec.id);
-        const catIcon = resolveSemanticCategoryIcon(sec.label, sec.id);
-        return (
-          <li key={`cat-sec:${sec.id}`} className="list-none">
-            <button
-              type="button"
-              data-sidebar-row={`cat:${sec.id}`}
-              aria-expanded={!isCollapsed}
-              onClick={() => toggleCategoryCollapsed(sec.id)}
-              className={cn(
-                "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover select-none",
-                isCollapsed && containsActiveRoute && "bg-sidebar-row-active/45",
-              )}
-            >
-              <ChevronDownIcon
-                className={cn(
-                  "size-3.5 shrink-0 text-sidebar-muted-foreground transition-transform duration-150",
-                  isCollapsed && "-rotate-90",
-                )}
-              />
-              <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-sidebar-foreground/[0.08]">
-                <StardustSemanticIcon
-                  name={catIcon.name}
-                  color={catIcon.color}
-                  className="size-3.5"
-                />
-              </span>
-              <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{sec.label}</span>
-              {isCollapsed ? (
-                <SectionStatusBadges
-                  hasRunning={sec.hasRunning}
-                  hasUnreadCompleted={sec.hasUnreadCompleted}
-                  hasDraft={sec.hasDraft}
-                />
-              ) : null}
-              <span className="shrink-0 text-xs text-sidebar-muted-foreground tabular-nums">
-                {sec.threads.length}
-              </span>
-            </button>
-            {!isCollapsed ? (
-              <ul role="presentation" className="mt-0.5 flex flex-col gap-px pl-1">
-                {sec.threads.map((thread) => renderThreadRow(thread, sec.id))}
-              </ul>
-            ) : null}
-          </li>
-        );
-      })}
-
-      {emptyCategories.length > 0 ? (
-        <li className="list-none pt-1 pb-2 select-none">
-          <div className="flex flex-col gap-0.5">
-            {emptyCategories.map((cat) => {
-              const catIcon = resolveSemanticCategoryIcon(cat.label, cat.id);
-              return (
-                <button
-                  key={`cat-empty:${cat.id}`}
-                  type="button"
-                  onClick={() => setCategorySettingsDialogOpen(true)}
-                  title="暂无匹配会话 · 点击管理分类关键词"
-                  className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[12.5px] text-sidebar-muted-foreground/80 transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                >
-                  <span className="inline-flex size-4.5 shrink-0 items-center justify-center rounded bg-sidebar-foreground/[0.06] opacity-75">
-                    <StardustSemanticIcon
-                      name={catIcon.name}
-                      color={catIcon.color}
-                      className="size-3"
-                    />
-                  </span>
-                  <span className="min-w-0 truncate">{cat.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </li>
-      ) : null}
-    </>
   );
 });

@@ -135,20 +135,6 @@ const PROJECT_SEMANTIC_RULES: readonly SemanticRule[] = [
   { pattern: /开发|代码|工程|编程|源码|仓库|框架|组件|dev|code|repo|sdk|lib|pkg/i, name: "code-2", color: "sky" },
 ];
 
-const CATEGORY_SEMANTIC_RULES: readonly SemanticRule[] = [
-  { pattern: /开发|工程|代码|编程|架构|前端|后端|调试|dev|code|eng/i, name: "code-2", color: "sky" },
-  { pattern: /写作|内容|文案|小说|创作|媒体|叙事|公众号|writing|content/i, name: "pen-line", color: "amber" },
-  { pattern: /研究|探索|科研|调研|文献|论文|学术|实验|生信|research|study/i, name: "flask-conical", color: "violet" },
-  { pattern: /工具|运维|自动化|脚本|配置|环境|部署|设备|tool|ops|infra/i, name: "wrench", color: "cyan" },
-  { pattern: /工作|项目|办公|汇报|协作|业务|管理|需求|work|project|biz/i, name: "presentation", color: "blue" },
-  { pattern: /视频|影视|分镜|动画|多媒体|音频|音乐|设计|media|video|design/i, name: "film", color: "pink" },
-  { pattern: /数据|量化|交易|金融|统计|账单|分析|data|quant|finance/i, name: "trending-up", color: "emerald" },
-  { pattern: /模型|智能体|提示词|训练|推理|ai|llm|agent/i, name: "sparkles", color: "purple" },
-  { pattern: /日常|生活|个人|日程|杂谈|daily|life/i, name: "sun", color: "orange" },
-  { pattern: /归档|历史|备份|完成|archive/i, name: "archive", color: "lime" },
-  { pattern: /未分类|其他|默认|unsorted|other/i, name: "inbox", color: "gray" },
-];
-
 const FALLBACK_SPECS: readonly SemanticIconSpec[] = [
   { name: "folder-code", color: "sky" },
   { name: "layers-3", color: "indigo" },
@@ -181,23 +167,6 @@ export function resolveSemanticFolderIcon(folderName: string): SemanticIconSpec 
     }
   }
   return FALLBACK_SPECS[hashLabel(cleaned) % FALLBACK_SPECS.length]!;
-}
-
-export function resolveSemanticCategoryIcon(
-  categoryLabel: string,
-  categoryId?: string,
-): SemanticIconSpec {
-  if (categoryId === "unsorted" || categoryId === "__unsorted__") {
-    return { name: "inbox", color: "gray" };
-  }
-  const cleaned = categoryLabel.normalize("NFKC").trim();
-  if (!cleaned) return { name: "layers", color: "sky" };
-  for (const rule of CATEGORY_SEMANTIC_RULES) {
-    if (rule.pattern.test(cleaned)) {
-      return { name: rule.name, color: rule.color };
-    }
-  }
-  return resolveSemanticFolderIcon(cleaned);
 }
 
 export function shouldBeautifyProjectIcon(

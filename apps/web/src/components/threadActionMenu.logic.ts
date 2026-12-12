@@ -4,8 +4,15 @@ import { msg } from "gt-react";
 
 import { readThreadExportEnabled } from "./chat/StardustThreadExport";
 import { m, type MessageResolver } from "../i18n/messages";
+import {
+  buildThreadFavoriteContextMenuItem,
+  isThreadFavoriteActionId,
+  type T3mFavoriteThreadRef,
+  type ThreadFavoriteActionMenuId,
+} from "../t3m/favorites/threadFavoritesStore";
 
 export type ThreadActionMenuId =
+  | ThreadFavoriteActionMenuId
   | "find"
   | "new-thread-on-branch"
   | "filter-by-project"
@@ -137,10 +144,13 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** Optional target thread ref for building local T3M Conversation Favorites submenu. */
+  readonly favoriteThreadRef?: T3mFavoriteThreadRef | null | undefined;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
+  if (isThreadFavoriteActionId(action)) return false;
   return ![
     "find",
     "new-thread-on-branch",
@@ -237,6 +247,9 @@ export function buildThreadActionMenuItems(
                 ],
               },
         ]
+      : []),
+    ...(state.favoriteThreadRef
+      ? [buildThreadFavoriteContextMenuItem<ThreadActionMenuId>(state.favoriteThreadRef)]
       : []),
     {
       id: "rename",
