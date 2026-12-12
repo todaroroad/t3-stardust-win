@@ -33,6 +33,9 @@ import {
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
   withoutRemovedCheckout,
+  clearSidebarWheelScroll,
+  isSidebarWheelScrolling,
+  markSidebarWheelScroll,
 } from "./T3mSidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -922,5 +925,21 @@ describe("resolveSidebarSettledShelfCounts", () => {
       settledCount: 9,
       hiddenSettledCount: 0,
     });
+  });
+});
+
+describe("sidebar wheel scroll guard", () => {
+  it("ignores synthetic zero-movement pointermove events during wheel scroll and clears on real mouse movement", () => {
+    clearSidebarWheelScroll();
+    expect(isSidebarWheelScrolling()).toBe(false);
+
+    markSidebarWheelScroll(null, { clientX: 120, clientY: 260 });
+    expect(isSidebarWheelScrolling()).toBe(true);
+
+    clearSidebarWheelScroll(null, { clientX: 121, clientY: 260.5 });
+    expect(isSidebarWheelScrolling()).toBe(true);
+
+    clearSidebarWheelScroll(null, { clientX: 126, clientY: 260 });
+    expect(isSidebarWheelScrolling()).toBe(false);
   });
 });

@@ -144,6 +144,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -292,6 +293,9 @@ import {
   shouldNavigateAfterThreadPark,
   sidebarListItemId,
   sidebarThreadKeyAtY,
+  clearSidebarWheelScroll,
+  isSidebarWheelScrolling,
+  markSidebarWheelScroll,
   useSnoozeWakeClock,
   threadShortcutContext,
   useThreadJumpHintsVisible,
@@ -338,7 +342,7 @@ import {
   ComboboxTrigger,
   useComboboxFilter,
 } from "../../components/ui/combobox";
-import { SidebarContent, SidebarGroup, useSidebarMobile } from "../../components/ui/sidebar";
+import { SidebarGroup, useSidebarMobile } from "../../components/ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./T3mSidebarChrome";
 import { isSidebarUtilityPage } from "../../components/sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../../lib/navigationBlockers";
@@ -478,6 +482,64 @@ interface SidebarThreadPartitionInput {
 
 function scrollSidebarToTop(content: HTMLElement | null) {
   content?.closest("[data-slot=scroll-area-viewport]")?.scrollTo({ top: 0 });
+}
+
+function T3mSidebarScrollContent({
+  className,
+  fixedHeader,
+  ...props
+}: ComponentProps<"div"> & {
+  fixedHeader?: ReactNode;
+}) {
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears module-level wheel scroll guard if the sidebar scroll viewport unmounts mid-gesture
+  useEffect(() => () => clearSidebarWheelScroll(viewportRef.current), []);
+  return (
+    <>
+      {fixedHeader ? <div className="w-full shrink-0">{fixedHeader}</div> : null}
+      <TooltipScrollDismissArea
+        holdPositionOnExit
+        className="relative flex h-auto min-h-0 flex-1 flex-col overflow-hidden"
+      >
+        <div
+          ref={viewportRef}
+          data-slot="scroll-area-viewport"
+          tabIndex={-1}
+          onWheel={(event) => {
+            markSidebarWheelScroll(event.currentTarget, {
+              clientX: event.clientX,
+              clientY: event.clientY,
+            });
+          }}
+          onPointerMove={(event) => {
+            if (isSidebarWheelScrolling()) {
+              clearSidebarWheelScroll(event.currentTarget, {
+                clientX: event.clientX,
+                clientY: event.clientY,
+              });
+            }
+          }}
+          onPointerDown={(event) => {
+            if (isSidebarWheelScrolling()) {
+              clearSidebarWheelScroll(event.currentTarget);
+            }
+          }}
+          className="h-full w-full overflow-x-hidden overflow-y-auto overscroll-contain outline-none [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <div
+            className={cn(
+              "flex w-full min-w-0 flex-col [overflow-anchor:none] group-data-[collapsible=icon]:overflow-hidden [&>[data-sidebar=group]+[data-sidebar=group]]:pt-0",
+              fixedHeader && "[&>[data-sidebar=group]:first-child]:pt-0",
+              className,
+            )}
+            data-sidebar="content"
+            data-slot="sidebar-content"
+            {...props}
+          />
+        </div>
+      </TooltipScrollDismissArea>
+    </>
+  );
 }
 
 function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id">): string {
@@ -1739,16 +1801,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const wasInFavoriteView = activeFavoriteFolder !== null;
       setActiveFavoriteFolderId(null);
       if (isSearchingThreads) clearThreadSearch();
-      if (
+      const alreadyInTargetProject =
         !wasInFavoriteView &&
         projectScopeKeys.length === 1 &&
-        projectScopeKeys[0] === group.projectKey
-      ) {
-        setProjectScopeKeys([]);
-      } else {
+        projectScopeKeys[0] === group.projectKey;
+      if (!alreadyInTargetProject) {
         setProjectScopeKeys([group.projectKey]);
-        revealProjectInRail(group.projectKey);
+      } else {
+        completeSidebarRouteReveal(routeReveal);
+        scrollSidebarToTop(sidebarContentRef.current);
       }
+      revealProjectInRail(group.projectKey);
     },
   );
   const {
@@ -2809,8 +2872,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         });
       },
     };
-    window.dispatchEvent(new CustomEvent("t3m:sidebar-bridge-sync"));
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notifies external left-rail script only when rail-relevant snapshots change
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("t3m:sidebar-bridge-sync"));
+  }, [listedThreads, projects, projectScopeItems, projectScopeKeys, activeFavoriteFolderId]);
   const startActionSweep = useStableCallback(
     (threadRef: ScopedThreadRef, action: SidebarSweepAction, event: PointerEvent) => {
       const originKey = scopedThreadKey(threadRef);
@@ -4555,7 +4621,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
-      <SidebarContent
+      <T3mSidebarScrollContent
         ref={sidebarContentRef}
         data-t3m-feature="t3m-sidebar"
         className="min-h-full"
@@ -5245,7 +5311,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             </DndContext>
           ) : null}
         </SidebarGroup>
-      </SidebarContent>
+      </T3mSidebarScrollContent>
       <SidebarChromeFooter topSlot={!isElectron ? sidebarThreadControls : undefined} />
       <StardustThreadExportDialogHost />
       <StardustWorkflowQuickHubHost />

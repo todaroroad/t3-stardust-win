@@ -71,7 +71,11 @@ import { isPreviewFocused } from "../../lib/previewFocus";
 import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../../modelPickerVisibility";
 import { shortcutModifierStore } from "../../shortcutModifierState";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
-import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStore";
+import {
+  isRightPanelOpen,
+  selectActiveRightPanel,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 
 export function shouldNavigateAfterThreadPark(input: {
   readonly threadKey: string;
@@ -105,6 +109,61 @@ export function resolveSidebarRowAccessibility(input: {
 
 // Each prewarm retains growing thread detail and a live subscription, multiplying heap and server load.
 const SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX = 160;
+
+let sidebarWheelScrolling = false;
+let sidebarWheelResetTimer: ReturnType<typeof setTimeout> | null = null;
+let lastWheelPointerX = Number.NaN;
+let lastWheelPointerY = Number.NaN;
+
+export function isSidebarWheelScrolling(): boolean {
+  return sidebarWheelScrolling;
+}
+
+export function markSidebarWheelScroll(
+  viewport?: HTMLElement | null,
+  pointer?: { readonly clientX: number; readonly clientY: number },
+): void {
+  sidebarWheelScrolling = true;
+  if (pointer) {
+    lastWheelPointerX = pointer.clientX;
+    lastWheelPointerY = pointer.clientY;
+  }
+  if (viewport && viewport.getAttribute("data-t3m-wheel-scrolling") !== "1") {
+    viewport.setAttribute("data-t3m-wheel-scrolling", "1");
+  }
+  if (sidebarWheelResetTimer !== null) {
+    clearTimeout(sidebarWheelResetTimer);
+  }
+  sidebarWheelResetTimer = setTimeout(() => {
+    sidebarWheelResetTimer = null;
+    clearSidebarWheelScroll(viewport);
+  }, 160);
+}
+
+export function clearSidebarWheelScroll(
+  viewport?: HTMLElement | null,
+  pointerMove?: { readonly clientX: number; readonly clientY: number },
+): void {
+  if (
+    pointerMove &&
+    Number.isFinite(lastWheelPointerX) &&
+    Number.isFinite(lastWheelPointerY) &&
+    Math.abs(pointerMove.clientX - lastWheelPointerX) < 2 &&
+    Math.abs(pointerMove.clientY - lastWheelPointerY) < 2
+  ) {
+    return;
+  }
+  if (sidebarWheelResetTimer !== null) {
+    clearTimeout(sidebarWheelResetTimer);
+    sidebarWheelResetTimer = null;
+  }
+  sidebarWheelScrolling = false;
+  lastWheelPointerX = Number.NaN;
+  lastWheelPointerY = Number.NaN;
+  if (viewport) {
+    viewport.removeAttribute("data-t3m-wheel-scrolling");
+  }
+}
 
 export function useSidebarRowSubscriptionLease(isActive: boolean): {
   readonly leaseLiveStatus: boolean;

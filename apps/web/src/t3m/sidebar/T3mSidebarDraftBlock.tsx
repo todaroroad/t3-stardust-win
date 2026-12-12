@@ -51,7 +51,10 @@ import {
   togglePendingEditsCollapsed,
   usePendingEditsCollapsed,
 } from "../../components/sidebar/stardustCategories";
-import { resolveSidebarRowLines, type SidebarRowLayout } from "../../components/sidebar/sidebarRowLayout";
+import {
+  resolveSidebarRowLines,
+  type SidebarRowLayout,
+} from "../../components/sidebar/sidebarRowLayout";
 
 /**
  * As tall as a thread card with something for every item on the layout, but never shorter than the
@@ -199,7 +202,7 @@ function ClickableProjectIcon(props: {
   }
   const onProjectClick = props.onProjectClick;
   const label = props.isProjectScoped
-    ? "返回所有项目"
+    ? `定位项目「${props.projectDisplayName || props.project.title}」`
     : `进入项目「${props.projectDisplayName || props.project.title}」`;
   return (
     <SharedTooltipTrigger
@@ -325,7 +328,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
                 tabIndex={-1}
                 title={
                   props.isProjectScoped
-                    ? "返回所有项目"
+                    ? `定位项目「${props.projectDisplayName}」`
                     : `进入项目「${props.projectDisplayName}」`
                 }
                 onPointerDown={(e) => e.stopPropagation()}
@@ -422,7 +425,11 @@ const SidebarPendingThreadDraftRow = memo(function SidebarPendingThreadDraftRow(
         onContextMenu={(event) => {
           if (!onContextMenu) return;
           event.preventDefault();
-          onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+          onContextMenu(
+            threadRef,
+            { x: event.clientX, y: event.clientY },
+            contextMenuSourceOf(event),
+          );
         }}
         onKeyDown={(event) => {
           if ((event.target as HTMLElement).closest("button")) return;
@@ -457,7 +464,7 @@ const SidebarPendingThreadDraftRow = memo(function SidebarPendingThreadDraftRow(
                 tabIndex={-1}
                 title={
                   props.isProjectScoped
-                    ? "返回所有项目"
+                    ? `定位项目「${props.projectDisplayName}」`
                     : `进入项目「${props.projectDisplayName}」`
                 }
                 onPointerDown={(e) => e.stopPropagation()}
@@ -620,7 +627,10 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
     }
     const keySet = new Set(existingDraftKeys);
     const delegated = props.delegatedUnderParent ?? new Set<string>();
-    const out: Array<{ thread: EnvironmentThreadShell; composer: ComposerThreadDraftState | null }> = [];
+    const out: Array<{
+      thread: EnvironmentThreadShell;
+      composer: ComposerThreadDraftState | null;
+    }> = [];
     for (const thread of props.allThreads) {
       if (thread.deletedAt != null || thread.archivedAt !== null) continue;
       if (

@@ -43,6 +43,7 @@
         "apps/desktop/src/electron/WindowsForeground.ts",
         "apps/desktop/src/electron/WindowsForeground.test.ts",
         "apps/desktop/src/window/DesktopWindow.ts",
+        "apps/desktop/src/window/T3mContextMenuSearch.test.ts",
         "apps/desktop/src/preload.ts",
         "apps/server/src/cloud/selfUpdate.ts",
         "apps/server/src/environment/ServerEnvironment.ts",

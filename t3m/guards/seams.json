@@ -104,6 +104,7 @@
       "file": "apps/web/src/t3m/sidebar/T3mSidebar.tsx",
       "mustInclude": [
         "data-t3m-feature=\"t3m-sidebar\"",
+        "T3mSidebarScrollContent",
         "StardustAllProjectsWorkbench",
         "StardustWorkflowQuickHubHost",
         "resolveSidebarSettledShelfCounts",
@@ -252,6 +253,12 @@
       "priority": "P1",
       "file": "apps/web/src/components/chat/StardustThreadExport.tsx",
       "mustInclude": ["includeDelegatedSubthreads", "subthread-box", "委派子对话："]
+    },
+    {
+      "id": "P1.desktop.context-menu-search",
+      "priority": "P1",
+      "file": "apps/desktop/src/window/DesktopWindow.ts",
+      "mustInclude": ["buildDefaultBrowserSearchUrl", "用默认浏览器搜索"]
     }
   ]
 }

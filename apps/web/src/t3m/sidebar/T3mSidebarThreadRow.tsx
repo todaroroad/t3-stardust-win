@@ -1,7 +1,7 @@
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
-import { ThreadHoverCard, ThreadHoverCardTrigger } from "../../components/ThreadHoverCard";
+import { ThreadHoverCard } from "../../components/ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../../components/ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
@@ -77,6 +77,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
@@ -117,6 +118,7 @@ import {
   useRetainedValue,
   withoutRemovedCheckout,
   useSidebarRowSubscriptionLease,
+  isSidebarWheelScrolling,
   setFileDragActive,
 } from "./T3mSidebar.logic";
 import { resolveLocalCheckoutBranchMismatch } from "../../components/BranchToolbar.logic";
@@ -133,7 +135,11 @@ import {
   useLinkedThreadPullRequestWithSupport,
   ThreadSearchPullRequestNumber,
 } from "../../components/ThreadStatusIndicators";
-import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../../components/Sidebar.snooze";
+import {
+  pickSnoozePreset,
+  resolveSnoozePresets,
+  type SnoozePreset,
+} from "../../components/Sidebar.snooze";
 import { useThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../../components/ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../../components/ThreadSearchMatch";
@@ -145,8 +151,19 @@ import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../provi
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../../components/ui/button";
 import { Kbd } from "../../components/ui/kbd";
-import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../../components/ui/menu";
-import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import {
+  Menu,
+  MenuItem,
+  MenuItemDetail,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../../components/ui/menu";
+import {
+  SharedTooltipTrigger,
+  useSharedTooltip,
+  withSharedTooltip,
+} from "../../components/ui/shared-tooltip";
 import {
   SidebarThreadHostPressureIcon,
   SidebarThreadHostPressureLine,
@@ -166,7 +183,10 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../../components/chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../../components/issue/issuePresentation";
 import { useThreadIntentPrefetch } from "../../components/sidebar/useThreadIntentPrefetch";
-import { isThreadHeldCompletedUnread, useHeldCompletedThreadsVersion } from "../../components/sidebar/stardustCategories";
+import {
+  isThreadHeldCompletedUnread,
+  useHeldCompletedThreadsVersion,
+} from "../../components/sidebar/stardustCategories";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -702,11 +722,7 @@ type SidebarThreadRowProps = {
   projectDisplayName: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
-  onThreadClick: (
-    event: ReactMouseEvent,
-    threadRef: ScopedThreadRef,
-    rowSlotId?: string,
-  ) => void;
+  onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef, rowSlotId?: string) => void;
   onThreadActivate: (threadRef: ScopedThreadRef, rowSlotId?: string) => void;
   onStartRename: (threadRef: ScopedThreadRef, title: string, rowSlotId?: string) => void;
   onRenameTitleChange: (title: string) => void;
@@ -723,11 +739,7 @@ type SidebarThreadRowProps = {
   ) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
   onActionSweepStart?:
-    | ((
-        threadRef: ScopedThreadRef,
-        action: SidebarSweepAction,
-        event: PointerEvent,
-      ) => void)
+    | ((threadRef: ScopedThreadRef, action: SidebarSweepAction, event: PointerEvent) => void)
     | undefined;
   onUnsettle: (threadRef: ScopedThreadRef) => void;
   onSnooze: (threadRef: ScopedThreadRef, preset: Pick<SnoozePreset, "snoozedUntil">) => void;
@@ -825,6 +837,66 @@ const NO_INTENT_PREFETCH = {
   onPointerLeave: undefined,
   onPointerDown: undefined,
 } as const;
+
+const HOVER_CARD_POPUP_CLASS_NAME = "max-w-80 text-left whitespace-normal";
+
+function T3mRowHoverCardTrigger({
+  card,
+  render,
+  children,
+  side = "right",
+  align = "start",
+  sideOffset = 4,
+  disabled = false,
+}: {
+  card: ReactNode;
+  render: ReactElement;
+  children?: ReactNode;
+  side?: "top" | "bottom" | "left" | "right";
+  align?: "start" | "center" | "end";
+  sideOffset?: number;
+  disabled?: boolean | undefined;
+}) {
+  const tooltip = useSharedTooltip(
+    {
+      render: () => card,
+      contentKey: card,
+      side,
+      align,
+      sideOffset,
+      variant: "glass",
+      className: HOVER_CARD_POPUP_CLASS_NAME,
+    },
+    !disabled,
+  );
+  if (tooltip) {
+    return withSharedTooltip(
+      render,
+      {
+        ...tooltip,
+        onPointerEnter: (event) => {
+          if (isSidebarWheelScrolling()) return;
+          tooltip.onPointerEnter(event);
+        },
+      },
+      children,
+    );
+  }
+  return (
+    <SharedTooltipTrigger
+      render={render}
+      label={card}
+      side={side}
+      align={align}
+      sideOffset={sideOffset}
+      variant="glass"
+      className={HOVER_CARD_POPUP_CLASS_NAME}
+      disabled={disabled}
+    >
+      {children}
+    </SharedTooltipTrigger>
+  );
+}
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
@@ -1073,7 +1145,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const threadPrefetch = useThreadIntentPrefetch(threadRef);
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
-  const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
+  const intentPrefetch = props.preview
+    ? NO_INTENT_PREFETCH
+    : {
+        onPointerEnter: (event: ReactPointerEvent) => {
+          if (isSidebarWheelScrolling()) return;
+          threadPrefetch.onPointerEnter(event);
+        },
+        onPointerLeave: threadPrefetch.onPointerLeave,
+        onPointerDown: threadPrefetch.onPointerDown,
+      };
   const handleClick = (event: ReactMouseEvent) => {
     onThreadClick(event, threadRef, domRowId);
   };
@@ -1483,7 +1564,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const projectClickLabel =
     props.project || props.projectDisplayName
       ? props.isProjectScoped
-        ? "返回所有项目"
+        ? `定位项目「${props.projectDisplayName || props.project?.title || ""}」`
         : `进入项目「${props.projectDisplayName || props.project?.title || ""}」`
       : "";
   const projectFavicon = props.project ? (
@@ -1854,7 +1935,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           sortable?.isDragging && "relative z-20",
         )}
       >
-        <ThreadHoverCardTrigger
+        <T3mRowHoverCardTrigger
           card={detailsTooltip}
           disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
           render={
@@ -2078,7 +2159,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {props.sweepAction !== null ? dragDestination : null}
           </div>
           {multiline ? metaLine : null}
-        </ThreadHoverCardTrigger>
+        </T3mRowHoverCardTrigger>
       </li>
     );
   }
@@ -2096,7 +2177,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
       style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
     >
-      <ThreadHoverCardTrigger
+      <T3mRowHoverCardTrigger
         card={detailsTooltip}
         disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
         render={
@@ -2267,7 +2348,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           )}
           {metaLine}
         </div>
-      </ThreadHoverCardTrigger>
+      </T3mRowHoverCardTrigger>
     </li>
   );
 });
@@ -2412,7 +2493,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
       className="list-none"
       {...fileDropHandlers}
     >
-      <ThreadHoverCardTrigger
+      <T3mRowHoverCardTrigger
         card={
           <SidebarThreadTooltip
             thread={checkoutThread}
@@ -2443,7 +2524,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             aria-describedby={`${props.resultId}-pr`}
             aria-label={accessibility.label}
             {...dragListeners}
-            onMouseMove={props.onHighlight}
+            onMouseMove={() => {
+              if (!isSidebarWheelScrolling()) props.onHighlight();
+            }}
             // Focus stays in the search box, as for Enter. A focused result would lose focus as
             // the results close, and its recovery scrolls the list away from the opened thread.
             // dnd-kit ignores a prevented press, so the drag listener runs first.
@@ -2480,7 +2563,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                   tabIndex={-1}
                   aria-label={
                     props.isProjectScoped
-                      ? "返回所有项目"
+                      ? `定位项目「${props.projectDisplayName || props.project.title}」`
                       : `进入项目「${props.projectDisplayName || props.project.title}」`
                   }
                   onPointerDown={(event) => {
@@ -2497,7 +2580,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               }
               label={
                 props.isProjectScoped
-                  ? "返回所有项目"
+                  ? `定位项目「${props.projectDisplayName || props.project.title}」`
                   : `进入项目「${props.projectDisplayName || props.project.title}」`
               }
             >
@@ -2584,7 +2667,11 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                       ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
                       : "bg-sky-500/14 text-sky-600 dark:text-sky-400",
                   )}
-                  title={isLocal ? `运行于本机 (${envName ?? "local"})` : `运行于云端服务器 (${envName ?? "remote"})`}
+                  title={
+                    isLocal
+                      ? `运行于本机 (${envName ?? "local"})`
+                      : `运行于云端服务器 (${envName ?? "remote"})`
+                  }
                 >
                   {isLocal ? (
                     <MonitorIcon className="size-2.5 shrink-0" aria-hidden />
@@ -2599,12 +2686,12 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                     tabIndex={-1}
                     aria-label={
                       props.isProjectScoped
-                        ? "返回所有项目"
+                        ? `定位项目「${props.projectDisplayName || props.project?.title || folderInfo.label}」`
                         : `进入项目「${props.projectDisplayName || props.project?.title || folderInfo.label}」`
                     }
                     title={
                       props.isProjectScoped
-                        ? "返回所有项目"
+                        ? `定位项目「${props.projectDisplayName || props.project?.title || folderInfo.label}」`
                         : `进入项目「${props.projectDisplayName || props.project?.title || folderInfo.label}」`
                     }
                     onPointerDown={(event) => {
@@ -2618,7 +2705,10 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                     }}
                     className="inline-flex min-w-0 flex-1 cursor-pointer items-center gap-1 truncate rounded-xs text-muted-foreground/80 transition-colors duration-150 hover:text-sidebar-foreground hover:underline decoration-sidebar-foreground/35 underline-offset-2"
                   >
-                    <FolderIcon className="size-2.5 shrink-0 text-muted-foreground/65" aria-hidden />
+                    <FolderIcon
+                      className="size-2.5 shrink-0 text-muted-foreground/65"
+                      aria-hidden
+                    />
                     <span className="truncate">{folderInfo.label}</span>
                   </span>
                 ) : (
@@ -2626,7 +2716,10 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                     className="inline-flex min-w-0 flex-1 items-center gap-1 truncate text-muted-foreground/80"
                     title={folderInfo.fullPath ?? folderInfo.label}
                   >
-                    <FolderIcon className="size-2.5 shrink-0 text-muted-foreground/65" aria-hidden />
+                    <FolderIcon
+                      className="size-2.5 shrink-0 text-muted-foreground/65"
+                      aria-hidden
+                    />
                     <span className="truncate">{folderInfo.label}</span>
                   </span>
                 )}
@@ -2643,7 +2736,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             />
           ) : null}
         </span>
-      </ThreadHoverCardTrigger>
+      </T3mRowHoverCardTrigger>
     </li>
   );
 });

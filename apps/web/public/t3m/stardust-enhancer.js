@@ -6601,10 +6601,17 @@
       });
     };
 
-    const isManagedMutationTarget = (node) => {
+    const isIgnoredEnhancerMutationTarget = (node) => {
       if (!node) return false;
       const el = node.nodeType === 1 ? node : node.parentElement;
-      return Boolean(el && typeof el.closest === 'function' && el.closest('[data-quota-ui-managed="true"]'));
+      return Boolean(
+        el &&
+          typeof el.closest === 'function' &&
+          (el.closest('[data-quota-ui-managed="true"]') ||
+            el.closest('[data-slot="tooltip-positioner"]') ||
+            el.closest('[data-slot="popover-positioner"]') ||
+            el.closest('[data-t3m-feature="t3m-sidebar"]'))
+      );
     };
 
     const isPureTimelineMutationTarget = (node) => {
@@ -6649,7 +6656,7 @@
           }
           continue;
         }
-        if (isManagedMutationTarget(target)) continue;
+        if (isIgnoredEnhancerMutationTarget(target)) continue;
         sawNonManaged = true;
         if (!isPureTimelineMutationTarget(target)) {
           needsFull = true;

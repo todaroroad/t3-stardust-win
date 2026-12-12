@@ -86,6 +86,16 @@ function parseMailtoAddress(rawUrl: string): Option.Option<string> {
   }
 }
 
+export function buildDefaultBrowserSearchUrl(
+  selectionText: string,
+  formControlType?: string,
+): string | null {
+  if (formControlType === "input-password") return null;
+  const query = selectionText.replace(/\s+/g, " ").trim();
+  if (query.length === 0) return null;
+  return `https://www.google.com/search?q=${encodeURIComponent(query.slice(0, 1024))}`;
+}
+
 function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
   if (window.isDestroyed() || window.isFullScreen()) return;
   window.setWindowButtonPosition({
@@ -790,6 +800,22 @@ export const make = Effect.gen(function* () {
             enabled: params.editFlags.canSelectAll,
           },
         );
+
+        const searchUrl = buildDefaultBrowserSearchUrl(
+          params.selectionText,
+          params.formControlType,
+        );
+        if (searchUrl !== null) {
+          menuTemplate.push(
+            { type: "separator" },
+            {
+              label: "用默认浏览器搜索",
+              click: () => {
+                void runPromise(electronShell.openExternal(searchUrl));
+              },
+            },
+          );
+        }
 
         void runPromise(
           electronMenu.popupTemplate({
