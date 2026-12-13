@@ -10,6 +10,8 @@ import {
   createThreadFavoriteFolder,
   deleteThreadFavoriteFolder,
   moveThreadFavoriteFolder,
+  OBSOLETE_LOCAL_STORAGE_KEYS,
+  PULSE_FAVORITE_RAIL_EVENT,
   purgeObsoleteT3mLocalStorageKeys,
   readActiveFavoriteFolderId,
   readThreadFavoriteFolders,
@@ -17,8 +19,10 @@ import {
   reorderThreadFavoriteFolders,
   runThreadFavoriteContextMenuAction,
   setActiveFavoriteFolderId,
+  THREAD_FAVORITES_CHANGE_EVENT,
   THREAD_FAVORITES_STORAGE_KEY,
   toggleThreadInFavoriteFolder,
+  tryCreateThreadFavoriteFolder,
   updateThreadFavoriteFolder,
   writeThreadFavoriteFolders,
 } from "./threadFavoritesStore";
@@ -86,20 +90,77 @@ describe("threadFavoritesStore", () => {
     setActiveFavoriteFolderId(null);
   });
 
-  it("purges obsolete localStorage keys left by removed features", () => {
-    backingStore.set("t3m:rail-favorites:v1", "[]");
-    backingStore.set("t3m:sidebar-categories-settings:v1", "{}");
-    backingStore.set("t3code:thread-categories:v1", "{}");
-    backingStore.set("t3m:recent-10-collapsed:v1", "1");
-    purgeObsoleteT3mLocalStorageKeys();
-    // writeThreadFavoriteFolders runs purge once per module lifetime; verify valid key remains isolated
+  it("purges all 6 obsolete localStorage keys left by removed features while keeping valid favorites", () => {
+    for (const key of OBSOLETE_LOCAL_STORAGE_KEYS) {
+      backingStore.set(key, "legacy-payload");
+    }
+    expect(OBSOLETE_LOCAL_STORAGE_KEYS).toHaveLength(6);
     const folder = createThreadFavoriteFolder({
       name: "主力对话",
       icon: "star",
       color: "amber",
     });
+    purgeObsoleteT3mLocalStorageKeys(true);
+    for (const key of OBSOLETE_LOCAL_STORAGE_KEYS) {
+      expect(backingStore.has(key)).toBe(false);
+    }
     expect(folder.name).toBe("主力对话");
     expect(backingStore.has(THREAD_FAVORITES_STORAGE_KEY)).toBe(true);
+    expect(readThreadFavoriteFolders()).toHaveLength(1);
+  });
+
+  it("rolls back cache and suppresses change/pulse events when localStorage.setItem throws QuotaExceededError", () => {
+    const folder = createThreadFavoriteFolder({
+      name: "配额异常测试",
+      icon: "bookmark",
+      color: "sky",
+    });
+    expect(readThreadFavoriteFolders()[0]!.threads).toHaveLength(0);
+
+    let changeCount = 0;
+    let pulseCount = 0;
+    const onChange = () => {
+      changeCount += 1;
+    };
+    const onPulse = () => {
+      pulseCount += 1;
+    };
+    window.addEventListener(THREAD_FAVORITES_CHANGE_EVENT, onChange);
+    window.addEventListener(PULSE_FAVORITE_RAIL_EVENT, onPulse);
+
+    const origSetItem = window.localStorage.setItem;
+    window.localStorage.setItem = () => {
+      const err = new Error("QuotaExceededError");
+      err.name = "QuotaExceededError";
+      throw err;
+    };
+
+    try {
+      const res = toggleThreadInFavoriteFolder(folder.id, {
+        environmentId: "env-local",
+        threadId: "thread-quota",
+        titleSnapshot: "不会假成功",
+      });
+      expect(res.added).toBe(false);
+      expect(res.saved).toBe(false);
+      expect(res.folder).toBeNull();
+      expect(changeCount).toBe(0);
+      expect(pulseCount).toBe(0);
+      expect(readThreadFavoriteFolders()[0]!.threads).toHaveLength(0);
+
+      const failedCreate = tryCreateThreadFavoriteFolder({ name: "创建失败" });
+      expect(failedCreate).toBeNull();
+      expect(readThreadFavoriteFolders()).toHaveLength(1);
+    } finally {
+      window.localStorage.setItem = origSetItem;
+      window.removeEventListener(THREAD_FAVORITES_CHANGE_EVENT, onChange);
+      window.removeEventListener(PULSE_FAVORITE_RAIL_EVENT, onPulse);
+    }
+
+    // Corrupted external storage content does not clobber valid in-memory state
+    backingStore.set(THREAD_FAVORITES_STORAGE_KEY, "{broken-json");
+    expect(readThreadFavoriteFolders()).toHaveLength(1);
+    expect(readThreadFavoriteFolders()[0]!.name).toBe("配额异常测试");
   });
 
   it("bookmarks and toggles conversations across multiple favorite folders without mutating source data", () => {

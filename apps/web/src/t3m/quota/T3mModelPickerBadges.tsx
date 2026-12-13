@@ -19,19 +19,3 @@ export function T3mModelPickerQuotaBadge(props: {
     </span>
   );
 }
-
-export function T3mModelPickerProviderMini(props: { readonly entry: unknown }) {
-  useT3mQuotaUiTick();
-  const q = getT3mQuotaUi()?.getProviderQuota?.(props.entry, null, Date.now());
-  if (!q) return null;
-  return (
-    <span
-      className={`t3-mp-provider-pill t3-q-${q.tone}`}
-      data-t3m-feature="model-picker-mini"
-      data-quota-ui-managed="true"
-      title={q.tooltip}
-    >
-      {q.remaining}
-    </span>
-  );
-}

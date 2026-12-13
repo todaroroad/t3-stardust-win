@@ -214,10 +214,23 @@
     return rem >= 50 ? "ok" : rem >= 20 ? "warn" : "danger";
   }
 
-  function extractWindows(entry) {
+  function normalizeWindowForNow(w, now) {
+    if (!w || !w.resetsAt) return w;
+    const resetMs = Date.parse(w.resetsAt);
+    // Epoch 0 (1970-01-01T00:00:00Z from agy unused buckets) means no active timer; past >0 timestamps have already reset.
+    if (Number.isFinite(resetMs) && resetMs > 0 && resetMs <= now) {
+      return { ...w, usedPercent: 0, resetsAt: undefined };
+    }
+    return w;
+  }
+
+  function extractWindows(entry, nowInput) {
     const ul = entry?.usageLimits || entry?.snapshot?.usageLimits;
     if (!ul || ul.unavailable || !Array.isArray(ul.windows)) return [];
-    return ul.windows.filter((w) => w && w.id !== "custom_api" && Number.isFinite(w.usedPercent));
+    const now = Number.isFinite(nowInput) ? nowInput : Date.now();
+    return ul.windows
+      .filter((w) => w && w.id !== "custom_api" && Number.isFinite(w.usedPercent))
+      .map((w) => normalizeWindowForNow(w, now));
   }
 
   function pickWindowForModel(windows, modelSlug) {
@@ -240,9 +253,9 @@
   }
 
   function getProviderQuota(entry, modelSlug, nowInput) {
-    const wins = extractWindows(entry);
-    if (wins.length === 0) return null;
     const now = Number.isFinite(nowInput) ? nowInput : Date.now();
+    const wins = extractWindows(entry, now);
+    if (wins.length === 0) return null;
     const target = pickWindowForModel(wins, modelSlug);
     if (!target) return null;
     const remaining = Math.max(0, Math.min(100, Math.round(100 - target.usedPercent)));
@@ -273,7 +286,7 @@
     if (!Array.isArray(providers) || providers.length === 0) return [];
     const now = Number.isFinite(nowInput) ? nowInput : Date.now();
     const active = providers
-      .filter((p) => p && extractWindows(p).length > 0)
+      .filter((p) => p && extractWindows(p, now).length > 0)
       .slice();
     if (active.length === 0) return [];
     const driverTotals = {};
@@ -305,7 +318,7 @@
       const q = getProviderQuota(p, null, now);
       if (!q) continue;
 
-      const wins = extractWindows(p);
+      const wins = extractWindows(p, now);
       const geminiWins = isAg
         ? wins.filter((w) => /^gemini/i.test(String(w.id || "")) || /^gemini/i.test(String(w.label || "")))
         : [];

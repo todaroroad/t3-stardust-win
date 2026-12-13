@@ -96,12 +96,20 @@ export const T3mFavoriteFolderHeader = memo(function T3mFavoriteFolderHeader(pro
 export const T3mFavoriteUnavailableThreadRow = memo(
   function T3mFavoriteUnavailableThreadRow(props: {
     readonly entry: T3mFavoriteThreadEntry;
+    readonly statusLabel?: string | undefined;
+    readonly onOpenOffline?: (() => void) | undefined;
     readonly onRemove: () => void;
   }) {
-    const { entry, onRemove } = props;
+    const { entry, statusLabel, onOpenOffline, onRemove } = props;
     return (
       <li className="list-none py-0.5">
-        <div className="group flex items-center gap-2 rounded-lg border border-dashed border-sidebar-border/60 px-2.5 py-2 opacity-75">
+        <div
+          onClick={onOpenOffline}
+          className={cn(
+            "group flex items-center gap-2 rounded-lg border border-dashed border-sidebar-border/60 px-2.5 py-2 opacity-75",
+            onOpenOffline && "cursor-pointer hover:bg-sidebar-row-hover",
+          )}
+        >
           <div className="min-w-0 flex-1">
             {entry.projectTitleSnapshot ? (
               <div className="truncate text-[11px] text-sidebar-muted-foreground">
@@ -112,12 +120,17 @@ export const T3mFavoriteUnavailableThreadRow = memo(
               {entry.titleSnapshot}
             </div>
           </div>
-          <span className="shrink-0 text-[10.5px] text-sidebar-muted-foreground">离线或已移除</span>
+          <span className="shrink-0 text-[10.5px] text-sidebar-muted-foreground">
+            {statusLabel ?? "未加载或已归档"}
+          </span>
           <button
             type="button"
             title="从收藏夹移除"
             aria-label="从收藏夹移除"
-            onClick={onRemove}
+            onClick={(ev) => {
+              ev.stopPropagation();
+              onRemove();
+            }}
             className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-destructive"
           >
             <XIcon aria-hidden className="size-3.5" />

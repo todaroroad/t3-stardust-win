@@ -117,4 +117,15 @@ describe("workspace card beside chat", () => {
     expect(withCard(1028).chat).toEqual({ left: 48, width: 656, insetStart: 0, insetEnd: 276 });
     expect(withCard(1012).chat).toMatchObject({ left: 48, width: 640 });
   });
+  it("clamps lane right to settledLaneRight during card width transitions", () => {
+    const clamped = resolveChatCanvasLayout({
+      container: { width: 1200, height: 900 },
+      maxChatWidth: 736,
+      composerHeight: 180,
+      detailsCard: null,
+      settledLaneRight: 720,
+      preview: null,
+    });
+    expect(clamped.chat).toEqual({ left: 48, width: 672, insetStart: 0, insetEnd: 432 });
+  });
 });

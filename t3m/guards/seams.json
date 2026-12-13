@@ -128,7 +128,7 @@
       "id": "P1.static-assets.quota-runtime-unblocked",
       "priority": "P1",
       "file": "apps/web/public/t3m/quota-runtime.js",
-      "mustInclude": ["Gemini 模型", "Claude / GPT 模型"],
+      "mustInclude": ["Gemini 模型", "Claude / GPT 模型", "normalizeWindowForNow"],
       "mustNotInclude": ["/^antigravity$/i"]
     },
     {
@@ -145,7 +145,8 @@
         "t3m:open-category-settings",
         "t3m:rail-favorites:v1",
         "t3-fav-popover",
-        "t3-fd-subtitle"
+        "t3-fd-subtitle",
+        "slot:cat"
       ]
     },
     {
@@ -167,10 +168,10 @@
       "mustInclude": ["T3mModelPickerQuotaBadge"]
     },
     {
-      "id": "P1.quota.model-picker-sidebar-mini",
+      "id": "P1.sidebar.wheel-speed-sync",
       "priority": "P1",
-      "file": "apps/web/src/components/chat/ModelPickerSidebar.tsx",
-      "mustInclude": ["T3mModelPickerProviderMini"]
+      "file": "apps/web/src/t3m/sidebar/T3mSidebar.logic.ts",
+      "mustInclude": ["handleSidebarViewportWheel", "resolveSidebarWheelDistancePx"]
     },
     {
       "id": "P1.quota.usage-currency-controls",

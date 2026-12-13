@@ -115,10 +115,9 @@ export function SidebarSectionHeader(props: {
   label: string;
   /** A muted trailing count. */
   count: number;
-  className?: string | undefined;
-  dragging?: boolean | undefined;
-  isDropTarget?: boolean | undefined;
-  action?: ReactNode | undefined;
+  className?: string;
+  dragging?: boolean;
+  isDropTarget?: boolean;
   toggle: { expanded: boolean; onToggle: () => void };
 }) {
   const shelf =
@@ -127,32 +126,22 @@ export function SidebarSectionHeader(props: {
       : props.marker === "snoozed-header"
         ? "snoozed"
         : "settled";
-  const header = (
-    <CollapsibleSectionHeader
-      data-sidebar-row={`shelf:${shelf}`}
-      onClick={props.toggle.onToggle}
-      expanded={props.toggle.expanded}
-      tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
-      data-testid={`sidebar-${shelf}-shelf-toggle`}
-      accessory={<span className="font-normal tabular-nums">{props.count}</span>}
-    >
-      {props.label}
-    </CollapsibleSectionHeader>
-  );
   return (
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
       className={cn("relative mx-0.5 h-8", props.className)}
     >
-      {props.action ? (
-        <div className="flex h-8 items-center gap-1">
-          <div className="min-w-0 flex-1">{header}</div>
-          <div className="shrink-0">{props.action}</div>
-        </div>
-      ) : (
-        header
-      )}
+      <CollapsibleSectionHeader
+        data-sidebar-row={`shelf:${shelf}`}
+        onClick={props.toggle.onToggle}
+        expanded={props.toggle.expanded}
+        tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
+        data-testid={`sidebar-${shelf}-shelf-toggle`}
+        accessory={<span className="font-normal tabular-nums">{props.count}</span>}
+      >
+        {props.label}
+      </CollapsibleSectionHeader>
     </SortableSidebarMarker>
   );
 }

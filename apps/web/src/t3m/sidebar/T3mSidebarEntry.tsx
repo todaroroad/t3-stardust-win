@@ -8,7 +8,10 @@ const listeners = new Set<() => void>();
 
 function readUseOfficialSidebar(): boolean {
   try {
-    return typeof window !== "undefined" && window.localStorage.getItem(OFFICIAL_SIDEBAR_PREF_KEY) === "1";
+    return (
+      typeof window !== "undefined" &&
+      window.localStorage.getItem(OFFICIAL_SIDEBAR_PREF_KEY) === "1"
+    );
   } catch {
     return false;
   }
@@ -35,6 +38,9 @@ export function setUseOfficialSidebar(enabled: boolean): void {
     if (typeof window !== "undefined") {
       if (enabled) window.localStorage.setItem(OFFICIAL_SIDEBAR_PREF_KEY, "1");
       else window.localStorage.removeItem(OFFICIAL_SIDEBAR_PREF_KEY);
+      window.dispatchEvent(
+        new CustomEvent("t3m:sidebar-mode-change", { detail: { useOfficial: enabled } }),
+      );
     }
   } catch {}
   for (const cb of listeners) cb();

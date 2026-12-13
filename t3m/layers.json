@@ -19,6 +19,7 @@
       "allowSkipOnConflict": false,
       "files": [
         "apps/web/src/lib/mobileAutoFocus.ts",
+        "apps/web/src/lib/mobileAutoFocus.test.ts",
         "apps/web/src/components/ChatView.tsx",
         "apps/web/src/components/chat/useComposerFocus.ts",
         "apps/web/src/lib/workspaceFocus.ts",
@@ -71,13 +72,15 @@
         "apps/web/src/t3m/sidebar/",
         "apps/web/src/state/olderSettledShelf.ts",
         "packages/client-runtime/src/state/olderSettledThreads.ts",
+        "packages/client-runtime/src/state/olderSettledThreads.test.ts",
         "apps/web/src/components/threadActionMenu.logic.ts",
         "apps/web/src/hooks/useThreadActionMenu.ts",
         "apps/web/src/components/CommandPaletteThreadActions.tsx",
         "apps/web/src/contextMenuFallback.ts",
         "apps/web/src/components/ProjectFavicon.tsx",
         "apps/web/src/lib/stardustSemanticIcons.ts",
-        "apps/server/src/textGeneration/AntigravityTextGeneration.ts"
+        "apps/server/src/textGeneration/AntigravityTextGeneration.ts",
+        "apps/server/src/textGeneration/AntigravityTextGeneration.test.ts"
       ]
     },
     {
@@ -90,7 +93,6 @@
         "apps/web/src/t3m/quota/",
         "apps/web/src/components/chat/ComposerModelEffort.tsx",
         "apps/web/src/components/chat/ModelListRow.tsx",
-        "apps/web/src/components/chat/ModelPickerSidebar.tsx",
         "apps/web/src/components/usage/UsagePage.tsx",
         "apps/web/src/components/usage/UsageProviderChart.tsx",
         "apps/web/src/components/usage/UsageLimitsPooled.tsx",
@@ -112,6 +114,8 @@
         "apps/web/src/components/chat/ChatHeader.tsx",
         "apps/web/src/components/chat/ChatCanvas.tsx",
         "apps/web/src/components/chat/canvasStore.ts",
+        "apps/web/src/components/chat/chatCanvasLayout.ts",
+        "apps/web/src/components/chat/chatCanvasLayout.test.ts",
         "apps/web/src/components/chat/ChatMarkdownMedia.tsx",
         "apps/web/src/components/chat/MarkdownCarouselBlock.tsx",
         "apps/web/src/t3m/stats/",

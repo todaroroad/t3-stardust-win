@@ -56,6 +56,9 @@ if (fs.existsSync(quotaRuntimePath)) {
   if (!qr.includes("Gemini 模型") || !qr.includes("Claude / GPT 模型")) {
     errors.push("client/t3m/quota-runtime.js missing Antigravity Chinese pool labels");
   }
+  if (!qr.includes("normalizeWindowForNow")) {
+    errors.push("client/t3m/quota-runtime.js missing expired window normalization");
+  }
 }
 
 const enhancerPath = path.join(t3mStaticDir, "stardust-enhancer.js");
@@ -71,6 +74,7 @@ if (fs.existsSync(enhancerPath)) {
     "t3m:rail-favorites:v1",
     "t3-fav-popover",
     "t3-fd-subtitle",
+    "slot:cat",
   ]) {
     if (enh.includes(forbidden)) {
       errors.push(`client/t3m/stardust-enhancer.js still contains removed token: ${forbidden}`);
@@ -87,7 +91,6 @@ const requiredBundleMarkers = [
   { id: "topbar-quota", marker: "topbar-quota" },
   { id: "effort-slider", marker: "effort-slider" },
   { id: "model-picker-quota", marker: "model-picker-quota" },
-  { id: "model-picker-mini", marker: "model-picker-mini" },
   { id: "usage-cny-root", marker: "usage-cny-root" },
   { id: "usage-cny-toggles", marker: "usage-cny-toggles" },
   { id: "usage-cny-format", pattern: /currency:\s*["'`]CNY["'`]/ },

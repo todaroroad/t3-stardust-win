@@ -34,8 +34,10 @@ import {
   groupSidebarThreadsByProject,
   withoutRemovedCheckout,
   clearSidebarWheelScroll,
+  isPreciseSidebarWheel,
   isSidebarWheelScrolling,
   markSidebarWheelScroll,
+  resolveSidebarWheelDistancePx,
 } from "./T3mSidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -941,5 +943,50 @@ describe("sidebar wheel scroll guard", () => {
 
     clearSidebarWheelScroll(null, { clientX: 126, clientY: 260 });
     expect(isSidebarWheelScrolling()).toBe(false);
+  });
+
+  it("distinguishes Windows discrete mouse wheel notches from precision trackpad pixel deltas", () => {
+    // Windows physical mouse wheel notch: deltaMode=0 (PIXEL), deltaY=100, wheelDeltaY=-120
+    expect(isPreciseSidebarWheel({ deltaMode: 0, deltaY: 100, wheelDeltaY: -120 })).toBe(false);
+    expect(isPreciseSidebarWheel({ deltaMode: 0, deltaY: -100, wheelDeltaY: 120 })).toBe(false);
+    // Firefox / DOM_DELTA_LINE mouse wheel
+    expect(isPreciseSidebarWheel({ deltaMode: 1, deltaY: 3, wheelDeltaY: -120 })).toBe(false);
+    // Precision trackpad (1:1 or 1:3 ratio)
+    expect(isPreciseSidebarWheel({ deltaMode: 0, deltaY: 18, wheelDeltaY: -18 })).toBe(true);
+    expect(isPreciseSidebarWheel({ deltaMode: 0, deltaY: 18, wheelDeltaY: -54 })).toBe(true);
+    expect(isPreciseSidebarWheel({ deltaMode: 0, deltaY: 12 })).toBe(true);
+  });
+
+  it("matches sidebar wheel notch distance to the main chat timeline's 15% PercentBasedScrolling distance", () => {
+    // Narrow/shorter sidebar (680px) beside taller main chat timeline (1000px in 1080px window)
+    // Main chat timeline scrolls 15% * 1000 = 150px per standard notch (deltaY=100)
+    const singleNotch = resolveSidebarWheelDistancePx({
+      deltaY: 100,
+      deltaMode: 0,
+      sidebarClientHeight: 680,
+      timelineClientHeight: 1000,
+      windowInnerHeight: 1080,
+    });
+    expect(singleNotch).toBe(150);
+
+    // Rapid 3-notch flick or custom 6-line OS wheel setting scales linearly
+    const doubleLines = resolveSidebarWheelDistancePx({
+      deltaY: -200,
+      deltaMode: 0,
+      sidebarClientHeight: 680,
+      timelineClientHeight: 1000,
+      windowInnerHeight: 1080,
+    });
+    expect(doubleLines).toBe(-300);
+
+    // DOM_DELTA_LINE (3 lines = 1 standard notch)
+    const lineMode = resolveSidebarWheelDistancePx({
+      deltaY: 3,
+      deltaMode: 1,
+      sidebarClientHeight: 680,
+      timelineClientHeight: 1000,
+      windowInnerHeight: 1080,
+    });
+    expect(lineMode).toBe(150);
   });
 });

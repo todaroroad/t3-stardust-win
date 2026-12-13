@@ -16,103 +16,40 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 
-const TARGET_FILES = [
-  "packages/shared/src/cliRelease.ts",
-  "packages/shared/src/otelEnvironment.ts",
-  "packages/shared/src/usageLimits.ts",
-  "packages/ssh/src/tunnel.ts",
-  "packages/client-runtime/src/state/olderSettledThreads.ts",
-  "apps/server/src/cloud/selfUpdate.ts",
-  "apps/server/src/environment/ServerEnvironment.ts",
-  "apps/server/src/provider/AntigravityProvider.ts",
-  "apps/server/src/provider/antigravityAuthSupport.ts",
-  "apps/server/src/provider/Drivers/AntigravityDriver.ts",
-  "apps/server/src/provider/ProviderRegistry.ts",
-  "apps/server/src/provider/ClaudeProvider.ts",
-  "apps/server/src/telemetry/AnalyticsService.ts",
-  "apps/server/src/textGeneration/AntigravityTextGeneration.ts",
-  "apps/desktop/src/app/DesktopStartupRecovery.ts",
-  "apps/desktop/src/electron/ElectronWindow.ts",
-  "apps/desktop/src/electron/WindowsForeground.ts",
-  "apps/desktop/src/window/DesktopWindow.ts",
-  "apps/desktop/src/preload.ts",
-  "apps/server/src/http.ts",
-  "apps/web/src/versionSkew.ts",
-  "apps/web/src/lib/chunkReloadGuard.ts",
-  "apps/web/src/lib/mobileAutoFocus.ts",
-  "apps/web/src/lib/workspaceFocus.ts",
-  "apps/web/src/lib/stardustSemanticIcons.ts",
-  "apps/web/src/components/chat/useComposerFocus.ts",
-  "apps/web/src/components/chat/composerEventScope.ts",
-  "apps/web/src/components/chat/ProviderModelPicker.tsx",
-  "apps/web/src/components/chat/ModelPickerContent.tsx",
-  "apps/web/src/components/chat/useThreadLifecycle.tsx",
-  "apps/web/src/components/chat/useTimelineRewind.ts",
-  "apps/web/src/components/sidebar/stardustCategories.ts",
-  "apps/web/src/components/sidebar/routeReveal.ts",
-  "apps/web/src/components/sidebar/StardustAllProjectsWorkbench.tsx",
-  "apps/web/src/t3m/favorites/threadFavoritesStore.ts",
-  "apps/web/src/t3m/favorites/T3mFavoriteFolderHeader.tsx",
-  "apps/web/src/t3m/stats/sessionPricing.ts",
-  "apps/web/src/t3m/stats/sessionStatsEngine.ts",
-  "apps/web/src/t3m/stats/SessionThroughputSparkline.tsx",
-  "apps/web/src/t3m/stats/T3mSessionStatsPanel.tsx",
-  "apps/web/src/t3m/sidebar/T3mSidebarEntry.tsx",
-  "apps/web/src/t3m/sidebar/T3mSidebar.tsx",
-  "apps/web/src/t3m/sidebar/T3mSidebar.logic.ts",
-  "apps/web/src/t3m/sidebar/T3mSidebar.drag.ts",
-  "apps/web/src/t3m/sidebar/T3mSidebarChrome.tsx",
-  "apps/web/src/t3m/sidebar/T3mSidebarDraftBlock.tsx",
-  "apps/web/src/t3m/sidebar/T3mSidebarThreadRow.tsx",
-  "apps/web/src/t3m/quota/quotaRuntimeBridge.ts",
-  "apps/web/src/t3m/quota/T3mTopbarQuotaPills.tsx",
-  "apps/web/src/t3m/quota/T3mEffortSlider.tsx",
-  "apps/web/src/t3m/quota/T3mModelPickerBadges.tsx",
-  "apps/web/src/t3m/quota/T3mUsageCurrencyControls.tsx",
-  "apps/web/src/components/chat/ComposerModelEffort.tsx",
-  "apps/web/src/components/chat/ModelListRow.tsx",
-  "apps/web/src/components/chat/ModelPickerSidebar.tsx",
-  "apps/web/src/components/usage/UsagePage.tsx",
-  "apps/web/src/components/usage/UsageProviderChart.tsx",
-  "apps/web/src/routes/_chat.usage.tsx",
-  "packages/shared/src/usageFormat.ts",
-  "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
-  "apps/web/src/state/olderSettledShelf.ts",
-  "apps/web/src/components/threadActionMenu.logic.ts",
-  "apps/web/src/components/CommandPaletteThreadActions.tsx",
-  "apps/web/src/contextMenuFallback.ts",
-  "apps/web/src/hooks/useThreadActionMenu.ts",
-  "apps/web/src/components/ProjectFavicon.tsx",
-  "apps/web/src/components/ThreadRouteView.tsx",
-  "apps/web/src/components/ThreadNotificationCoordinator.tsx",
-  "apps/web/src/components/ChatView.tsx",
-  "apps/web/src/components/ChatMarkdown.tsx",
-  "apps/web/src/components/chat/ChatHeader.tsx",
-  "apps/web/src/components/chat/MarkdownCarouselBlock.tsx",
-  "apps/web/src/components/chat/StardustThreadExport.tsx",
-  "apps/web/src/components/workflows/StardustWorkflowQuickHub.tsx",
-  "apps/web/src/components/workflows/WorkflowsPage.tsx",
-  "apps/web/src/routes/_chat.workflows.tsx",
-  "apps/web/src/components/chat/ChatMarkdownMedia.tsx",
-  "apps/web/src/components/chat/TimelineOverlays.tsx",
-  "apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx",
-  "apps/web/src/components/chat/TimelineAssistantRows.tsx",
-  "apps/web/src/components/chat/StardustSessionStatsBar.tsx",
-  "apps/web/src/components/chat/StardustLiveExecutionCapsule.tsx",
-  "apps/web/src/components/chat/StardustThreadArtifactsSection.tsx",
-  "apps/web/src/components/chat/ThreadDetailsCard.tsx",
-  "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
-  "apps/web/src/components/clerk/T3ConnectSidebarSignIn.tsx",
-  "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
-  "apps/web/src/components/files/stardustWorkspaceDownload.ts",
-  "apps/web/src/components/files/FilePreviewPanel.tsx",
-  "apps/web/src/components/files/FileBrowserPanel.tsx",
-  "apps/web/src/components/files/AttachmentFilePreview.tsx",
-  "apps/web/src/components/usage/UsageLimitsPooled.tsx",
-  "apps/web/src/components/ui/combobox.tsx",
-  "apps/web/src/components/ui/sidebar.tsx",
-  "apps/web/src/components/AppSidebarLayout.tsx",
-];
+function deriveTargetFilesFromLayers() {
+  const layersPath = path.join(repoRoot, "t3m/layers.json");
+  const layersSpec = JSON.parse(fs.readFileSync(layersPath, "utf8"));
+  const collected = new Set();
+
+  function walkDir(absDir) {
+    for (const ent of fs.readdirSync(absDir, { withFileTypes: true })) {
+      const full = path.join(absDir, ent.name);
+      if (ent.isDirectory()) {
+        walkDir(full);
+      } else if (ent.isFile()) {
+        const rel = path.relative(repoRoot, full).replace(/\\/g, "/");
+        if (/\.(ts|tsx)$/.test(rel) && !/\.test\.(ts|tsx)$/.test(rel)) {
+          collected.add(rel);
+        }
+      }
+    }
+  }
+
+  for (const layer of layersSpec.layers ?? []) {
+    for (const entry of layer.files ?? []) {
+      const abs = path.join(repoRoot, entry);
+      if (!fs.existsSync(abs)) continue;
+      if (entry.endsWith("/") || fs.statSync(abs).isDirectory()) {
+        walkDir(abs);
+      } else if (/\.(ts|tsx)$/.test(entry) && !/\.test\.(ts|tsx)$/.test(entry)) {
+        collected.add(entry);
+      }
+    }
+  }
+  return [...collected].sort();
+}
+
+const TARGET_FILES = deriveTargetFilesFromLayers();
 
 const KNOWN_GLOBALS = new Set([
   // JS & Web / Node runtime globals
@@ -223,6 +160,10 @@ const KNOWN_GLOBALS = new Set([
   "TouchEvent",
   "AnimationEvent",
   "TransitionEvent",
+  "Animation",
+  "CSSTransition",
+  "CSSAnimation",
+  "KeyframeEffect",
   "Element",
   "HTMLElement",
   "HTMLInputElement",
@@ -326,10 +267,14 @@ function collectExportedNames(filePath, visited = new Set()) {
 export async function runSafetyAudit() {
   const errors = [];
 
-  // Check if Bun is running us so we can use Bun.Transpiler + acorn/oxc or TS if available
+  // Support both `bun stardust-win/verify-overlay-safety.mjs` (Bun.Transpiler)
+  // and `node stardust-win/verify-overlay-safety.mjs` (Vite built-in Oxc transform).
   const hasBun = typeof globalThis.Bun !== "undefined";
+  let viteTransformWithOxc = null;
   if (!hasBun) {
-    throw new Error("Run verify-overlay-safety.mjs with Bun (`bun stardust-win/verify-overlay-safety.mjs`).");
+    const { createRequire } = await import("node:module");
+    const webRequire = createRequire(path.join(repoRoot, "apps/web/package.json"));
+    viteTransformWithOxc = webRequire("vite").transformWithOxc;
   }
 
   for (const rel of TARGET_FILES) {
@@ -340,15 +285,23 @@ export async function runSafetyAudit() {
     }
     const raw = fs.readFileSync(full, "utf8");
     const loader = rel.endsWith(".tsx") ? "tsx" : "ts";
-    const transpiler = new globalThis.Bun.Transpiler({
-      loader,
-      jsxOptimizationInline: false,
-      target: "browser",
-    });
 
     let jsCode;
     try {
-      jsCode = transpiler.transformSync(raw);
+      if (hasBun) {
+        const transpiler = new globalThis.Bun.Transpiler({
+          loader,
+          jsxOptimizationInline: false,
+          target: "browser",
+        });
+        jsCode = transpiler.transformSync(raw);
+      } else {
+        const res = await viteTransformWithOxc(raw.replace(/^#!.*\r?\n/, "\n"), full, {
+          lang: loader,
+          jsx: { runtime: "automatic" },
+        });
+        jsCode = res.code;
+      }
     } catch (err) {
       errors.push(`[SYNTAX/TRANSPILE ERROR] ${rel}: ${err.message || err}`);
       continue;
@@ -456,8 +409,13 @@ export async function runSafetyAudit() {
       continue;
     }
     try {
-      const jsTranspiler = new globalThis.Bun.Transpiler({ loader: "js", target: "browser" });
-      jsTranspiler.transformSync(fs.readFileSync(full, "utf8"));
+      const scriptSrc = fs.readFileSync(full, "utf8");
+      if (hasBun) {
+        const jsTranspiler = new globalThis.Bun.Transpiler({ loader: "js", target: "browser" });
+        jsTranspiler.transformSync(scriptSrc);
+      } else {
+        await viteTransformWithOxc(scriptSrc.replace(/^#!.*\r?\n/, "\n"), full, { lang: "js" });
+      }
     } catch (err) {
       errors.push(`[JS SYNTAX ERROR] ${jsRel}: ${err.message || err}`);
     }
@@ -467,7 +425,7 @@ export async function runSafetyAudit() {
   const distAssetsDir = path.join(distClientDir, "assets");
   let distJsVerifiedCount = 0;
   if (fs.existsSync(distAssetsDir)) {
-    const jsTranspiler = new Bun.Transpiler({ loader: "js" });
+    const jsTranspiler = hasBun ? new globalThis.Bun.Transpiler({ loader: "js" }) : null;
     const distEnhancer = path.join(distClientDir, "t3m/stardust-enhancer.js");
     let foundEffortSlider = false;
     let foundTopbarQuota = false;
@@ -477,7 +435,11 @@ export async function runSafetyAudit() {
       const chunkPath = path.join(distAssetsDir, name);
       const chunkSrc = fs.readFileSync(chunkPath, "utf8");
       try {
-        jsTranspiler.transformSync(chunkSrc);
+        if (jsTranspiler) {
+          jsTranspiler.transformSync(chunkSrc);
+        } else {
+          await viteTransformWithOxc(chunkSrc, chunkPath, { lang: "js" });
+        }
         distJsVerifiedCount++;
       } catch (err) {
         errors.push(`[DIST CHUNK SYNTAX ERROR] apps/server/dist/client/assets/${name}: ${err.message}`);

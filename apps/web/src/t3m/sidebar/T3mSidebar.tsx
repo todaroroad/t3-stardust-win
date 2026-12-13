@@ -294,8 +294,9 @@ import {
   sidebarListItemId,
   sidebarThreadKeyAtY,
   clearSidebarWheelScroll,
+  handleSidebarViewportWheel,
   isSidebarWheelScrolling,
-  markSidebarWheelScroll,
+  stopSidebarWheelGlide,
   useSnoozeWakeClock,
   threadShortcutContext,
   useThreadJumpHintsVisible,
@@ -492,8 +493,20 @@ function T3mSidebarScrollContent({
   fixedHeader?: ReactNode;
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears module-level wheel scroll guard if the sidebar scroll viewport unmounts mid-gesture
-  useEffect(() => () => clearSidebarWheelScroll(viewportRef.current), []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds non-passive mouse-wheel glide matching main timeline speed and cleans up mid-gesture unmount
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return undefined;
+    const onWheel = (event: WheelEvent) => {
+      handleSidebarViewportWheel(event, viewport);
+    };
+    viewport.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      viewport.removeEventListener("wheel", onWheel);
+      stopSidebarWheelGlide(viewport);
+      clearSidebarWheelScroll(viewport);
+    };
+  }, []);
   return (
     <>
       {fixedHeader ? <div className="w-full shrink-0">{fixedHeader}</div> : null}
@@ -505,12 +518,6 @@ function T3mSidebarScrollContent({
           ref={viewportRef}
           data-slot="scroll-area-viewport"
           tabIndex={-1}
-          onWheel={(event) => {
-            markSidebarWheelScroll(event.currentTarget, {
-              clientX: event.clientX,
-              clientY: event.clientY,
-            });
-          }}
           onPointerMove={(event) => {
             if (isSidebarWheelScrolling()) {
               clearSidebarWheelScroll(event.currentTarget, {
@@ -520,6 +527,7 @@ function T3mSidebarScrollContent({
             }
           }}
           onPointerDown={(event) => {
+            stopSidebarWheelGlide(event.currentTarget);
             if (isSidebarWheelScrolling()) {
               clearSidebarWheelScroll(event.currentTarget);
             }
@@ -2391,6 +2399,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         root?.querySelector<HTMLElement>(`[data-sidebar-row="${escaped}"]`) ??
         null;
       if (rowEl && rowEl.getBoundingClientRect().height > 0) {
+        completeSidebarRouteReveal(routeReveal);
         const reduceMotion =
           typeof window.matchMedia === "function" &&
           window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -2414,16 +2423,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (targetShell?.pinnedAt != null && readPinnedSectionCollapsed("all")) {
       setPinnedSectionCollapsed(false, "all");
     }
+    if (settledThreadKeys.has(listedKey) && !settledShelfExpanded) {
+      toggleSettledShelf();
+    }
+    if (snoozedThreadKeys.has(listedKey) && !snoozedShelfExpanded) {
+      toggleSnoozedShelf();
+    }
     setActiveFavoriteFolderId(null);
-    if (persistedProjectScopeKeys.length > 0) {
-      setPersistedProjectScopeKeys([]);
+    if (projectScopeKeys.length > 0 || persistedProjectScopeKeys.length > 0) {
+      setProjectScopeKeys([]);
     }
     if (isSearchingThreads) {
       clearThreadSearch();
     }
-    routeReveal.observedKey = null;
-    routeReveal.pendingKey = listedKey;
-    routeReveal.suppressScrollForKey = null;
+    // Single-reveal ownership: let scheduleLocateThreadInAllProjects center the target row once ready
+    // without competing against revealActiveRow's layout callback.
+    routeReveal.observedKey = listedKey;
+    routeReveal.pendingKey = null;
+    routeReveal.suppressScrollForKey = listedKey;
     clearSidebarCardClickNavigation();
     void navigateToThread(threadRef, { fromSidebarCard: false });
     scheduleLocateThreadInAllProjects(listedKey);
@@ -2754,6 +2771,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           getProjectsSnapshot: () => typeof projects;
           getRailSnapshot: () => {
             readonly scopeItems: typeof projectScopeItems;
+            readonly scopeGroups: ReadonlyArray<{
+              readonly key: string;
+              readonly memberScopedKeys: readonly string[];
+              readonly representative: (typeof projects)[number] | null;
+            }>;
             readonly selectedScopeKeys: readonly string[];
             readonly projects: typeof projects;
             readonly threads: readonly EnvironmentThreadShell[];
@@ -2788,6 +2810,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       getProjectsSnapshot: () => projects,
       getRailSnapshot: () => ({
         scopeItems: projectScopeItems,
+        scopeGroups: pickableProjectGroups(projectGroups).map((group) => ({
+          key: group.projectKey,
+          memberScopedKeys: group.memberProjectRefs.map(
+            (member) => `${member.environmentId}:${member.projectId}`,
+          ),
+          representative: group.memberProjects[0] ?? null,
+        })),
         selectedScopeKeys: projectScopeKeys,
         projects,
         threads: listedThreads,
@@ -2857,22 +2886,36 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           .markThreadVisited(scopedKey, visitedAt ?? new Date().toISOString());
       },
       navigateToThread: (environmentId, threadId) => {
-        const resolvedEnvId = (
-          connectedEnvironmentIds.includes(environmentId as EnvironmentId)
-            ? environmentId
-            : connectedEnvironmentIds.length === 1
-              ? connectedEnvironmentIds[0]!
-              : environmentId
-        ) as EnvironmentId;
+        const targetEnvId = environmentId as EnvironmentId;
+        const isEnvConnected = connectedEnvironmentIds.includes(targetEnvId);
+        const hasLoadedShell = listedThreads.some(
+          (candidate) => candidate.environmentId === targetEnvId && candidate.id === threadId,
+        );
+        if (!isEnvConnected && !hasLoadedShell) {
+          toastManager.add({
+            type: "warning",
+            title: "该会话所属环境当前未连接",
+            description: "请先重连对应机器环境后再打开该会话。",
+          });
+          return;
+        }
         if (isSearchingThreads) {
           clearThreadSearch();
         }
-        void navigateToThread(scopeThreadRef(resolvedEnvId, threadId as ThreadId), {
+        void navigateToThread(scopeThreadRef(targetEnvId, threadId as ThreadId), {
           fromSidebarCard: false,
         });
       },
     };
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- unregisters global project rail bridge cleanly when switching to official sidebar
+  useEffect(
+    () => () => {
+      delete (window as unknown as { __t3mProjectRailBridge?: unknown }).__t3mProjectRailBridge;
+      window.dispatchEvent(new CustomEvent("t3m:sidebar-bridge-sync"));
+    },
+    [],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notifies external left-rail script only when rail-relevant snapshots change
   useEffect(() => {
     window.dispatchEvent(new CustomEvent("t3m:sidebar-bridge-sync"));
@@ -4972,7 +5015,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onEditFolder={() =>
                             requestOpenFavoriteFolderEditor({ folderId: activeFavoriteFolder.id })
                           }
-                          onExitFolder={() => setActiveFavoriteFolderId(null)}
+                          onExitFolder={() => {
+                            setActiveFavoriteFolderId(null);
+                            if (projectScopeKeys.length > 0) setProjectScopeKeys([]);
+                            if (isSearchingThreads) clearThreadSearch();
+                          }}
                         />,
                       ];
                       if (activeFavoriteFolder.threads.length === 0) {
@@ -4982,10 +5029,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           const entryKey = favoriteThreadEntryKey(entry);
                           const liveThread = allLiveByKey.get(entryKey);
                           if (!liveThread || liveThread.archivedAt !== null) {
+                            const entryEnvId = entry.environmentId as EnvironmentId;
+                            const isEnvConnected = connectedEnvironmentIds.includes(entryEnvId);
+                            const statusLabel =
+                              liveThread?.archivedAt != null
+                                ? "已归档"
+                                : !isEnvConnected
+                                  ? "环境未连接"
+                                  : "未加载历史或已移除";
                             favRows.push(
                               <T3mFavoriteUnavailableThreadRow
                                 key={`fav-unavail:${entryKey}`}
                                 entry={entry}
+                                statusLabel={statusLabel}
+                                onOpenOffline={() => {
+                                  if (!isEnvConnected) {
+                                    toastManager.add({
+                                      type: "warning",
+                                      title: "该会话所属环境当前未连接",
+                                      description: "请先重连对应机器环境后再打开该会话。",
+                                    });
+                                    return;
+                                  }
+                                  jumpFromFavoriteToAllProjects(
+                                    scopeThreadRef(entryEnvId, entry.threadId as ThreadId),
+                                  );
+                                }}
                                 onRemove={() =>
                                   removeThreadFromFavoriteFolder(activeFavoriteFolder.id, entry)
                                 }

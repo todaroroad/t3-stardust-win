@@ -122,6 +122,7 @@ import {
   setFileDragActive,
 } from "./T3mSidebar.logic";
 import { resolveLocalCheckoutBranchMismatch } from "../../components/BranchToolbar.logic";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   LINKED_ITEMS_PREVIEW_LIMIT,
   LinkedItemsOverflow,
@@ -942,7 +943,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // A preview row draws from its thread alone: its sample checkouts and links don't exist.
   const leaseLiveStatus = leased && !props.preview;
   const { revealRef } = props;
-  const rowRef = (row: HTMLElement | null) => {
+  const rowRef = useStableCallback((row: HTMLElement | null) => {
     const stopReveal = row === null ? undefined : revealRef?.(row, threadKey);
     const releaseLease = leaseRowRef(row);
     if (!stopReveal) return releaseLease;
@@ -950,7 +951,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       stopReveal();
       releaseLease?.();
     };
-  };
+  });
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);

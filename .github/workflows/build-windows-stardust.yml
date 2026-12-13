@@ -54,6 +54,7 @@ jobs:
       build_linux: ${{ steps.sync.outputs.build_linux }}
       checkout_sha: ${{ steps.finalize.outputs.checkout_sha }}
       release_version: ${{ steps.sync.outputs.release_version }}
+      reuse_mode: ${{ steps.sync.outputs.reuse_mode }}
       official_tag: ${{ steps.sync.outputs.official_tag }}
       official_sha: ${{ steps.sync.outputs.official_sha }}
     steps:
@@ -106,9 +107,18 @@ jobs:
             ')"
           fi
           if [[ -z "${TARGET_TAG}" ]]; then
-            TARGET_TAG="${RECORDED_TAG:-v0.1.13}"
+            if [[ -n "${RECORDED_TAG}" ]]; then
+              TARGET_TAG="${RECORDED_TAG}"
+            else
+              echo "ERROR: Could not resolve official stable release tag from ${OFFICIAL_REPO}." >&2
+              exit 1
+            fi
           fi
           TARGET_SHA="$(gh api "repos/${OFFICIAL_REPO}/commits/${TARGET_TAG}" --jq '.sha')"
+          if [[ ! "${TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: Invalid resolved TARGET_SHA (${TARGET_SHA}) for ${TARGET_TAG}." >&2
+            exit 1
+          fi
 
           echo "Official latest stable : ${TARGET_TAG} (${TARGET_SHA})"
           echo "Recorded local base    : ${RECORDED_TAG:-<none>} (${RECORDED_SHA:-<none>})"
@@ -153,7 +163,7 @@ jobs:
               | tar -xz -C "$WORK_TMP/base" --strip-components=1
             rm -rf "$WORK_TMP/base/.repos" "$WORK_TMP/base/.github/workflows"
 
-            curl -fsSL "https://codeload.github.com/${OFFICIAL_REPO}/tar.gz/${TARGET_TAG}" \
+            curl -fsSL "https://codeload.github.com/${OFFICIAL_REPO}/tar.gz/${TARGET_SHA}" \
               | tar -xz -C "$WORK_TMP/target" --strip-components=1
             rm -rf "$WORK_TMP/target/.repos" "$WORK_TMP/target/.github/workflows"
 
@@ -188,10 +198,14 @@ jobs:
             MERGE_CODE=$?
             set -e
 
-            rm -rf "$WORK_TMP"
-
             if [[ $MERGE_CODE -ne 0 ]]; then
-              if git diff --name-only --diff-filter=U | grep -qx "pnpm-lock.yaml"; then
+              INITIAL_UNMERGED="$(git diff --name-only --diff-filter=U || true)"
+              if [[ -z "${INITIAL_UNMERGED}" ]]; then
+                rm -rf "$WORK_TMP"
+                echo "ERROR: git merge exited with status ${MERGE_CODE} without unmerged conflict paths; aborting to protect baseline." >&2
+                exit 1
+              fi
+              if printf '%s\n' "${INITIAL_UNMERGED}" | grep -qx "pnpm-lock.yaml"; then
                 git checkout --theirs pnpm-lock.yaml
                 git add pnpm-lock.yaml
               fi
@@ -201,20 +215,21 @@ jobs:
                   git add -- "$keep_ours" || true
                 fi
               done
-              # Auto-resolve false CRLF modify/delete conflicts on untouched upstream files deleted in target
+              # Only auto-remove an upstream-deleted file if HEAD never modified it relative to BASE_COMMIT (ignoring CRLF).
               while IFS= read -r unmerged_file; do
                 [[ -z "$unmerged_file" ]] && continue
-                if ! git cat-file -e "${TARGET_COMMIT}:${unmerged_file}" 2>/dev/null; then
-                  if ! grep -Fq "$unmerged_file" t3m/layers.json; then
-                    echo "Auto-removing upstream-deleted untouched file: ${unmerged_file}"
-                    git rm -f -- "$unmerged_file" || true
-                  fi
+                if ! git cat-file -e "${TARGET_COMMIT}:${unmerged_file}" 2>/dev/null \
+                  && git cat-file -e "${BASE_COMMIT}:${unmerged_file}" 2>/dev/null \
+                  && git diff --ignore-cr-at-eol --quiet "${BASE_COMMIT}" "${HEAD_SHA}" -- "${unmerged_file}"; then
+                  echo "Auto-removing upstream-deleted untouched file: ${unmerged_file}"
+                  git rm -f -- "$unmerged_file"
                 fi
               done < <(git diff --name-only --diff-filter=U || true)
             fi
 
             REMAINING_CONFLICTS="$(git diff --name-only --diff-filter=U || true)"
             if [[ -n "${REMAINING_CONFLICTS}" ]]; then
+              rm -rf "$WORK_TMP"
               echo "Merge conflicts detected on ${TARGET_TAG}:"
               echo "${REMAINING_CONFLICTS}"
               CONFLICT_BRANCH="sync/official-${TARGET_TAG}"
@@ -222,7 +237,7 @@ jobs:
               git checkout -B "$CONFLICT_BRANCH" "$HEAD_SHA"
               git push -f origin "$CONFLICT_BRANCH" || true
 
-              ISSUE_TITLE="⚠️ T3星辰版自动同步提示：官方 ${TARGET_TAG} 存在代码交集冲突需适配"
+              ISSUE_TITLE="⚠️ T3M版自动同步提示：官方 ${TARGET_TAG} 存在代码交集冲突需适配"
               EXISTING_ISSUE="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$ISSUE_TITLE in:title" --json number --jq '.[0].number // empty' 2>/dev/null || true)"
               BODY="$(printf '检测到 T3 官方发布新正式版 **`%s`**（`%s`），自动三方合并时以下交集文件存在冲突，**主分支 `main` 未受任何影响**：\n\n```\n%s\n```\n\n您可以在 T3 中直接对 AI 说：\n> 帮我把 `todaroroad/t3-stardust-win` 合并适配官方 `%s` 的冲突并打包发布' "$TARGET_TAG" "${TARGET_SHA:0:10}" "$REMAINING_CONFLICTS" "$TARGET_TAG")"
               if [[ -z "${EXISTING_ISSUE}" ]]; then
@@ -238,9 +253,11 @@ jobs:
                 exit 0
               fi
             else
-              rm -rf .repos
               printf '%s\n' "$TARGET_TAG" > .official-upstream-tag
               printf '%s\n' "$TARGET_SHA" > .official-upstream-sha
+              node t3m/guards/seam-guard.mjs --refresh-baseline --official-tree "$WORK_TMP/target" --sha "$TARGET_SHA" --tag "$TARGET_TAG"
+              node t3m/guards/seam-guard.mjs --official-tree "$WORK_TMP/target"
+              rm -rf "$WORK_TMP"
               EFFECTIVE_OFFICIAL_TAG="${TARGET_TAG}"
               EFFECTIVE_OFFICIAL_SHA="${TARGET_SHA}"
             fi
@@ -251,55 +268,26 @@ jobs:
           echo "official_sha=${EFFECTIVE_OFFICIAL_SHA}" >> "$GITHUB_OUTPUT"
 
           if [[ -n "${REUSE_VER}" ]]; then
-            RELEASE_VERSION="${REUSE_VER}"
+            RELEASE_VERSION="$(node t3m/scripts/resolve-release-version.mjs --official-tag "${EFFECTIVE_OFFICIAL_TAG}" --repo "${GITHUB_REPOSITORY}" --reuse "${REUSE_VER}")"
+            REUSE_MODE="true"
             echo "Reusing explicit release version: ${RELEASE_VERSION}"
           else
-            # Compute strictly monotonic semver 1.<official_minor>.<patch> from the ACTUALLY MERGED official tag
-            RELEASE_VERSION="$(OFFICIAL_TAG_VAL="${EFFECTIVE_OFFICIAL_TAG}" node -e '
-              const { execFileSync } = require("node:child_process");
-
-              function parseVer(v) {
-                const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(v).trim());
-                return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
-              }
-              function cmp(a, b) {
-                for (let i = 0; i < 3; i++) {
-                  if (a[i] !== b[i]) return a[i] - b[i];
-                }
-                return 0;
-              }
-
-              const off = parseVer(process.env.OFFICIAL_TAG_VAL || "v0.1.13") || [0, 1, 13];
-              const mappedMajor = off[0] >= 1 ? off[0] + 1 : 1;
-              const mappedMinor = off[0] === 0 && off[1] === 1 ? off[2] : off[1] * 100 + off[2];
-              const base = [mappedMajor, mappedMinor, 0];
-
-              let tags = [];
-              try {
-                const out = execFileSync(
-                  "gh",
-                  ["release", "list", "--repo", process.env.GITHUB_REPOSITORY, "--limit", "50", "--json", "tagName,isDraft"],
-                  { encoding: "utf8" }
-                );
-                tags = JSON.parse(out)
-                  .filter((r) => !r.isDraft)
-                  .map((r) => parseVer(r.tagName))
-                  .filter(Boolean);
-              } catch {}
-
-              tags.sort(cmp);
-              const highest = tags.length > 0 ? tags[tags.length - 1] : null;
-              let next = base;
-              if (highest && cmp(next, highest) <= 0) {
-                next = [highest[0], highest[1], highest[2] + 1];
-              }
-              process.stdout.write(next.join("."));
-            ')"
+            RELEASE_VERSION="$(node t3m/scripts/resolve-release-version.mjs --official-tag "${EFFECTIVE_OFFICIAL_TAG}" --repo "${GITHUB_REPOSITORY}")"
+            REUSE_MODE="false"
+            if gh release view "v${RELEASE_VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+              echo "ERROR: Automatic release tag v${RELEASE_VERSION} already exists on GitHub Releases!" >&2
+              exit 1
+            fi
+            if git rev-parse -q --verify "refs/tags/v${RELEASE_VERSION}" >/dev/null 2>&1; then
+              echo "ERROR: Automatic release tag v${RELEASE_VERSION} already exists in local Git tags!" >&2
+              exit 1
+            fi
             echo "Resolved monotonic release version: ${RELEASE_VERSION}"
           fi
 
           echo "should_build=true" >> "$GITHUB_OUTPUT"
           echo "release_version=${RELEASE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "reuse_mode=${REUSE_MODE}" >> "$GITHUB_OUTPUT"
 
       - name: Verify T3M版 seams & hard invariants
         if: steps.sync.outputs.should_build == 'true'
@@ -373,8 +361,22 @@ jobs:
             vp run --last-details
             exit 1
           }
+          echo "=== Running T3M regression unit tests ==="
+          node --test t3m/scripts/resolve-release-version.test.mjs
+          (cd packages/client-runtime && vp test run src/state/olderSettledThreads.test.ts)
+          (cd apps/desktop && vp test run src/window/T3mContextMenuSearch.test.ts)
+          (cd apps/web && vp test run \
+            src/t3m/favorites/threadFavoritesStore.test.ts \
+            src/t3m/sidebar/T3mSidebar.logic.test.ts \
+            src/t3m/sidebar/railCrossEnvIsolation.test.ts \
+            src/t3m/quota/quotaRuntime.test.ts \
+            src/t3m/stats/sessionStatsEngine.test.ts \
+            src/components/chat/chatCanvasLayout.test.ts \
+            src/lib/mobileAutoFocus.test.ts \
+            src/components/desktopUpdate.logic.test.ts)
           vp run build:desktop
-          node t3m/guards/bundle-guard.mjs apps/server/dist
+          node t3m/scripts/upgrade-upstream.mjs --verify
+          node stardust-win/verify-overlay-safety.mjs
           if grep -rn "xiaoxin666\|api/stardust" apps/server/dist apps/desktop/dist-electron; then
             echo "ERROR: Unexpected third-party endpoint found in compiled bundle!"
             exit 1
@@ -449,12 +451,28 @@ jobs:
         run: |
           set -euo pipefail
           git checkout -- package.json apps/*/package.json packages/*/package.json 2>/dev/null || true
-          if [[ "${NEEDS_MERGE}" == "true" && -n "$(git status --porcelain)" ]]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -A
-            git commit --no-verify -m "chore(sync): merge official pingdotgg/t3code ${TARGET_TAG} for T3星辰版 v${RELEASE_VERSION} [skip ci]"
-            git push origin HEAD:main
+          if [[ -n "$(git status --porcelain -- .repos)" ]]; then
+            echo "ERROR: Detected unexpected working-tree modifications in .repos; restoring and aborting!" >&2
+            git status --short -- .repos >&2
+            exit 1
+          fi
+          if [[ "${NEEDS_MERGE}" == "true" ]]; then
+            git add -- .official-upstream-tag .official-upstream-sha t3m/guards/official-baseline.json
+            if [[ -n "$(git status --porcelain -- pnpm-lock.yaml)" ]]; then
+              git add -- pnpm-lock.yaml
+            fi
+            UNSAFE_STAGED="$(git diff --cached --name-only -- .repos release-linux release-linux-publish release-notes-out apps/server/dist apps/web/dist apps/desktop/dist-electron || true)"
+            if [[ -n "${UNSAFE_STAGED}" ]]; then
+              echo "ERROR: Refusing to commit protected/build paths in auto-merge:" >&2
+              echo "${UNSAFE_STAGED}" >&2
+              exit 1
+            fi
+            if [[ -n "$(git diff --cached --name-only)" ]]; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git commit --no-verify -m "chore(sync): merge official pingdotgg/t3code ${TARGET_TAG} for T3M版 v${RELEASE_VERSION} [skip ci]"
+              git push origin HEAD:main
+            fi
           fi
           CHECKOUT_SHA="$(git rev-parse HEAD)"
           echo "checkout_sha=${CHECKOUT_SHA}" >> "$GITHUB_OUTPUT"
@@ -783,15 +801,39 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.prepare_and_build_bundle.outputs.release_version }}
+          REUSE_MODE: ${{ needs.prepare_and_build_bundle.outputs.reuse_mode }}
+          CHECKOUT_SHA: ${{ needs.prepare_and_build_bundle.outputs.checkout_sha }}
           OFFICIAL_TAG: ${{ needs.prepare_and_build_bundle.outputs.official_tag }}
           OFFICIAL_SHA: ${{ needs.prepare_and_build_bundle.outputs.official_sha }}
         run: |
           set -euo pipefail
+          if [[ ! "${CHECKOUT_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: Invalid CHECKOUT_SHA (${CHECKOUT_SHA}) passed to release publisher." >&2
+            exit 1
+          fi
           mkdir -p release-publish
           tag="v${RELEASE_VERSION}"
 
-          EXISTING_SUMS="$(mktemp)"
+          RELEASE_EXISTS="false"
+          WAS_LATEST="false"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            RELEASE_EXISTS="true"
+            WAS_LATEST="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isLatest --jq '.isLatest')"
+          fi
+          REMOTE_TAG_SHA="$(git ls-remote --tags "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${tag}^{}" "refs/tags/${tag}" | tail -n 1 | awk '{print $1}')"
+
+          if [[ "${REUSE_MODE}" != "true" ]]; then
+            if [[ "${RELEASE_EXISTS}" == "true" || -n "${REMOTE_TAG_SHA}" ]]; then
+              echo "ERROR: Tag ${tag} already exists (release=${RELEASE_EXISTS}, tag_sha=${REMOTE_TAG_SHA:-none}) in automatic mode; refusing to overwrite!" >&2
+              exit 1
+            fi
+          elif [[ -n "${REMOTE_TAG_SHA}" && "${REMOTE_TAG_SHA}" != "${CHECKOUT_SHA}" ]]; then
+            echo "ERROR: Explicit reuse_release_version ${tag} points to ${REMOTE_TAG_SHA}, which differs from built CHECKOUT_SHA ${CHECKOUT_SHA}; refusing to mix source commits!" >&2
+            exit 1
+          fi
+
+          EXISTING_SUMS="$(mktemp)"
+          if [[ "${RELEASE_EXISTS}" == "true" ]]; then
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "SHA256SUMS.txt" --output "$EXISTING_SUMS" --clobber 2>/dev/null || true
           fi
 
@@ -818,16 +860,24 @@ jobs:
           title="T3M版 v${RELEASE_VERSION} for Windows & Linux (x64) [纯净官方 ${OFFICIAL_TAG} 增强版]"
           notes_file="release-notes-in/RELEASE_NOTES_BODY.md"
 
-          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if [[ "${RELEASE_EXISTS}" != "true" ]]; then
+            LATEST_FLAG="--latest"
+            if [[ "${REUSE_MODE}" == "true" ]]; then
+              LATEST_FLAG="--latest=false"
+            fi
             gh release create "$tag" release-publish/* \
               --repo "$GITHUB_REPOSITORY" \
+              --target "${CHECKOUT_SHA}" \
               --title "$title" \
               --notes-file "$notes_file" \
-              --latest
+              "${LATEST_FLAG}"
           else
             gh release upload "$tag" release-publish/* --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" \
-              --title "$title" \
-              --notes-file "$notes_file" \
-              --latest
+            EDIT_ARGS=(--repo "$GITHUB_REPOSITORY" --title "$title" --notes-file "$notes_file")
+            if [[ "${WAS_LATEST}" == "true" ]]; then
+              EDIT_ARGS+=(--latest)
+            else
+              EDIT_ARGS+=(--latest=false)
+            fi
+            gh release edit "$tag" "${EDIT_ARGS[@]}"
           fi

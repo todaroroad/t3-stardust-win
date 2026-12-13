@@ -7,7 +7,7 @@ export const ACTIVE_FAVORITE_FOLDER_CHANGE_EVENT = "t3m:active-favorite-folder-c
 export const OPEN_FAVORITE_EDITOR_EVENT = "t3m:open-favorite-editor";
 export const PULSE_FAVORITE_RAIL_EVENT = "t3m:pulse-favorite-rail";
 
-const OBSOLETE_LOCAL_STORAGE_KEYS = [
+export const OBSOLETE_LOCAL_STORAGE_KEYS = [
   "t3m:rail-favorites:v1",
   "t3m:sidebar-categories-settings:v1",
   "t3code:thread-categories:v1",
@@ -81,8 +81,8 @@ let cachedRaw: string | null | undefined;
 let cachedFolders: readonly T3mThreadFavoriteFolder[] = EMPTY_FOLDERS;
 let activeFavoriteFolderId: string | null = null;
 
-export function purgeObsoleteT3mLocalStorageKeys(): void {
-  if (didPurgeObsoleteKeys || typeof window === "undefined") return;
+export function purgeObsoleteT3mLocalStorageKeys(force = false): void {
+  if ((!force && didPurgeObsoleteKeys) || typeof window === "undefined") return;
   didPurgeObsoleteKeys = true;
   try {
     for (const key of OBSOLETE_LOCAL_STORAGE_KEYS) {
@@ -165,11 +165,13 @@ function normalizeFavoriteFolder(
   return { id, name, icon, color, threads };
 }
 
-function parseFavoriteFolders(raw: string | null): readonly T3mThreadFavoriteFolder[] {
-  if (!raw) return EMPTY_FOLDERS;
+function parseFavoriteFoldersChecked(
+  raw: string | null,
+): readonly T3mThreadFavoriteFolder[] | null {
+  if (raw === null || raw === "") return EMPTY_FOLDERS;
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return EMPTY_FOLDERS;
+    if (!Array.isArray(parsed)) return null;
     const seenIds = new Set<string>();
     const out: T3mThreadFavoriteFolder[] = [];
     for (let i = 0; i < parsed.length; i += 1) {
@@ -180,7 +182,7 @@ function parseFavoriteFolders(raw: string | null): readonly T3mThreadFavoriteFol
     }
     return out.length === 0 ? EMPTY_FOLDERS : out;
   } catch {
-    return EMPTY_FOLDERS;
+    return null;
   }
 }
 
@@ -202,21 +204,29 @@ export function readThreadFavoriteFolders(): readonly T3mThreadFavoriteFolder[] 
   if (typeof window === "undefined") return EMPTY_FOLDERS;
   purgeObsoleteT3mLocalStorageKeys();
   let raw: string | null = null;
+  let readFailed = false;
   try {
     raw = window.localStorage.getItem(THREAD_FAVORITES_STORAGE_KEY);
   } catch {
-    // ignore
+    readFailed = true;
   }
-  if (raw !== cachedRaw) {
-    cachedRaw = raw;
-    cachedFolders = parseFavoriteFolders(raw);
+  if (!readFailed && raw !== cachedRaw) {
+    const parsed = parseFavoriteFoldersChecked(raw);
+    if (parsed !== null) {
+      cachedRaw = raw;
+      cachedFolders = parsed;
+    } else if (cachedRaw === undefined) {
+      cachedRaw = raw;
+      cachedFolders = EMPTY_FOLDERS;
+    }
   }
   return cachedFolders;
 }
 
-export function writeThreadFavoriteFolders(
-  folders: readonly unknown[],
-): readonly T3mThreadFavoriteFolder[] {
+export function tryWriteThreadFavoriteFolders(folders: readonly unknown[]): {
+  readonly ok: boolean;
+  readonly folders: readonly T3mThreadFavoriteFolder[];
+} {
   const seenIds = new Set<string>();
   const normalized: T3mThreadFavoriteFolder[] = [];
   for (let i = 0; i < folders.length; i += 1) {
@@ -226,16 +236,16 @@ export function writeThreadFavoriteFolders(
     normalized.push(folder);
   }
   const serialized = JSON.stringify(normalized);
-  cachedRaw = serialized;
-  cachedFolders = normalized.length === 0 ? EMPTY_FOLDERS : normalized;
   if (typeof window !== "undefined") {
     purgeObsoleteT3mLocalStorageKeys();
     try {
       window.localStorage.setItem(THREAD_FAVORITES_STORAGE_KEY, serialized);
     } catch {
-      // ignore
+      return { ok: false, folders: cachedFolders };
     }
   }
+  cachedRaw = serialized;
+  cachedFolders = normalized.length === 0 ? EMPTY_FOLDERS : normalized;
   if (
     activeFavoriteFolderId !== null &&
     !normalized.some((folder) => folder.id === activeFavoriteFolderId)
@@ -244,7 +254,13 @@ export function writeThreadFavoriteFolders(
     emitActiveFavoriteChanged();
   }
   emitFavoritesChanged();
-  return cachedFolders;
+  return { ok: true, folders: cachedFolders };
+}
+
+export function writeThreadFavoriteFolders(
+  folders: readonly unknown[],
+): readonly T3mThreadFavoriteFolder[] {
+  return tryWriteThreadFavoriteFolders(folders).folders;
 }
 
 function subscribeFavoriteFolders(listener: () => void): () => void {
@@ -323,7 +339,11 @@ export function isThreadInFavoriteFolder(
 export function toggleThreadInFavoriteFolder(
   folderId: string,
   seed: T3mFavoriteThreadSeed,
-): { readonly added: boolean; readonly folder: T3mThreadFavoriteFolder | null } {
+): {
+  readonly added: boolean;
+  readonly saved: boolean;
+  readonly folder: T3mThreadFavoriteFolder | null;
+} {
   const current = readThreadFavoriteFolders();
   const targetKey = favoriteThreadEntryKey(seed);
   let added = false;
@@ -359,13 +379,16 @@ export function toggleThreadInFavoriteFolder(
   });
 
   if (updatedFolder === null) {
-    return { added: false, folder: null };
+    return { added: false, saved: false, folder: null };
   }
-  writeThreadFavoriteFolders(next);
+  const persisted = tryWriteThreadFavoriteFolders(next);
+  if (!persisted.ok) {
+    return { added: false, saved: false, folder: null };
+  }
   if (added && typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(PULSE_FAVORITE_RAIL_EVENT, { detail: { folderId } }));
   }
-  return { added, folder: updatedFolder };
+  return { added, saved: true, folder: updatedFolder };
 }
 
 export function removeThreadFromFavoriteFolder(
@@ -382,16 +405,16 @@ export function removeThreadFromFavoriteFolder(
     changed = true;
     return { ...folder, threads: filtered };
   });
-  if (changed) writeThreadFavoriteFolders(next);
-  return changed;
+  if (!changed) return false;
+  return tryWriteThreadFavoriteFolders(next).ok;
 }
 
-export function createThreadFavoriteFolder(input: {
+export function tryCreateThreadFavoriteFolder(input: {
   readonly name: string;
   readonly icon?: string | undefined;
   readonly color?: string | undefined;
   readonly initialThread?: T3mFavoriteThreadSeed | null | undefined;
-}): T3mThreadFavoriteFolder {
+}): T3mThreadFavoriteFolder | null {
   const current = readThreadFavoriteFolders();
   const idx = current.length;
   const id = `fav_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -415,13 +438,27 @@ export function createThreadFavoriteFolder(input: {
     },
     idx,
   )!;
-  writeThreadFavoriteFolders([...current, folder]);
+  const persisted = tryWriteThreadFavoriteFolders([...current, folder]);
+  if (!persisted.ok) return null;
   if (input.initialThread && typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent(PULSE_FAVORITE_RAIL_EVENT, { detail: { folderId: folder.id } }),
     );
   }
   return folder;
+}
+
+export function createThreadFavoriteFolder(input: {
+  readonly name: string;
+  readonly icon?: string | undefined;
+  readonly color?: string | undefined;
+  readonly initialThread?: T3mFavoriteThreadSeed | null | undefined;
+}): T3mThreadFavoriteFolder {
+  const created = tryCreateThreadFavoriteFolder(input);
+  if (!created) {
+    throw new Error("Failed to persist thread favorite folder to localStorage.");
+  }
+  return created;
 }
 
 export function updateThreadFavoriteFolder(
@@ -450,26 +487,25 @@ export function updateThreadFavoriteFolder(
     updated = candidate ?? folder;
     return updated;
   });
-  if (updated !== null) {
-    writeThreadFavoriteFolders(next);
-  }
-  return updated;
+  if (updated === null) return null;
+  const persisted = tryWriteThreadFavoriteFolders(next);
+  return persisted.ok ? updated : null;
 }
 
-export function moveThreadFavoriteFolder(folderId: string, direction: -1 | 1): void {
+export function moveThreadFavoriteFolder(folderId: string, direction: -1 | 1): boolean {
   const current = [...readThreadFavoriteFolders()];
   const idx = current.findIndex((f) => f.id === folderId);
   const swapIdx = idx + direction;
-  if (idx < 0 || swapIdx < 0 || swapIdx >= current.length) return;
+  if (idx < 0 || swapIdx < 0 || swapIdx >= current.length) return false;
   const tmp = current[idx]!;
   current[idx] = current[swapIdx]!;
   current[swapIdx] = tmp;
-  writeThreadFavoriteFolders(current);
+  return tryWriteThreadFavoriteFolders(current).ok;
 }
 
-export function reorderThreadFavoriteFolders(orderedIds: readonly string[]): void {
+export function reorderThreadFavoriteFolders(orderedIds: readonly string[]): boolean {
   const current = readThreadFavoriteFolders();
-  if (current.length <= 1) return;
+  if (current.length <= 1) return false;
   const byId = new Map(current.map((f) => [f.id, f] as const));
   const seen = new Set<string>();
   const next: T3mThreadFavoriteFolder[] = [];
@@ -482,14 +518,14 @@ export function reorderThreadFavoriteFolders(orderedIds: readonly string[]): voi
   for (const folder of current) {
     if (!seen.has(folder.id)) next.push(folder);
   }
-  writeThreadFavoriteFolders(next);
+  return tryWriteThreadFavoriteFolders(next).ok;
 }
 
-export function deleteThreadFavoriteFolder(folderId: string): void {
+export function deleteThreadFavoriteFolder(folderId: string): boolean {
   const current = readThreadFavoriteFolders();
   const next = current.filter((folder) => folder.id !== folderId);
-  if (next.length === current.length) return;
-  writeThreadFavoriteFolders(next);
+  if (next.length === current.length) return false;
+  return tryWriteThreadFavoriteFolders(next).ok;
 }
 
 export function requestOpenFavoriteFolderEditor(options?: {
@@ -540,7 +576,12 @@ export function buildThreadFavoriteContextMenuItem<Id extends string>(
 export function runThreadFavoriteContextMenuAction(
   action: string,
   seed: T3mFavoriteThreadSeed,
-): { readonly handled: boolean; readonly added?: boolean; readonly folderName?: string } {
+): {
+  readonly handled: boolean;
+  readonly saved?: boolean;
+  readonly added?: boolean;
+  readonly folderName?: string;
+} {
   if (action === "favorite:new") {
     requestOpenFavoriteFolderEditor({ folderId: null, pendingThread: seed });
     return { handled: true };
@@ -551,6 +592,7 @@ export function runThreadFavoriteContextMenuAction(
     const result = toggleThreadInFavoriteFolder(folderId, seed);
     return {
       handled: true,
+      saved: result.saved,
       ...(result.folder ? { added: result.added, folderName: result.folder.name } : {}),
     };
   }
@@ -560,7 +602,8 @@ export function runThreadFavoriteContextMenuAction(
 export interface T3mThreadFavoritesWindowBridge {
   readonly listFolders: () => readonly T3mThreadFavoriteFolder[];
   readonly saveFolders: (folders: readonly unknown[]) => readonly T3mThreadFavoriteFolder[];
-  readonly createFolder: typeof createThreadFavoriteFolder;
+  readonly trySaveFolders: typeof tryWriteThreadFavoriteFolders;
+  readonly createFolder: typeof tryCreateThreadFavoriteFolder;
   readonly updateFolder: typeof updateThreadFavoriteFolder;
   readonly moveFolder: typeof moveThreadFavoriteFolder;
   readonly reorderFolders: typeof reorderThreadFavoriteFolders;
@@ -581,7 +624,8 @@ if (typeof window !== "undefined") {
   ).__t3mThreadFavoritesBridge = {
     listFolders: readThreadFavoriteFolders,
     saveFolders: writeThreadFavoriteFolders,
-    createFolder: createThreadFavoriteFolder,
+    trySaveFolders: tryWriteThreadFavoriteFolders,
+    createFolder: tryCreateThreadFavoriteFolder,
     updateFolder: updateThreadFavoriteFolder,
     moveFolder: moveThreadFavoriteFolder,
     reorderFolders: reorderThreadFavoriteFolders,

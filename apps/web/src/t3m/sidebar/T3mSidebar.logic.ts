@@ -29,6 +29,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
 import { msg } from "gt-react";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { m, type MessageResolver } from "../../i18n/messages";
 import {
   isAtomCommandInterrupted,
@@ -109,6 +110,23 @@ export function resolveSidebarRowAccessibility(input: {
 
 // Each prewarm retains growing thread detail and a live subscription, multiplying heap and server load.
 const SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX = 160;
+const SIDEBAR_MOUSE_WHEEL_SCROLL_MS = 150;
+const PRECISE_WHEEL_DELTA_RATIOS = [1, 3] as const;
+const WHEEL_DOM_DELTA_PIXEL = 0;
+const WHEEL_DOM_DELTA_LINE = 1;
+const WHEEL_DOM_DELTA_PAGE = 2;
+
+interface SidebarWheelGlide {
+  from: number;
+  to: number;
+  start: number;
+  written: number;
+  frame: number;
+  interruptions: AbortController;
+}
+
+const sidebarWheelGlides = new WeakMap<HTMLElement, SidebarWheelGlide>();
+const deferredWheelLeaseFlushes = new Set<() => void>();
 
 let sidebarWheelScrolling = false;
 let sidebarWheelResetTimer: ReturnType<typeof setTimeout> | null = null;
@@ -163,6 +181,163 @@ export function clearSidebarWheelScroll(
   if (viewport) {
     viewport.removeAttribute("data-t3m-wheel-scrolling");
   }
+  if (deferredWheelLeaseFlushes.size > 0) {
+    const pending = [...deferredWheelLeaseFlushes];
+    deferredWheelLeaseFlushes.clear();
+    for (const flush of pending) flush();
+  }
+}
+
+export function isPreciseSidebarWheel(
+  event: Pick<WheelEvent, "deltaMode" | "deltaY"> & { readonly wheelDeltaY?: number | undefined },
+): boolean {
+  if (event.deltaMode !== WHEEL_DOM_DELTA_PIXEL) return false;
+  const { wheelDeltaY } = event;
+  return (
+    wheelDeltaY === undefined ||
+    PRECISE_WHEEL_DELTA_RATIOS.some((ratio) => Math.abs(wheelDeltaY + ratio * event.deltaY) < 1)
+  );
+}
+
+/**
+ * Matches Chromium's Windows `PercentBasedScrolling` (`ResolveScrollPercentageToPixels`:
+ * 3 lines * 5% = 15% of `min(scroller.clientHeight, window.innerHeight)`) against the main
+ * `.messages-timeline-scroll` container so sidebar (①) wheel distance equals timeline (②).
+ */
+export function resolveSidebarWheelDistancePx(input: {
+  readonly deltaY: number;
+  readonly deltaMode: number;
+  readonly sidebarClientHeight: number;
+  readonly timelineClientHeight: number | null;
+  readonly windowInnerHeight: number;
+}): number {
+  const winHeight =
+    input.windowInnerHeight > 0 ? input.windowInnerHeight : Math.max(1, input.sidebarClientHeight);
+  const referenceHeight =
+    input.timelineClientHeight !== null && input.timelineClientHeight > 0
+      ? Math.min(input.timelineClientHeight, winHeight)
+      : Math.max(input.sidebarClientHeight, Math.round(winHeight * 0.88));
+  const notchPx = Math.max(100, Math.round(referenceHeight * 0.15));
+  if (input.deltaMode === WHEEL_DOM_DELTA_LINE) {
+    return (input.deltaY / 3) * notchPx;
+  }
+  if (input.deltaMode === WHEEL_DOM_DELTA_PAGE) {
+    return input.deltaY * Math.max(100, Math.round(referenceHeight * 0.875));
+  }
+  return (input.deltaY / 100) * notchPx;
+}
+
+export function stopSidebarWheelGlide(viewport: HTMLElement | null): SidebarWheelGlide | undefined {
+  if (!viewport) return undefined;
+  const glide = sidebarWheelGlides.get(viewport);
+  if (!glide) return undefined;
+  cancelAnimationFrame(glide.frame);
+  glide.interruptions.abort();
+  sidebarWheelGlides.delete(viewport);
+  return glide;
+}
+
+function hasNestedVerticalScrollTarget(
+  target: EventTarget | null,
+  boundary: HTMLElement,
+  deltaY: number,
+): boolean {
+  let el = target instanceof HTMLElement ? target : null;
+  while (el && el !== boundary) {
+    if (el.scrollHeight > el.clientHeight + 1) {
+      const overflowY = getComputedStyle(el).overflowY;
+      if (overflowY === "auto" || overflowY === "scroll") {
+        if (deltaY < 0 && el.scrollTop > 0) return true;
+        if (deltaY > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) return true;
+      }
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
+function glideSidebarViewportTo(viewport: HTMLElement, targetScrollTop: number): void {
+  const scrollTop = viewport.scrollTop;
+  const glide: SidebarWheelGlide = {
+    from: scrollTop,
+    to: targetScrollTop,
+    start: performance.now(),
+    written: scrollTop,
+    frame: 0,
+    interruptions: new AbortController(),
+  };
+  for (const type of ["pointerdown", "keydown"] as const) {
+    window.addEventListener(type, () => stopSidebarWheelGlide(viewport), {
+      capture: true,
+      signal: glide.interruptions.signal,
+    });
+  }
+  const step = (time: number) => {
+    if (!viewport.isConnected) {
+      stopSidebarWheelGlide(viewport);
+      return;
+    }
+    const drift = viewport.scrollTop - glide.written;
+    glide.from += drift;
+    glide.to += drift;
+    const progress = Math.min(1, Math.max(0, (time - glide.start) / SIDEBAR_MOUSE_WHEEL_SCROLL_MS));
+    viewport.scrollTop = glide.from + (glide.to - glide.from) * (1 - (1 - progress) ** 3);
+    glide.written = viewport.scrollTop;
+    if (progress < 1) {
+      glide.frame = requestAnimationFrame(step);
+    } else {
+      stopSidebarWheelGlide(viewport);
+    }
+  };
+  glide.frame = requestAnimationFrame(step);
+  sidebarWheelGlides.set(viewport, glide);
+}
+
+export function handleSidebarViewportWheel(event: WheelEvent, viewport: HTMLElement): void {
+  if (event.deltaY !== 0 || event.deltaX !== 0) {
+    markSidebarWheelScroll(viewport, {
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
+  }
+  if (
+    event.defaultPrevented ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.deltaY === 0 ||
+    Math.abs(event.deltaX) >= Math.abs(event.deltaY) ||
+    isPreciseSidebarWheel(event as WheelEvent & { readonly wheelDeltaY?: number }) ||
+    hasNestedVerticalScrollTarget(event.target, viewport, event.deltaY)
+  ) {
+    return;
+  }
+  const maxScrollTop = viewport.scrollHeight - viewport.clientHeight;
+  if (maxScrollTop <= 0) return;
+
+  const timelineEl = document.querySelector<HTMLElement>(".messages-timeline-scroll");
+  const distance = resolveSidebarWheelDistancePx({
+    deltaY: event.deltaY,
+    deltaMode: event.deltaMode,
+    sidebarClientHeight: viewport.clientHeight,
+    timelineClientHeight: timelineEl?.clientHeight ?? null,
+    windowInnerHeight: window.innerHeight,
+  });
+
+  const current = stopSidebarWheelGlide(viewport);
+  const scrollTop = viewport.scrollTop;
+  const base = current ? current.to + scrollTop - current.written : scrollTop;
+  const nextTo = Math.max(0, Math.min(maxScrollTop, base + distance));
+  if (Math.abs(nextTo - scrollTop) < 0.5) {
+    return;
+  }
+
+  event.preventDefault();
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    viewport.scrollTop = nextTo;
+    return;
+  }
+  glideSidebarViewportTo(viewport, nextTo);
 }
 
 export function useSidebarRowSubscriptionLease(isActive: boolean): {
@@ -172,18 +347,41 @@ export function useSidebarRowSubscriptionLease(isActive: boolean): {
   const [isNearViewport, setIsNearViewport] = React.useState(isActive);
   if (isActive && !isNearViewport) setIsNearViewport(true);
   const canObserve = typeof IntersectionObserver !== "undefined";
+  const rowRef = useStableCallback((row: HTMLElement | null) => {
+    if (row === null || isActive || !canObserve) return undefined;
+    let latestIntersecting: boolean | null = null;
+    const flush = () => {
+      if (latestIntersecting !== null) {
+        setIsNearViewport(latestIntersecting);
+      }
+    };
+    // The overscan has to apply to the sidebar's own scroller; a viewport-rooted
+    // margin is still clipped by it.
+    const unobserve = observeIntersection(
+      row,
+      (entry) => {
+        latestIntersecting = entry.isIntersecting;
+        if (sidebarWheelScrolling) {
+          deferredWheelLeaseFlushes.add(flush);
+          return;
+        }
+        deferredWheelLeaseFlushes.delete(flush);
+        setIsNearViewport(entry.isIntersecting);
+      },
+      {
+        root: row.closest('[data-slot="scroll-area-viewport"]'),
+        rootMargin: `${SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX}px 0px`,
+      },
+    );
+    return () => {
+      deferredWheelLeaseFlushes.delete(flush);
+      unobserve();
+    };
+  });
 
   return {
     leaseLiveStatus: isActive || isNearViewport || !canObserve,
-    rowRef: (row) => {
-      if (row === null || isActive || !canObserve) return undefined;
-      // The overscan has to apply to the sidebar's own scroller; a viewport-rooted
-      // margin is still clipped by it.
-      return observeIntersection(row, (entry) => setIsNearViewport(entry.isIntersecting), {
-        root: row.closest('[data-slot="scroll-area-viewport"]'),
-        rootMargin: `${SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX}px 0px`,
-      });
-    },
+    rowRef,
   };
 }
 

@@ -711,7 +711,6 @@
           `li[data-thread-item="${esc}"] [data-sidebar-row], [data-sidebar-row="${esc}"]`
         ) ||
         document.querySelector(`[data-sidebar-row="slot:folder:${esc}"]`) ||
-        document.querySelector(`[data-sidebar-row^="slot:cat"][data-sidebar-row$=":${esc}"]`) ||
         document.querySelector(`[data-sidebar-row="slot:working:${esc}"]`) ||
         document.querySelector(`[data-sidebar-row^="slot:"][data-sidebar-row$=":${esc}"]`)
       );
@@ -962,6 +961,7 @@
             value: cbValue,
             selectedKeys,
           },
+          scopeGroups: Array.isArray(snap.scopeGroups) ? snap.scopeGroups : [],
           pvProps: null,
           projects: Array.isArray(snap.projects) ? snap.projects : [],
           threads: Array.isArray(snap.threads) ? snap.threads : [],
@@ -1014,6 +1014,25 @@
       return { sidebar, triggerBtn, cbProps, pvProps, projects: projects || [], threads: threads || [] };
     }
 
+    function matchScopeKeyWorkspacePath(scopeValueLower, p) {
+      if (!p?.workspaceRoot) return false;
+      const rootLower = String(p.workspaceRoot).toLowerCase();
+      const envLower = p.environmentId ? String(p.environmentId).toLowerCase() : '';
+      if (envLower) {
+        if (
+          scopeValueLower === `${envLower}:${rootLower}` ||
+          scopeValueLower === `path:${envLower}:${rootLower}`
+        ) {
+          return true;
+        }
+        // If scopeValue starts with `path:<otherEnv>:` or `<otherEnv>:`, do not match across environments!
+        if (scopeValueLower.startsWith('path:') || scopeValueLower.includes(':')) {
+          return false;
+        }
+      }
+      return scopeValueLower === rootLower;
+    }
+
     function matchProjectRecord(item, projects) {
       if (!item || !projects?.length) return null;
       const valLower = String(item.value || '').toLowerCase();
@@ -1022,7 +1041,7 @@
         if (p.repositoryIdentity?.canonicalKey && p.repositoryIdentity.canonicalKey === item.value) {
           return p;
         }
-        if (p.workspaceRoot && valLower.endsWith(':' + String(p.workspaceRoot).toLowerCase())) {
+        if (matchScopeKeyWorkspacePath(valLower, p)) {
           return p;
         }
       }
@@ -1047,15 +1066,7 @@
           pushUnique(p);
           continue;
         }
-        if (
-          p.workspaceRoot &&
-          p.environmentId &&
-          valLower === `${p.environmentId}:${p.workspaceRoot}`.toLowerCase()
-        ) {
-          pushUnique(p);
-          continue;
-        }
-        if (p.workspaceRoot && valLower.endsWith(':' + String(p.workspaceRoot).toLowerCase())) {
+        if (matchScopeKeyWorkspacePath(valLower, p)) {
           pushUnique(p);
         }
       }
@@ -1069,8 +1080,13 @@
       return matched;
     }
 
-    function resolveProjectVisual(projectId, projects, cbItems) {
-      const p = projects.find((x) => x && x.id === projectId) || null;
+    function resolveProjectVisual(projectId, projects, cbItems, environmentId = '', scopeGroups = []) {
+      const p =
+        projects.find(
+          (x) => x && x.id === projectId && (!environmentId || x.environmentId === environmentId)
+        ) ||
+        (!environmentId ? projects.find((x) => x && x.id === projectId) : null) ||
+        null;
       const projectTitle = p?.title || '未归类';
       const iconObj = p?.projectIcon || null;
       const colorKey =
@@ -1079,11 +1095,21 @@
       const colorHex = COLOR_MAP[colorKey] || COLOR_MAP.emerald;
 
       let projectValue = null;
-      if (p && Array.isArray(cbItems)) {
+      const scopedProjKey =
+        (environmentId || p?.environmentId) && projectId
+          ? `${environmentId || p.environmentId}:${projectId}`
+          : null;
+      if (scopedProjKey && Array.isArray(scopeGroups) && scopeGroups.length > 0) {
+        const grp = scopeGroups.find(
+          (g) => g && Array.isArray(g.memberScopedKeys) && g.memberScopedKeys.includes(scopedProjKey)
+        );
+        if (grp?.key) projectValue = grp.key;
+      }
+      if (!projectValue && p && Array.isArray(cbItems)) {
         const hit = cbItems.find((it) => {
           if (!it || it.value === 'all' || it.value === 'add-project') return false;
           if (p.repositoryIdentity?.canonicalKey && it.value === p.repositoryIdentity.canonicalKey) return true;
-          if (p.workspaceRoot && String(it.value).toLowerCase().endsWith(':' + String(p.workspaceRoot).toLowerCase())) {
+          if (matchScopeKeyWorkspacePath(String(it.value).toLowerCase(), p)) {
             return true;
           }
           return it.label === p.title;
@@ -1094,6 +1120,7 @@
     }
 
     function computeProjectStats(projects, threads) {
+      const byScopedProjectKey = new Map();
       const byProjectId = new Map();
       let totalActive = 0;
       let totalRunning = 0;
@@ -1113,6 +1140,15 @@
         if (isRunning) totalRunning++;
 
         if (t.projectId) {
+          const scopedKey = `${t.environmentId || ''}:${t.projectId}`;
+          let sRec = byScopedProjectKey.get(scopedKey);
+          if (!sRec) {
+            sRec = { active: 0, running: 0 };
+            byScopedProjectKey.set(scopedKey, sRec);
+          }
+          sRec.active++;
+          if (isRunning) sRec.running++;
+
           let rec = byProjectId.get(t.projectId);
           if (!rec) {
             rec = { active: 0, running: 0 };
@@ -1123,7 +1159,7 @@
         }
       }
 
-      return { byProjectId, totalActive, totalRunning };
+      return { byScopedProjectKey, byProjectId, totalActive, totalRunning };
     }
 
     // ==================== Completed-Session Recorder ====================
@@ -1161,6 +1197,7 @@
           ? bridge.getLocalVisitedMap()
           : {};
       const cbItems = Array.isArray(ctx?.cbProps?.items) ? ctx.cbProps.items : [];
+      const scopeGroups = Array.isArray(ctx?.scopeGroups) ? ctx.scopeGroups : [];
       const activeScopedKey = readActiveRouteScopedKey();
       const ackMap = readAckAttentionMapFromStorage();
       const dismissedMap = readDismissedCompletedMap();
@@ -1225,7 +1262,7 @@
           (it) => `${it.environmentId || ''}:${it.threadId}` === snapKey
         );
         if (!existing || existing.ackToken !== ackToken) {
-          const projVis = resolveProjectVisual(t.projectId, projects, cbItems);
+          const projVis = resolveProjectVisual(t.projectId, projects, cbItems, t.environmentId, scopeGroups);
           const durationStr = fmtDuration(t.latestRun?.startedAt, t.latestRun?.completedAt);
           completedHistory = completedHistory.filter(
             (it) => `${it.environmentId || ''}:${it.threadId}` !== snapKey
@@ -1306,7 +1343,7 @@
         if (completedJustNow) {
           const tok = runId || t.latestRun?.completedAt || 'completed';
           if (dismissedMap[snapKey] === tok) continue;
-          const projVis = resolveProjectVisual(t.projectId, projects, cbItems);
+          const projVis = resolveProjectVisual(t.projectId, projects, cbItems, t.environmentId, scopeGroups);
           const durationStr = fmtDuration(t.latestRun?.startedAt, t.latestRun?.completedAt);
           completedHistory = completedHistory.filter(
             (item) =>
@@ -1561,27 +1598,14 @@
 
     function saveRailFavorites(list) {
       const bridge = getFavBridge();
+      if (bridge && typeof bridge.trySaveFolders === 'function') {
+        return Boolean(bridge.trySaveFolders(list)?.ok);
+      }
       if (bridge && typeof bridge.saveFolders === 'function') {
         bridge.saveFolders(list);
-        return;
+        return true;
       }
-      const seenIds = new Set();
-      const clean = [];
-      if (Array.isArray(list)) {
-        for (let i = 0; i < list.length; i++) {
-          const entry = normalizeFavoriteEntry(list[i], i);
-          if (!entry || seenIds.has(entry.id)) continue;
-          seenIds.add(entry.id);
-          clean.push(entry);
-        }
-      }
-      cachedRailFavorites = clean;
-      railFavoritesVer++;
-      try {
-        localStorage.setItem(THREAD_FAVORITES_KEY, JSON.stringify(clean));
-      } catch {}
-      invalidateRailSignatures();
-      renderProjectRail();
+      return false;
     }
 
     function readActiveFavFolderId() {
@@ -1685,27 +1709,17 @@
     function moveFavoriteItem(favId, direction) {
       const bridge = getFavBridge();
       if (bridge && typeof bridge.moveFolder === 'function') {
-        bridge.moveFolder(favId, direction);
-        return;
+        return Boolean(bridge.moveFolder(favId, direction));
       }
-      const favs = [...loadRailFavorites()];
-      const idx = favs.findIndex((f) => f.id === favId);
-      const swapIdx = idx + direction;
-      if (idx < 0 || swapIdx < 0 || swapIdx >= favs.length) return;
-      const tmp = favs[idx];
-      favs[idx] = favs[swapIdx];
-      favs[swapIdx] = tmp;
-      saveRailFavorites(favs);
+      return false;
     }
 
     function deleteFavoriteById(favId) {
       const bridge = getFavBridge();
       if (bridge && typeof bridge.deleteFolder === 'function') {
-        bridge.deleteFolder(favId);
-        return;
+        return Boolean(bridge.deleteFolder(favId));
       }
-      const favs = loadRailFavorites().filter((f) => f.id !== favId);
-      saveRailFavorites(favs);
+      return false;
     }
 
     function loadRailOrder() {
@@ -2859,50 +2873,55 @@
         }
       };
 
+      const showSaveError = (msgText) => {
+        let errEl = dialog.querySelector('.t3-fd-save-error');
+        if (!errEl) {
+          errEl = document.createElement('div');
+          errEl.className = 't3-fd-save-error';
+          errEl.style.cssText =
+            'color:#ef4444;font-size:11.5px;padding:0 16px 8px;text-align:right;';
+          const footerEl = dialog.querySelector('.t3-fd-footer');
+          if (footerEl && footerEl.parentNode) {
+            footerEl.parentNode.insertBefore(errEl, footerEl);
+          }
+        }
+        errEl.textContent = msgText;
+      };
+
       const commitSave = () => {
         const finalName = nameInput.value.trim() || defaultName || '收藏夹';
         const bridge = getFavBridge();
-        closeFavoriteEditorDialog();
-        if (isEdit) {
-          if (bridge && typeof bridge.updateFolder === 'function') {
-            bridge.updateFolder(existingFav.id, {
-              name: finalName,
-              icon: chosenIcon,
-              color: chosenColor,
-              threads: draftThreads,
-            });
-          } else {
-            const list = [...loadRailFavorites()];
-            const idx = list.findIndex((f) => f.id === existingFav.id);
-            const updated = {
-              id: existingFav.id,
-              name: finalName,
-              icon: chosenIcon,
-              color: chosenColor,
-              threads: draftThreads,
-            };
-            if (idx >= 0) list[idx] = updated;
-            else list.push(updated);
-            saveRailFavorites(list);
-          }
-        } else if (bridge && typeof bridge.createFolder === 'function') {
-          bridge.createFolder({
-            name: finalName,
-            icon: chosenIcon,
-            color: chosenColor,
-            initialThread: pendingThread,
-          });
-        } else {
-          const list = [...loadRailFavorites()];
-          list.push({
-            id: `fav_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            name: finalName,
-            icon: chosenIcon,
-            color: chosenColor,
-            threads: pendingThread ? [normalizeFavoriteThreadEntry(pendingThread)].filter(Boolean) : [],
-          });
-          saveRailFavorites(list);
+        if (!bridge) {
+          showSaveError('收藏模块尚未就绪，请稍后再试');
+          return;
         }
+        let ok = false;
+        if (isEdit) {
+          if (typeof bridge.updateFolder === 'function') {
+            ok = Boolean(
+              bridge.updateFolder(existingFav.id, {
+                name: finalName,
+                icon: chosenIcon,
+                color: chosenColor,
+                threads: draftThreads,
+              })
+            );
+          }
+        } else if (typeof bridge.createFolder === 'function') {
+          ok = Boolean(
+            bridge.createFolder({
+              name: finalName,
+              icon: chosenIcon,
+              color: chosenColor,
+              initialThread: pendingThread,
+            })
+          );
+        }
+        if (!ok) {
+          showSaveError('本地存储空间不足或写入受限，保存未生效');
+          return;
+        }
+        closeFavoriteEditorDialog();
       };
 
       dialog.querySelector('.t3-fd-close').addEventListener('click', closeFavoriteEditorDialog);
@@ -2911,8 +2930,11 @@
       const delBtn = dialog.querySelector('[data-act="delete"]');
       if (delBtn && isEdit) {
         delBtn.addEventListener('click', () => {
+          if (!deleteFavoriteById(existingFav.id)) {
+            showSaveError('本地存储写入受限，删除未生效');
+            return;
+          }
           closeFavoriteEditorDialog();
-          deleteFavoriteById(existingFav.id);
         });
       }
       nameInput.addEventListener('keydown', (ev) => {
@@ -5692,9 +5714,15 @@
       return lastVisitedMapObjSig;
     }
 
+    let cachedSigProjectsRef = null;
+    let cachedProjSig = '';
+    let cachedSigThreadsRef = null;
+    let cachedThreadsSig = '';
+
     function buildRawRailInputSignature({
       selectedSet,
       projectItems,
+      scopeGroups,
       projects,
       threads,
       bridge,
@@ -5722,23 +5750,42 @@
         if (!it) continue;
         itemsSig += `${it.value}:${it.label || ''}:${it.pinned ? 1 : 0};`;
       }
+      if (Array.isArray(scopeGroups) && scopeGroups.length > 0) {
+        for (let i = 0; i < scopeGroups.length; i++) {
+          const g = scopeGroups[i];
+          if (!g) continue;
+          itemsSig += `[${g.key}:${Array.isArray(g.memberScopedKeys) ? g.memberScopedKeys.join(',') : ''}];`;
+        }
+      }
 
       let projSig = '';
       if (Array.isArray(projects)) {
-        for (let i = 0; i < projects.length; i++) {
-          const p = projects[i];
-          if (!p) continue;
-          const ic = p.projectIcon;
-          projSig += `${p.environmentId || ''}:${p.id || ''}:${p.title || ''}:${p.repositoryIdentity?.canonicalKey || ''}:${p.workspaceRoot || ''}:${p.archivedAt || ''}:${p.deletedAt || ''}:${p.pinned ? 1 : 0}:${p.pinnedAt || ''}:${ic?.kind || ''}:${ic?.name || ic?.text || ic?.emoji || ''}:${ic?.color || ''};`;
+        if (projects === cachedSigProjectsRef) {
+          projSig = cachedProjSig;
+        } else {
+          for (let i = 0; i < projects.length; i++) {
+            const p = projects[i];
+            if (!p) continue;
+            const ic = p.projectIcon;
+            projSig += `${p.environmentId || ''}:${p.id || ''}:${p.title || ''}:${p.repositoryIdentity?.canonicalKey || ''}:${p.workspaceRoot || ''}:${p.archivedAt || ''}:${p.deletedAt || ''}:${p.pinned ? 1 : 0}:${p.pinnedAt || ''}:${ic?.kind || ''}:${ic?.name || ic?.text || ic?.emoji || ''}:${ic?.color || ''};`;
+          }
+          cachedSigProjectsRef = projects;
+          cachedProjSig = projSig;
         }
       }
 
       let threadsSig = '';
       if (Array.isArray(threads)) {
-        for (let i = 0; i < threads.length; i++) {
-          const t = threads[i];
-          if (!t) continue;
-          threadsSig += `${t.environmentId || ''}:${t.id || ''}:${t.projectId || ''}:${t.lineage?.parentThreadId || ''}:${t.archivedAt || ''}:${t.deletedAt || ''}:${t.settledAt || ''}:${t.settledOverride || ''}:${t.updatedAt || ''}:${t.latestRun?.status || ''}:${t.latestRun?.completedAt || ''}:${t.runtime?.status || ''}:${t.runtime?.activeRunId || ''}:${t.hasPendingApprovals ? 1 : 0}:${t.hasPendingUserInput ? 1 : 0};`;
+        if (threads === cachedSigThreadsRef) {
+          threadsSig = cachedThreadsSig;
+        } else {
+          for (let i = 0; i < threads.length; i++) {
+            const t = threads[i];
+            if (!t) continue;
+            threadsSig += `${t.environmentId || ''}:${t.id || ''}:${t.projectId || ''}:${t.lineage?.parentThreadId || ''}:${t.archivedAt || ''}:${t.deletedAt || ''}:${t.settledAt || ''}:${t.settledOverride || ''}:${t.updatedAt || ''}:${t.latestRun?.status || ''}:${t.latestRun?.completedAt || ''}:${t.runtime?.status || ''}:${t.runtime?.activeRunId || ''}:${t.hasPendingApprovals ? 1 : 0}:${t.hasPendingUserInput ? 1 : 0};`;
+          }
+          cachedSigThreadsRef = threads;
+          cachedThreadsSig = threadsSig;
         }
       }
 
@@ -5781,7 +5828,20 @@
       );
     }
 
+    function isOfficialSidebarModeEnabled() {
+      try {
+        return localStorage.getItem('t3m:useOfficialSidebar') === '1';
+      } catch {
+        return false;
+      }
+    }
+
     function renderProjectRail() {
+      if (isOfficialSidebarModeEnabled()) {
+        closeAllFloatingPopovers();
+        unmountRailCleanly();
+        return;
+      }
       if (activeRailDrag) {
         if (isBlockingModalOpen()) {
           if (typeof activeRailDrag.cancel === 'function') activeRailDrag.cancel(false);
@@ -5805,6 +5865,7 @@
       latestSidebarCtx = ctx;
 
       const { sidebar, triggerBtn, cbProps, projects, threads } = ctx;
+      const scopeGroups = Array.isArray(ctx.scopeGroups) ? ctx.scopeGroups : [];
       const isMobileSidebar = sidebar.getAttribute('data-mobile') === 'true';
       if (IS_ELECTRON && isMobileSidebar) {
         unmountRailCleanly();
@@ -5870,6 +5931,7 @@
         buildRawRailInputSignature({
           selectedSet,
           projectItems,
+          scopeGroups,
           projects,
           threads,
           bridge,
@@ -5896,30 +5958,55 @@
       lastRawRailInputSig = rawRailInputSig;
 
       const stats = computeProjectStats(projects, threads);
+      const scopeGroupByKey = new Map();
+      for (const g of scopeGroups) {
+        if (g && typeof g.key === 'string') scopeGroupByKey.set(g.key, g);
+      }
       const completedCount = completedHistory.length;
       const unreadCompletedCount = completedHistory.filter((x) => x.unread !== false).length;
 
       const rawEnriched = projectItems.map((it) => {
-        const rec = matchProjectRecord(it, projects);
-        const matchedRecs = matchAllProjectRecords(it, projects);
+        const explicitGroup = scopeGroupByKey.get(it.value) || null;
+        const rec = explicitGroup?.representative || matchProjectRecord(it, projects);
         let activeSum = 0;
         let runningSum = 0;
-        if (matchedRecs.length > 0) {
-          const seenIds = new Set();
-          for (const mr of matchedRecs) {
-            if (!mr?.id || seenIds.has(mr.id)) continue;
-            seenIds.add(mr.id);
-            const s = stats.byProjectId.get(mr.id);
+        if (explicitGroup && Array.isArray(explicitGroup.memberScopedKeys)) {
+          const seenScoped = new Set();
+          for (const scopedKey of explicitGroup.memberScopedKeys) {
+            if (!scopedKey || seenScoped.has(scopedKey)) continue;
+            seenScoped.add(scopedKey);
+            const s = stats.byScopedProjectKey.get(scopedKey);
             if (s) {
               activeSum += s.active;
               runningSum += s.running;
             }
           }
-        } else if (rec?.id) {
-          const s = stats.byProjectId.get(rec.id);
-          if (s) {
-            activeSum = s.active;
-            runningSum = s.running;
+        } else {
+          const matchedRecs = matchAllProjectRecords(it, projects);
+          if (matchedRecs.length > 0) {
+            const seenScoped = new Set();
+            for (const mr of matchedRecs) {
+              if (!mr?.id) continue;
+              const scopedKey = `${mr.environmentId || ''}:${mr.id}`;
+              if (seenScoped.has(scopedKey)) continue;
+              seenScoped.add(scopedKey);
+              const s =
+                stats.byScopedProjectKey.get(scopedKey) ||
+                (!mr.environmentId ? stats.byProjectId.get(mr.id) : null);
+              if (s) {
+                activeSum += s.active;
+                runningSum += s.running;
+              }
+            }
+          } else if (rec?.id) {
+            const scopedKey = `${rec.environmentId || ''}:${rec.id}`;
+            const s =
+              stats.byScopedProjectKey.get(scopedKey) ||
+              (!rec.environmentId ? stats.byProjectId.get(rec.id) : null);
+            if (s) {
+              activeSum = s.active;
+              runningSum = s.running;
+            }
           }
         }
         const rawPinned = Boolean(it.pinned ?? rec?.pinned ?? rec?.pinnedAt);
@@ -6674,19 +6761,18 @@
     });
     renderAll();
     const initTimer = setTimeout(() => {
-      checkTaskTransitions();
       renderAll();
     }, 500);
     const pollTimer = setInterval(() => {
-      checkTaskTransitions();
       if (document.visibilityState === 'visible') {
         renderAll();
+      } else {
+        checkTaskTransitions();
       }
     }, 1200);
 
     const onVisChange = () => {
       if (document.visibilityState === 'visible') {
-        checkTaskTransitions();
         renderAll();
       }
     };
@@ -6763,6 +6849,10 @@
         ackCacheVer++;
         checkTaskTransitions();
       }
+      if (!ev || !ev.key || ev.key === 't3m:useOfficialSidebar') {
+        invalidateRailSignatures();
+        renderProjectRail();
+      }
       if (
         !ev ||
         !ev.key ||
@@ -6808,6 +6898,10 @@
         });
       }
     };
+    const onSidebarModeChange = () => {
+      invalidateRailSignatures();
+      renderProjectRail();
+    };
     document.addEventListener('visibilitychange', onVisChange);
     window.addEventListener('resize', onWindowResize);
     window.addEventListener('hashchange', onRouteChange);
@@ -6817,6 +6911,7 @@
     window.addEventListener('t3m:thread-export-prefs-changed', onExportChanged);
     window.addEventListener('t3m:workflow-hub-state', onWorkflowHubState);
     window.addEventListener('t3m:sidebar-bridge-sync', onSidebarBridgeSync);
+    window.addEventListener('t3m:sidebar-mode-change', onSidebarModeChange);
     window.addEventListener('t3m:reveal-rail-project', onRevealRailProject);
     window.addEventListener('t3m:thread-favorites-change', onFavoritesSync);
     window.addEventListener('t3m:active-favorite-folder-change', onFavoritesSync);
@@ -6839,6 +6934,7 @@
       window.removeEventListener('t3m:thread-export-prefs-changed', onExportChanged);
       window.removeEventListener('t3m:workflow-hub-state', onWorkflowHubState);
       window.removeEventListener('t3m:sidebar-bridge-sync', onSidebarBridgeSync);
+      window.removeEventListener('t3m:sidebar-mode-change', onSidebarModeChange);
       window.removeEventListener('t3m:reveal-rail-project', onRevealRailProject);
       window.removeEventListener('t3m:thread-favorites-change', onFavoritesSync);
       window.removeEventListener('t3m:active-favorite-folder-change', onFavoritesSync);
