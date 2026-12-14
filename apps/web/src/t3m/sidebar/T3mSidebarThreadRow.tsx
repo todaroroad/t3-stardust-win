@@ -70,6 +70,7 @@ import {
 import {
   memo,
   Fragment,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -943,15 +944,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // A preview row draws from its thread alone: its sample checkouts and links don't exist.
   const leaseLiveStatus = leased && !props.preview;
   const { revealRef } = props;
+  const mountedRowElRef = useRef<HTMLElement | null>(null);
   const rowRef = useStableCallback((row: HTMLElement | null) => {
-    const stopReveal = row === null ? undefined : revealRef?.(row, threadKey);
-    const releaseLease = leaseRowRef(row);
-    if (!stopReveal) return releaseLease;
-    return () => {
-      stopReveal();
-      releaseLease?.();
-    };
+    mountedRowElRef.current = row;
+    return leaseRowRef(row);
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invokes route-reveal scroll callback whenever an already-mounted row becomes active without detaching IntersectionObserver
+  useLayoutEffect(() => {
+    const row = mountedRowElRef.current;
+    if (!row || !revealRef) return undefined;
+    return revealRef(row, threadKey);
+  }, [revealRef, threadKey]);
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);

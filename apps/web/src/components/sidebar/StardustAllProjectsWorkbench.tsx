@@ -555,25 +555,7 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
                           {badgeLabel}
                         </div>
                       </button>
-                      <div
-                        className={cn(
-                          "shrink-0 items-center gap-1",
-                          kind === "workflow_unread" ? "flex" : "hidden group-hover:flex",
-                        )}
-                      >
-                        {kind === "workflow_unread" || kind === "failed" || kind === "unread" ? (
-                          <button
-                            type="button"
-                            title="标为已阅"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              acknowledgeEntry(key, ackToken);
-                            }}
-                            className="inline-flex h-5 cursor-pointer items-center rounded border border-sidebar-border bg-sidebar px-1.5 text-[10.5px] text-sidebar-muted-foreground transition-colors hover:text-sidebar-foreground active:scale-[0.97]"
-                          >
-                            已阅
-                          </button>
-                        ) : null}
+                      <div className="hidden shrink-0 items-center gap-1 group-hover:flex">
                         <button
                           type="button"
                           title="收尾归档"
@@ -584,12 +566,7 @@ export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjects
                             }
                             onSettleThread(ref);
                           }}
-                          className={cn(
-                            "h-5 cursor-pointer items-center rounded border border-sidebar-border bg-sidebar px-1.5 text-[10.5px] text-sidebar-muted-foreground transition-colors hover:text-sidebar-foreground active:scale-[0.97]",
-                            kind === "workflow_unread"
-                              ? "hidden group-hover:inline-flex"
-                              : "inline-flex",
-                          )}
+                          className="inline-flex h-5 cursor-pointer items-center rounded border border-sidebar-border bg-sidebar px-1.5 text-[10.5px] text-sidebar-muted-foreground transition-colors hover:text-sidebar-foreground active:scale-[0.97]"
                         >
                           <CheckIcon className="mr-0.5 size-2.5" />
                           收尾

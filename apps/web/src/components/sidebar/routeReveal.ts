@@ -106,8 +106,21 @@ export function useActiveRowReveal(
       }
       completeSidebarRouteReveal(reveal);
       mountRevealOwed.current = false;
-      // Keyboard activation can come from a focused row scrolled out of view.
-      row.scrollIntoView({ block: "nearest" });
+      // Keyboard activation or external route transitions can land on rows below content-visibility:auto
+      // cards whose intrinsic height is 1 line shorter than their painted 2-line height; center and re-verify
+      // one frame after neighbor rows materialize.
+      row.scrollIntoView({ block: "center" });
+      frameId = requestAnimationFrame(() => {
+        frameId = null;
+        if (!row.isConnected) return;
+        const scroller = row.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+        if (!scroller) return;
+        const vpRect = scroller.getBoundingClientRect();
+        const rowRect = row.getBoundingClientRect();
+        if (rowRect.top < vpRect.top + 8 || rowRect.bottom > vpRect.bottom - 8) {
+          row.scrollIntoView({ block: "center" });
+        }
+      });
     };
     // Defer out of React's commit phase so layout runs once before paint rather than forcing
     // a synchronous reflow mid-commit, while still revealing content-visibility:auto rows.

@@ -294,6 +294,7 @@ import {
   sidebarListItemId,
   sidebarThreadKeyAtY,
   clearSidebarWheelScroll,
+  computeCenteredSidebarScrollTop,
   handleSidebarViewportWheel,
   isSidebarWheelScrolling,
   stopSidebarWheelGlide,
@@ -2298,8 +2299,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
     );
     const query = threadSearch.query;
-    clearThreadSearch();
-    void navigateToThread(ref, { fromSidebarCard: false });
+    jumpToThreadInAllProjects(ref);
     if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
   };
   const handleThreadSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -2386,10 +2386,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (locateInAllProjectsRafRef.current) {
       cancelAnimationFrame(locateInAllProjectsRafRef.current);
     }
-    let attempts = 0;
+    let waitAttempts = 0;
+    let settlePasses = 0;
     const tick = () => {
       locateInAllProjectsRafRef.current = 0;
       const root = sidebarContentRef.current;
+      const viewport = root?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null;
       const escaped =
         typeof CSS !== "undefined" && typeof CSS.escape === "function"
           ? CSS.escape(targetListedKey)
@@ -2397,37 +2399,70 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const rowEl =
         root?.querySelector<HTMLElement>(`[data-thread-item="${escaped}"]`) ??
         root?.querySelector<HTMLElement>(`[data-sidebar-row="${escaped}"]`) ??
+        root?.querySelector<HTMLElement>(
+          `[data-sidebar-row^="slot:folder:"][data-sidebar-row$=":${escaped}"]`,
+        ) ??
         null;
-      if (rowEl && rowEl.getBoundingClientRect().height > 0) {
+      const rowRect = rowEl?.getBoundingClientRect() ?? null;
+      if (viewport && rowEl && rowRect && rowRect.height > 0) {
+        stopSidebarWheelGlide(viewport);
         completeSidebarRouteReveal(routeReveal);
-        const reduceMotion =
-          typeof window.matchMedia === "function" &&
-          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        rowEl.scrollIntoView({
-          block: "center",
-          behavior: reduceMotion ? "auto" : "smooth",
+        const vpRect = viewport.getBoundingClientRect();
+        const desiredScrollTop = computeCenteredSidebarScrollTop({
+          currentScrollTop: viewport.scrollTop,
+          scrollHeight: viewport.scrollHeight,
+          clientHeight: viewport.clientHeight,
+          viewportTop: vpRect.top,
+          viewportHeight: vpRect.height,
+          rowTop: rowRect.top,
+          rowHeight: rowRect.height,
         });
+        if (Math.abs(viewport.scrollTop - desiredScrollTop) > 1) {
+          viewport.scrollTop = desiredScrollTop;
+        }
+        // Re-verify across 3 post-paint frames so newly materialized `[content-visibility:auto]`
+        // multi-line cards above `rowEl` cannot push the target row 1-2 wheel notches below view.
+        if (settlePasses < 3) {
+          settlePasses += 1;
+          locateInAllProjectsRafRef.current = requestAnimationFrame(tick);
+        }
         return;
       }
-      if (attempts < 10) {
-        attempts += 1;
+      if (waitAttempts < 24) {
+        waitAttempts += 1;
         locateInAllProjectsRafRef.current = requestAnimationFrame(tick);
       }
     };
     locateInAllProjectsRafRef.current = requestAnimationFrame(tick);
   };
-  const jumpFromFavoriteToAllProjects = (threadRef: ScopedThreadRef) => {
+  const jumpToThreadInAllProjects = (threadRef: ScopedThreadRef) => {
     const listedRef = resolveListedAncestorThreadRef(threadRef, threads);
     const listedKey = scopedThreadKey(listedRef);
-    const targetShell = threads.find((candidate) => threadShellKey(candidate) === listedKey);
+    const targetShell =
+      threads.find((candidate) => threadShellKey(candidate) === listedKey) ??
+      searchableThreads.find((candidate) => threadShellKey(candidate) === listedKey);
     if (targetShell?.pinnedAt != null && readPinnedSectionCollapsed("all")) {
       setPinnedSectionCollapsed(false, "all");
     }
-    if (settledThreadKeys.has(listedKey) && !settledShelfExpanded) {
+    if (
+      (settledThreadKeys.has(listedKey) || targetShell?.settledOverride === "settled") &&
+      !settledShelfExpanded
+    ) {
       toggleSettledShelf();
     }
     if (snoozedThreadKeys.has(listedKey) && !snoozedShelfExpanded) {
       toggleSnoozedShelf();
+    }
+    if (projectFolders !== null && targetShell) {
+      const targetGroup = projectGroupByMemberKey.get(
+        `${targetShell.environmentId}:${targetShell.projectId}`,
+      );
+      const targetFolder = targetGroup
+        ? projectFolders.find((folder) => folder.group.projectKey === targetGroup.projectKey)
+        : undefined;
+      if (targetFolder?.collapsed) {
+        toggleProjectFolder(targetFolder.group);
+      }
     }
     setActiveFavoriteFolderId(null);
     if (projectScopeKeys.length > 0 || persistedProjectScopeKeys.length > 0) {
@@ -2436,15 +2471,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (isSearchingThreads) {
       clearThreadSearch();
     }
-    // Single-reveal ownership: let scheduleLocateThreadInAllProjects center the target row once ready
-    // without competing against revealActiveRow's layout callback.
-    routeReveal.observedKey = listedKey;
-    routeReveal.pendingKey = null;
-    routeReveal.suppressScrollForKey = listedKey;
-    clearSidebarCardClickNavigation();
     void navigateToThread(threadRef, { fromSidebarCard: false });
+    // Claim scroll ownership AFTER navigateToThread clears suppressScrollForKey so neither
+    // synchronous pre-commit renders nor `:hover` under the closed search list can skip centering.
+    routeReveal.suppressScrollForKey = listedKey;
+    completeSidebarRouteReveal(routeReveal);
     scheduleLocateThreadInAllProjects(listedKey);
   };
+  const jumpFromFavoriteToAllProjects = jumpToThreadInAllProjects;
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
   const handleThreadActivate = (threadRef: ScopedThreadRef, rowSlotId?: string) => {
@@ -2899,12 +2933,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           });
           return;
         }
-        if (isSearchingThreads) {
-          clearThreadSearch();
-        }
-        void navigateToThread(scopeThreadRef(targetEnvId, threadId as ThreadId), {
-          fromSidebarCard: false,
-        });
+        jumpToThreadInAllProjects(scopeThreadRef(targetEnvId, threadId as ThreadId));
       },
     };
   });

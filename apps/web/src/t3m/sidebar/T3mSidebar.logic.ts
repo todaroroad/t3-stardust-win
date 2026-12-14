@@ -227,6 +227,23 @@ export function resolveSidebarWheelDistancePx(input: {
   return (input.deltaY / 100) * notchPx;
 }
 
+export function computeCenteredSidebarScrollTop(input: {
+  readonly currentScrollTop: number;
+  readonly scrollHeight: number;
+  readonly clientHeight: number;
+  readonly viewportTop: number;
+  readonly viewportHeight: number;
+  readonly rowTop: number;
+  readonly rowHeight: number;
+}): number {
+  const maxScrollTop = Math.max(0, input.scrollHeight - input.clientHeight);
+  const rawDesired =
+    input.currentScrollTop +
+    (input.rowTop - input.viewportTop) -
+    Math.max(0, input.viewportHeight - input.rowHeight) / 2;
+  return Math.max(0, Math.min(maxScrollTop, rawDesired));
+}
+
 export function stopSidebarWheelGlide(viewport: HTMLElement | null): SidebarWheelGlide | undefined {
   if (!viewport) return undefined;
   const glide = sidebarWheelGlides.get(viewport);

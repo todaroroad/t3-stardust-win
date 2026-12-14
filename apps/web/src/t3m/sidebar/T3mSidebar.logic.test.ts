@@ -34,6 +34,7 @@ import {
   groupSidebarThreadsByProject,
   withoutRemovedCheckout,
   clearSidebarWheelScroll,
+  computeCenteredSidebarScrollTop,
   isPreciseSidebarWheel,
   isSidebarWheelScrolling,
   markSidebarWheelScroll,
@@ -988,5 +989,32 @@ describe("sidebar wheel scroll guard", () => {
       windowInnerHeight: 1080,
     });
     expect(lineMode).toBe(150);
+  });
+
+  it("centers nearby and post-materialized sidebar rows reliably regardless of content-visibility height growth", () => {
+    // Nearby card just 120px (1-2 wheel notches) below a 700px viewport (viewportTop=80, rowTop=900, rowHeight=76)
+    const firstPass = computeCenteredSidebarScrollTop({
+      currentScrollTop: 0,
+      scrollHeight: 4000,
+      clientHeight: 700,
+      viewportTop: 80,
+      viewportHeight: 700,
+      rowTop: 900,
+      rowHeight: 76,
+    });
+    // Places row center (rowOffset 820 + 38 = 858) at viewport center (350) => scrollTop = 508
+    expect(firstPass).toBe(508);
+
+    // After 6 newly visible 2-line cards above it expand by +18px each (+108px), rowTop shifts down by 108px (392 + 108 = 500)
+    const secondPass = computeCenteredSidebarScrollTop({
+      currentScrollTop: firstPass,
+      scrollHeight: 4108,
+      clientHeight: 700,
+      viewportTop: 80,
+      viewportHeight: 700,
+      rowTop: 500,
+      rowHeight: 76,
+    });
+    expect(secondPass).toBe(616);
   });
 });
