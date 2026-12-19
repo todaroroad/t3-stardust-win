@@ -379,6 +379,7 @@ jobs:
             src/t3m/sidebar/railCrossEnvIsolation.test.ts \
             src/t3m/quota/quotaRuntime.test.ts \
             src/t3m/stats/sessionStatsEngine.test.ts \
+            src/t3m/export/activeRouteThread.test.ts \
             src/components/chat/chatCanvasLayout.test.ts \
             src/lib/mobileAutoFocus.test.ts \
             src/components/desktopUpdate.logic.test.ts)

@@ -785,6 +785,8 @@
             }, 120);
           }
         });
+      } else if ((window.location.hash || '').startsWith('#/')) {
+        window.location.hash = `#${encodedPath}`;
       } else {
         window.location.assign(encodedPath);
       }
@@ -6780,6 +6782,9 @@
       dismissPopoversIfModalOrRouteCovered();
       renderProjectRail();
       checkTaskTransitions();
+      if (document.getElementById('t3-export-popover')?.getAttribute('data-open') === '1') {
+        renderExportPopoverContent();
+      }
     };
     const onWindowResize = () => {
       const curWidth = window.innerWidth;

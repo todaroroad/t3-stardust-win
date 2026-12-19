@@ -49,10 +49,17 @@ import {
   environmentThreadStateAtom,
   threadEnvironment,
 } from "../../state/threads";
-import { Dialog, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "../../components/ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogHeader,
+  DialogPopup,
+  DialogTitle,
+} from "../../components/ui/dialog";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../../components/ui/popover";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { toastManager } from "../../components/ui/toast";
+import { parseActiveThreadRefFromLocation } from "./activeRouteThread";
 
 export const THREAD_EXPORT_ENABLED_KEY = "t3m:thread-export-enabled:v1";
 const THREAD_EXPORT_PREFS_KEY = "t3m:thread-export-prefs:v1";
@@ -2495,25 +2502,32 @@ function readActiveRouteThreadInfo(): {
   readonly projectName: string;
 } | null {
   if (typeof window === "undefined") return null;
-  const segs = window.location.pathname.split("/").filter(Boolean);
-  if (segs.length !== 2) return null;
-  const reserved = new Set(["settings", "projects", "pair", "login", "welcome", "chat"]);
-  if (reserved.has(segs[0]!) || reserved.has(segs[1]!)) return null;
-  try {
-    const envId = decodeURIComponent(segs[0]!) as EnvironmentId;
-    const tid = decodeURIComponent(segs[1]!) as ThreadId;
-    const ref = scopeThreadRef(envId, tid);
-    const shell = readThreadShell(ref);
-    if (!shell) return null;
-    const proj = readProject(scopeProjectRef(envId, shell.projectId));
+  const ref = parseActiveThreadRefFromLocation(window.location);
+  if (!ref) return null;
+
+  const shell = readThreadShell(ref);
+  if (shell) {
+    if (shell.deletedAt !== null) return null;
+    const proj = readProject(scopeProjectRef(ref.environmentId, shell.projectId));
     return {
       threadRef: ref,
       title: shell.title?.trim() || "未命名会话",
       projectName: proj?.isScratch ? "未归类" : proj?.title?.trim() || "未归类",
     };
-  } catch {
-    return null;
   }
+
+  const detailRes = appAtomRegistry.get(
+    environmentThreadStateAtom(ref.environmentId, ref.threadId),
+  );
+  if (!AsyncResult.isSuccess(detailRes)) return null;
+  const projection = Option.getOrNull(detailRes.value.data);
+  if (!projection || projection.thread.deletedAt !== null) return null;
+  const proj = readProject(scopeProjectRef(ref.environmentId, projection.thread.projectId));
+  return {
+    threadRef: ref,
+    title: projection.thread.title?.trim() || "未命名会话",
+    projectName: proj?.isScratch ? "未归类" : proj?.title?.trim() || "未归类",
+  };
 }
 
 if (typeof window !== "undefined") {

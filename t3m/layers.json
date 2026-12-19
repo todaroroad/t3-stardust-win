@@ -119,7 +119,7 @@
         "apps/web/src/components/chat/ChatHeader.tsx",
         "apps/web/src/t3m/chat/",
         "apps/web/src/t3m/stats/",
-        "apps/web/src/t3m/export/T3mThreadExport.tsx",
+        "apps/web/src/t3m/export/",
         "apps/web/src/components/chat/ThreadDetailsCard.tsx",
         "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
         "apps/web/src/components/chat/ThoughtUsageBadge.tsx",

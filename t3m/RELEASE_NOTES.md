@@ -2,6 +2,12 @@
 
 > **发版规范**：每次向 `main` 推送改动触发发版前，请在下方 `## 待发布`（或对应 `## vX.Y.Z`）小节写明本次中文更新要点；GitHub Actions 发版时会自动提取该说明写入 GitHub Release 页面（若为夜间自动同步官方上游，则自动汇总合并版本与提交记录）。
 
+## v1.17.2
+
+- **修复桌面端左侧「会话导出中心」快捷导出按钮置灰不可用的问题**：
+  - 适配 Electron 桌面端 `createHashHistory()`（`#/<environmentId>/<threadId>`）以及 `/threads/...`、`/linked/...` 路由解析，同时兼容网页端路径路由与仅加载详情的归档/子对话，打开任意会话后即可直接点选「独立网页 (.html)」「Markdown (.md)」与「当前会话高级导出选项…」；
+  - 补充路由切换时自动刷新已打开导出浮窗状态及哈希路由跳转兜底，并新增 `activeRouteThread` 回归单测。
+
 ## v1.17.1
 
 - **新增 macOS Apple Silicon (arm64) 三端联合自动化打包与发布**：GitHub Actions 流水线接入原生 `macos-26` 构建节点，与 Windows x64、Linux x64 并行产出 `T3M-1.17.1-arm64.dmg`、`T3M-1.17.1-arm64.zip` 及 `latest-mac.yml` 并汇总进同一份 Release 与 `SHA256SUMS.txt`；支持通过 `platform_scope` 按需单独重打 `macos-only` / `windows-only` / `linux-only`。
