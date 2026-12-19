@@ -1081,7 +1081,8 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
   ];
 }
 
-export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 200;
+// Native Windows builds also generate V8 bytecode files under resources/server-compile-cache (~242 files in v0.1.17).
+export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 450;
 export const WINDOWS_SERVER_RESOURCE_SOURCE_DIR = "apps/desktop/prod-resources/windows-server";
 export const WINDOWS_SERVER_EXTRA_RESOURCES = [
   {
