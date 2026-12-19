@@ -194,7 +194,7 @@ import { useThreadIntentPrefetch } from "../../components/sidebar/useThreadInten
 import {
   isThreadHeldCompletedUnread,
   useHeldCompletedThreadsVersion,
-} from "../../components/sidebar/stardustCategories";
+} from "./t3mSidebarUiState";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each

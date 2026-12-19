@@ -53,7 +53,7 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import {
   togglePendingEditsCollapsed,
   usePendingEditsCollapsed,
-} from "../../components/sidebar/stardustCategories";
+} from "./t3mSidebarUiState";
 import {
   resolveSidebarRowLines,
   type SidebarRowLayout,
@@ -429,7 +429,7 @@ const SidebarPendingThreadDraftRow = memo(function SidebarPendingThreadDraftRow(
       <div
         role="button"
         tabIndex={0}
-        data-stardust-pending-draft={scopedThreadKey(threadRef)}
+        data-t3m-pending-draft={scopedThreadKey(threadRef)}
         aria-current={props.isActive ? "page" : undefined}
         className={cn(
           "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",

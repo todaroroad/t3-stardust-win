@@ -46,7 +46,7 @@ function versionCore(version: string): string {
   return version.replace(/[-+].*$/, "");
 }
 
-function isStardustVersion(version: string): boolean {
+function isT3mVersion(version: string): boolean {
   return /^1\.\d+\.\d+(?:[-+].*)?$/.test(version.trim());
 }
 
@@ -65,8 +65,8 @@ export function resolveVersionMismatch(
   const normalizedClientVersion =
     rawClientVersion &&
     normalizedServerVersion &&
-    isStardustVersion(rawClientVersion) &&
-    !isStardustVersion(normalizedServerVersion)
+    isT3mVersion(rawClientVersion) &&
+    !isT3mVersion(normalizedServerVersion)
       ? toOfficialCompatVersion(rawClientVersion)
       : rawClientVersion;
   if (!normalizedClientVersion || !normalizedServerVersion) {

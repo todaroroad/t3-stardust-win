@@ -231,7 +231,7 @@ import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { splitMarkdownStreamBlocks, type MarkdownStreamBlocks } from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
-import { MarkdownCarouselBlock } from "./chat/MarkdownCarouselBlock";
+import { renderMarkdownCarousel } from "../t3m/chat/MarkdownCarouselBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
 import {
@@ -243,9 +243,8 @@ import {
   MarkdownLinkContext,
   markdownDestination,
   markdownImageCopy,
-  StardustMediaFileLinkCard,
 } from "./chat/ChatMarkdownMedia";
-import { useInlineMediaPreviewEnabled } from "./sidebar/stardustCategories";
+import { renderMediaFileLink } from "../t3m/chat/T3mMediaFileLinkCard";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
@@ -263,7 +262,7 @@ import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
-interface ChatMarkdownProps {
+export interface ChatMarkdownProps {
   renderInsights?: boolean;
   previewMarkdownFences?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
@@ -1428,9 +1427,8 @@ function useChatMarkdownState(
   };
 }
 
-const ChatMarkdownRendererContext = React.createContext<
-  ReturnType<typeof useChatMarkdownState>["componentState"]
->(null!);
+export type ChatMarkdownRendererState = ReturnType<typeof useChatMarkdownState>["componentState"];
+const ChatMarkdownRendererContext = React.createContext<ChatMarkdownRendererState>(null!);
 
 // Isolate streamed source text from the renderer context; only offset-based renderers need it.
 const ChatMarkdownTextContext = React.createContext("");
@@ -1616,7 +1614,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
   a: function MarkdownAnchor({ node, href, children, title: _title, ...props }) {
     const m = useMessages();
     const gt = useGT();
-    const inlineMediaPreviewEnabled = useInlineMediaPreviewEnabled();
+    const renderer = use(ChatMarkdownRendererContext);
     const {
       canOperateHost,
       canOperatePreview,
@@ -1641,12 +1639,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
       resolveThreadPullRequest,
       pullRequestsEnabled,
       issuesEnabled,
-      inline,
       updateThreadPullRequestLink,
       fileLinkChip,
       renderContextReference,
       windowsDrivePaths,
-    } = use(ChatMarkdownRendererContext);
+    } = renderer;
     const text = use(ChatMarkdownTextContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
     const before = node?.position?.start.offset;
@@ -2013,38 +2010,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
       isSandboxLink ? undefined : normalizedHref,
       labelledWithFile ? undefined : children,
     );
-    const linkMediaKind = mediaKindFromPath(fileLinkMeta.filePath);
-    const shouldRenderMediaCard =
-      inlineMediaPreviewEnabled &&
-      !inline &&
-      !isSandboxLink &&
-      threadRef !== undefined &&
-      environmentId !== null &&
-      (linkMediaKind === "image" || linkMediaKind === "video");
-    const mediaPathForCard = isHostPath(fileLinkMeta.filePath)
-      ? fileLinkMeta.filePath
-      : cwd
-        ? resolveWorkspaceFilePath(fileLinkMeta.filePath, cwd)
-        : fileLinkMeta.filePath;
-    const renderedFileTarget = shouldRenderMediaCard ? (
-      <StardustMediaFileLinkCard
-        environmentId={environmentId}
-        threadId={threadRef.threadId}
-        path={mediaPathForCard}
-        hostOnly={!isHostPath(mediaPathForCard)}
-        kind={linkMediaKind}
-        alt={fileLinkMeta.basename}
-        copyMarkdown={copyMarkdown}
-        workspaceRoot={cwd}
-        onOpenMediaPreview={(clickedImg) =>
-          openMarkdownMedia(normalizedHref, async () => mediaPathForCard, clickedImg)
-        }
-        chip={chip}
-      />
-    ) : (
-      chip
-    );
-    return renderedFileTarget;
+    return isSandboxLink
+      ? chip
+      : renderMediaFileLink(renderer, fileLinkMeta, normalizedHref, copyMarkdown, chip);
   },
   code: MarkdownCode,
   img: function MarkdownImage({ node, title, src, alt, ...props }) {
@@ -2261,24 +2229,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
   },
   pre: function MarkdownPre({ node, children, ...props }) {
     const gt = useGT();
+    const renderer = use(ChatMarkdownRendererContext);
     const {
-      cwd,
       diffThemeName,
-      environmentId,
       expandMedia,
-      headingLevelOffset,
-      imageBaseDir,
       isStreaming,
       onRunShellCommand,
-      onUseArtifactTemplate,
       previewMarkdownFences,
       resolvedTheme,
-      skills,
-      sourceControlMedia,
-      sourceControlMediaRepository,
-      threadRef,
-      workspaceMutationId,
-    } = use(ChatMarkdownRendererContext);
+    } = renderer;
     const text = use(ChatMarkdownTextContext);
     const codeBlock = extractCodeBlock(children);
     if (!codeBlock) {
@@ -2310,30 +2269,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
     if (language === "carousel") {
       const streamingOpen = isStreaming && !isClosedCodeFence(node, text, codeBlock.code);
-      return (
-        <MarkdownCarouselBlock
-          code={codeBlock.code}
-          fenceTitle={fenceTitle}
-          isStreaming={streamingOpen}
-          fallbackCode={highlightedCode}
-          renderSlide={(slideMarkdown) => (
-            <ChatMarkdown
-              text={slideMarkdown}
-              cwd={cwd}
-              environmentId={environmentId ?? undefined}
-              threadRef={threadRef}
-              imageBaseDir={imageBaseDir}
-              workspaceMutationId={workspaceMutationId}
-              skills={skills}
-              onImageExpand={expandMedia}
-              onUseArtifactTemplate={onUseArtifactTemplate}
-              onRunShellCommand={!isStreaming ? onRunShellCommand : undefined}
-              sourceControlMedia={sourceControlMedia}
-              sourceControlMediaRepository={sourceControlMediaRepository}
-              headingLevelOffset={headingLevelOffset}
-            />
-          )}
-        />
+      return renderMarkdownCarousel(
+        ChatMarkdown,
+        renderer,
+        codeBlock.code,
+        fenceTitle,
+        streamingOpen,
+        highlightedCode,
       );
     }
     if (language === "mermaid") {

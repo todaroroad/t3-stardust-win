@@ -2,7 +2,7 @@ import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/c
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
-import { readThreadExportEnabled } from "./chat/StardustThreadExport";
+import { readThreadExportEnabled } from "../t3m/export/T3mThreadExport";
 import { type MessageResolver } from "../i18n/messages";
 import {
   buildThreadFavoriteContextMenuItem,

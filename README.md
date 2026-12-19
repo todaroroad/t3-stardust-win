@@ -1,6 +1,6 @@
-# T3M版 for Windows & Linux (`t3-stardust-win`)
+# T3M for Windows & Linux
 
-**T3M版** 直接基于 [pingdotgg/t3code](https://github.com/pingdotgg/t3code) 官方正式版纯净源码构建（移除第三方 macOS 分支冗余代码），在 100% 保持官方原生稳定性与 `statev2.sqlite` 数据库无损兼容性的同时，内置桌面端 + Web 端通用增强套件：
+**T3M** 基于 [pingdotgg/t3code](https://github.com/pingdotgg/t3code) 官方正式版构建，桌面端与 Web 端共用以下增强功能。
 
 1. **Telegram 风格左侧竖排项目导轨（Project Rail）与对话收藏夹**
    - 顶部固定「所有项目」与自定义「对话收藏夹」（支持右键会话添加到收藏夹，点击收藏会话直接跳转到所有项目对应位置打开），中部按置顶顺序渲染彩色项目图标与双色实时会话角标，底部提供「提醒」快捷入口。
@@ -13,6 +13,7 @@
    - 顶栏多账号常驻额度胶囊、模型列表项 `剩 XX%` 彩色徽章、双列限额燃尽预测与 `¥ CNY / $ USD` 实时换算
    - 耗时行（`工作了 xx` / `已工作 xx`）模型名与入/出/缓存/思考 Token 胶囊 + 三芒星渐变思考图标与单步思考徽章
    - 底部居中会话轮次/上下文胶囊（流式布局自动避让，零遮挡对话内容）、音频预览黑胶唱机台、划词右键「用默认浏览器搜索」与会话导出「包含委派子对话内容」
-4. **独立并排共存与自动跟进更新**
-   - 独立 `appId`（`com.todaroroad.t3stardust`），与官方 `T3 Code (Beta)` 并排安装互不覆盖，100% 零改动官方 SQLite 表结构与迁移，随时切换官方版/T3M版互不影响。
-   - 自动检测 `pingdotgg/t3code` 新正式版三方合并打包，支持 Windows 安装包（`electron-updater` 热更新）与 Linux 独立发行包双端同步发布。
+4. **安装与更新**
+   - 从 [T3M Releases](https://github.com/todaroroad/t3-stardust-win/releases) 下载。Windows 安装包为 `T3M-<ver>-x64.exe`，Linux 服务端与 CLI 独立包为 `T3M-<ver>-linux-x64.tar.gz`，解压后运行 `t3m`。
+   - 自 v1.17.0 起，Windows 可执行文件为 `T3M.exe`，应用 ID 为 `com.todaroroad.t3m`。首次切换请退出旧版后安装，重新固定快捷方式，并更新依赖旧进程名的工具。
+   - 继续使用 `%APPDATA%\t3code-v2` 和 `t3code://app`，保留已有本地偏好键及官方 SQLite 表结构。避免两个版本同时写入相同的数据目录。

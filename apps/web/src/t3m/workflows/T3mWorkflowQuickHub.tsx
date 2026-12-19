@@ -57,7 +57,7 @@ import { createPortal } from "react-dom";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import { cn } from "../../lib/utils";
-import { useOptionalSidebar } from "../ui/sidebar";
+import { useOptionalSidebar } from "../../components/ui/sidebar";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useProjects, useServerConfigs, useVisibleThreadShells } from "../../state/entities";
@@ -68,9 +68,9 @@ import { readEnvironmentScope } from "../../state/session";
 import { environmentThreadStateAtom } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useUiStateStore } from "../../uiStateStore";
-import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { stackedThreadToast, toastManager } from "../ui/toast";
+import { scheduleLabel } from "../../components/settings/scheduledTasksSettings.logic";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 
 const WORKFLOW_HUB_STATE_EVENT = "t3m:workflow-hub-state";
 const QUICK_HUB_HEIGHT_PX = 560;
@@ -996,7 +996,7 @@ interface WorkflowDefQuickItem {
   readonly workflows: ReadonlyArray<WorkflowSummary>;
 }
 
-function useStardustWorkflowHubData() {
+function useT3mWorkflowHubData() {
   const connectedIds = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
   const serverConfigs = useServerConfigs();
@@ -1146,7 +1146,7 @@ function useStardustWorkflowHubData() {
 // -------------------- Floating Quick Hub Host (Mounted in Sidebar) --------------------
 type QuickHubTab = "all" | "runs" | "defs" | "tasks";
 
-export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickHubHost() {
+export const T3mWorkflowQuickHubHost = memo(function T3mWorkflowQuickHubHost() {
   const posState = useWorkflowHubState();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (loc) => loc.pathname });
@@ -1161,7 +1161,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
     scheduledTaskItems,
     counts,
     showMultiEnv,
-  } = useStardustWorkflowHubData();
+  } = useT3mWorkflowHubData();
 
   const [activeTab, setActiveTab] = useState<QuickHubTab>("all");
   const [query, setQuery] = useState("");
@@ -1170,7 +1170,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const prevPathnameRef = useRef(pathname);
 
-  // Sync live badge counts to window.__t3mWorkflowHub for stardust-enhancer.js
+  // Sync live badge counts to window.__t3mWorkflowHub for t3m-enhancer.js
   useEffect(() => {
     const changed =
       latestSummaryCounts.activeCount !== counts.activeCount ||
@@ -1750,7 +1750,7 @@ function matchesProjectFilter(
   return false;
 }
 
-export const StardustScheduledTasksFullView = memo(function StardustScheduledTasksFullView({
+export const T3mScheduledTasksFullView = memo(function T3mScheduledTasksFullView({
   projectFilter,
   focusedTaskId,
   onChangeProjectFilter,
@@ -1761,7 +1761,7 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
 }) {
   const navigate = useNavigate();
   const { projectGroups, allThreads, scheduledTaskItems, showMultiEnv } =
-    useStardustWorkflowHubData();
+    useT3mWorkflowHubData();
 
   const [query, setQuery] = useState("");
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());

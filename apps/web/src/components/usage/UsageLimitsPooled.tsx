@@ -198,7 +198,7 @@ function AccountServerBadge({ account }: { readonly account: LimitAccount }) {
   return null;
 }
 
-function StardustBurnBadge({
+function T3mBurnBadge({
   pool,
   now,
 }: {
@@ -793,7 +793,7 @@ function PoolWindowCard({
       {description ? (
         <p className="col-span-2 text-xs text-muted-foreground">{description}</p>
       ) : null}
-      <StardustBurnBadge pool={pool} now={now} />
+      <T3mBurnBadge pool={pool} now={now} />
     </div>
   );
 }

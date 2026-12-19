@@ -22,11 +22,11 @@ import { selectThreadPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import { useQuietThreadProjection } from "~/state/entities";
 import { useProjectPathSearch } from "~/state/queries";
 import type { ChatFileAttachment } from "~/types";
-import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import { ThreadDetailsSection } from "../../components/chat/ThreadDetailsSection";
 
 type ArtifactKind = "document" | "page" | "image" | "video" | "code";
 
-interface StardustArtifactItem {
+interface T3mArtifactItem {
   readonly id: string;
   readonly name: string;
   readonly displayPath: string;
@@ -160,21 +160,21 @@ function extractMarkdownPaths(markdown: string): readonly string[] {
 
 const sessionArtifactsCache = new WeakMap<
   ThreadStructure,
-  { readonly cwd: string | null; readonly items: readonly StardustArtifactItem[] }
+  { readonly cwd: string | null; readonly items: readonly T3mArtifactItem[] }
 >();
 
 function collectSessionArtifacts(
   projection: ThreadStructure | null | undefined,
   cwd: string | null,
-): readonly StardustArtifactItem[] {
+): readonly T3mArtifactItem[] {
   if (!projection) return [];
   const cached = sessionArtifactsCache.get(projection);
   if (cached && cached.cwd === cwd) return cached.items;
-  const byKey = new Map<string, StardustArtifactItem>();
+  const byKey = new Map<string, T3mArtifactItem>();
 
   const upsert = (
     rawPath: string,
-    source: StardustArtifactItem["source"],
+    source: T3mArtifactItem["source"],
     detail?: string,
   ) => {
     const norm = normalizeCandidatePath(rawPath, cwd);
@@ -333,7 +333,7 @@ const FILTER_LABELS: ReadonlyArray<{ readonly id: "all" | ArtifactKind; readonly
 
 const ISOLATED_PROJECT_ID = "70f0f604-0375-4a30-a76e-dd7bbf6449cb";
 
-export const StardustThreadArtifactsSection = memo(function StardustThreadArtifactsSection({
+export const T3mThreadArtifactsSection = memo(function T3mThreadArtifactsSection({
   environmentId,
   threadId,
   projectId,
@@ -386,7 +386,7 @@ export const StardustThreadArtifactsSection = memo(function StardustThreadArtifa
 
   const projectItems = useMemo(() => {
     if (scope !== "project") return sessionItems;
-    const merged = new Map<string, StardustArtifactItem>();
+    const merged = new Map<string, T3mArtifactItem>();
     for (const item of sessionItems) {
       merged.set(item.openPath.toLowerCase(), item);
     }
@@ -438,7 +438,7 @@ export const StardustThreadArtifactsSection = memo(function StardustThreadArtifa
   );
 
   const handleOpenArtifact = (
-    item: StardustArtifactItem,
+    item: T3mArtifactItem,
     buttonEl?: HTMLButtonElement | null,
   ) => {
     const store = useRightPanelStore.getState();
@@ -474,7 +474,7 @@ export const StardustThreadArtifactsSection = memo(function StardustThreadArtifa
 
   return (
     <ThreadDetailsSection
-      headingId="thread-details-stardust-artifacts"
+      headingId="thread-details-t3m-artifacts"
       title="产物"
       separated
       showHeading={false}

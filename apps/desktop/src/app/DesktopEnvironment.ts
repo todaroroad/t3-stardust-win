@@ -237,7 +237,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     branding,
     displayName,
     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
-      isDevelopment ? "com.todaroroad.t3stardust.dev" : "com.todaroroad.t3stardust",
+      isDevelopment ? "com.todaroroad.t3m.dev" : "com.todaroroad.t3m",
     ),
     linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
     linuxApplicationsDir,

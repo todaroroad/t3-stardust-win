@@ -6,11 +6,19 @@ import {
   LayersIcon,
   LayoutListIcon,
 } from "lucide-react";
-import { memo, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  memo,
+  useMemo,
+  useState,
+  type ComponentType,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
+import type { ChatMarkdownProps, ChatMarkdownRendererState } from "../../components/ChatMarkdown";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 
 export interface ParsedCarouselSlide {
   readonly title: string | null;
@@ -72,6 +80,41 @@ export function parseCarouselSlides(rawCode: string): ReadonlyArray<ParsedCarous
     .filter((s) => s.markdown.length > 0);
 }
 
+export function renderMarkdownCarousel(
+  Markdown: ComponentType<ChatMarkdownProps>,
+  state: ChatMarkdownRendererState,
+  code: string,
+  fenceTitle: string | null | undefined,
+  streamingOpen: boolean,
+  fallbackCode: ReactNode,
+) {
+  return (
+    <MarkdownCarouselBlock
+      code={code}
+      fenceTitle={fenceTitle}
+      isStreaming={streamingOpen}
+      fallbackCode={fallbackCode}
+      renderSlide={(text) => (
+        <Markdown
+          text={text}
+          cwd={state.cwd}
+          environmentId={state.environmentId ?? undefined}
+          threadRef={state.threadRef}
+          imageBaseDir={state.imageBaseDir}
+          workspaceMutationId={state.workspaceMutationId}
+          skills={state.skills}
+          onImageExpand={state.expandMedia}
+          onUseArtifactTemplate={state.onUseArtifactTemplate}
+          onRunShellCommand={!state.isStreaming ? state.onRunShellCommand : undefined}
+          sourceControlMedia={state.sourceControlMedia}
+          sourceControlMediaRepository={state.sourceControlMediaRepository}
+          headingLevelOffset={state.headingLevelOffset}
+        />
+      )}
+    />
+  );
+}
+
 export const MarkdownCarouselBlock = memo(function MarkdownCarouselBlock({
   code,
   fenceTitle,
@@ -130,7 +173,9 @@ export const MarkdownCarouselBlock = memo(function MarkdownCarouselBlock({
 
   const handleCopy = () => {
     const textToCopy =
-      viewMode === "stacked" ? slides.map((s) => s.markdown).join("\n\n---\n\n") : activeSlide.markdown;
+      viewMode === "stacked"
+        ? slides.map((s) => s.markdown).join("\n\n---\n\n")
+        : activeSlide.markdown;
     void writeTextToClipboard(textToCopy).then(() => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
@@ -202,7 +247,11 @@ export const MarkdownCarouselBlock = memo(function MarkdownCarouselBlock({
             }
             label={copied ? "已复制" : viewMode === "stacked" ? "复制全部页" : "复制当前页"}
           >
-            {copied ? <CheckIcon className="size-3.5 text-success-foreground" /> : <CopyIcon className="size-3.5" />}
+            {copied ? (
+              <CheckIcon className="size-3.5 text-success-foreground" />
+            ) : (
+              <CopyIcon className="size-3.5" />
+            )}
           </SharedTooltipTrigger>
 
           {viewMode === "carousel" && total > 1 ? (
@@ -239,7 +288,9 @@ export const MarkdownCarouselBlock = memo(function MarkdownCarouselBlock({
                 <span className="inline-flex h-4.5 items-center rounded-full bg-primary/12 px-2 text-[10.5px] font-semibold tabular-nums text-primary">
                   第 {idx + 1} 页
                 </span>
-                {slide.title ? <span className="truncate text-foreground">{slide.title}</span> : null}
+                {slide.title ? (
+                  <span className="truncate text-foreground">{slide.title}</span>
+                ) : null}
               </div>
               {renderSlide(slide.markdown, idx)}
             </div>
@@ -257,13 +308,13 @@ export const MarkdownCarouselBlock = memo(function MarkdownCarouselBlock({
                 key={idx}
                 type="button"
                 onClick={() => setCurrentIndex(idx)}
-                aria-label={slide.title ? `第 ${idx + 1} 页：${slide.title}` : `跳转到第 ${idx + 1} 页`}
+                aria-label={
+                  slide.title ? `第 ${idx + 1} 页：${slide.title}` : `跳转到第 ${idx + 1} 页`
+                }
                 aria-current={active ? "step" : undefined}
                 className={cn(
                   "h-1.5 cursor-pointer rounded-full transition-all duration-150",
-                  active
-                    ? "w-5 bg-primary"
-                    : "w-1.5 bg-foreground/25 hover:bg-foreground/45",
+                  active ? "w-5 bg-primary" : "w-1.5 bg-foreground/25 hover:bg-foreground/45",
                 )}
               />
             );

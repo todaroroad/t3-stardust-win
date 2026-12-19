@@ -3,6 +3,53 @@
   "description": "Declarative T3M seam & hard-invariant guard specification (replaces 11,861-line apply-overlay.mjs).",
   "seams": [
     {
+      "id": "P0.branding.user-data",
+      "priority": "P0",
+      "file": "apps/desktop/src/app/DesktopUserData.ts",
+      "mustInclude": ["current: \"t3code-v2\""]
+    },
+    {
+      "id": "P0.branding.protocol",
+      "priority": "P0",
+      "file": "apps/desktop/src/electron/ElectronProtocol.ts",
+      "mustInclude": ["DESKTOP_HOST = \"app\"", "DESKTOP_PRODUCTION_SCHEME = \"t3code\""]
+    },
+    {
+      "id": "P0.update.ssh-archive",
+      "priority": "P0",
+      "file": "packages/ssh/src/tunnel.ts",
+      "mustInclude": ["T3_ARCHIVE=\"T3M-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz\""]
+    },
+    {
+      "id": "P0.update.release",
+      "priority": "P0",
+      "file": ".github/workflows/release-t3m.yml",
+      "mustInclude": [
+        "group: t3m-release",
+        "t3m/RELEASE_NOTES.md",
+        "node t3m/guards/verify-safety.mjs",
+        "T3M-${env:RELEASE_VERSION}-x64.exe",
+        "T3M-${RELEASE_VERSION}-linux-x64.tar.gz",
+        "/t3m/t3m-enhancer.js"
+      ]
+    },
+    {
+      "id": "P1.chat.media-link",
+      "priority": "P1",
+      "file": "apps/web/src/t3m/chat/T3mMediaFileLinkCard.tsx",
+      "mustInclude": [
+        "data-t3m-media-link-card",
+        "isCrossBoundaryIsolatedPath",
+        "useInlineMediaPreviewEnabled"
+      ]
+    },
+    {
+      "id": "P1.sidebar.pending-draft",
+      "priority": "P1",
+      "file": "apps/web/src/t3m/sidebar/T3mSidebarDraftBlock.tsx",
+      "mustInclude": ["data-t3m-pending-draft"]
+    },
+    {
       "id": "P0.hide-t3connect.sidebar",
       "priority": "P0",
       "file": "apps/web/src/components/clerk/T3ConnectSidebarSignIn.tsx",
@@ -48,7 +95,7 @@
       "id": "P0.branding.app-id",
       "priority": "P0",
       "file": "apps/desktop/src/app/DesktopEnvironment.ts",
-      "mustInclude": ["com.todaroroad.t3stardust"]
+      "mustInclude": ["isDevelopment ? \"com.todaroroad.t3m.dev\" : \"com.todaroroad.t3m\""]
     },
     {
       "id": "P0.branding.web",
@@ -60,19 +107,31 @@
       "id": "P0.update.server-self-update",
       "priority": "P0",
       "file": "apps/server/src/cloud/selfUpdate.ts",
-      "mustInclude": ["detectStandaloneT3mInstallDir", "t3m.service"]
+      "mustInclude": [
+        "detectStandaloneT3mInstallDir",
+        "t3m.service",
+        "Description=T3M Server (v${VER})"
+      ]
     },
     {
       "id": "P0.update.cli-release-repo",
       "priority": "P0",
       "file": "packages/shared/src/cliRelease.ts",
-      "mustInclude": ["todaroroad/t3-stardust-win"]
+      "mustInclude": ["todaroroad/t3-stardust-win", "T3M-${version}-${platformKey}."]
     },
     {
       "id": "P0.update.desktop-artifact",
       "priority": "P0",
       "file": "scripts/build-desktop-artifact.ts",
-      "mustInclude": ["todaroroad", "t3-stardust-win"]
+      "mustInclude": [
+        "owner: \"todaroroad\"",
+        "t3-stardust-win",
+        "DESKTOP_APP_ID = \"com.todaroroad.t3m\"",
+        "artifactName: \"T3M-${version}-${arch}.${ext}\"",
+        "executableName: \"T3M\"",
+        "name: \"t3m\"",
+        "appExecutableName: \"T3M.exe\""
+      ]
     },
     {
       "id": "P0.unblocked.antigravity-usage",
@@ -96,7 +155,11 @@
       "id": "P1.sidebar.official-pure",
       "priority": "P1",
       "file": "apps/web/src/components/Sidebar.tsx",
-      "mustNotInclude": ["StardustAllProjectsWorkbench", "StardustSidebarCategoryModals", "StardustWorkflowQuickHubHost"]
+      "mustNotInclude": [
+        "T3mAllProjectsWorkbench",
+        "T3mSidebarCategoryModals",
+        "T3mWorkflowQuickHubHost"
+      ]
     },
     {
       "id": "P1.sidebar.t3m-shell-core",
@@ -105,8 +168,8 @@
       "mustInclude": [
         "data-t3m-feature=\"t3m-sidebar\"",
         "T3mSidebarScrollContent",
-        "StardustAllProjectsWorkbench",
-        "StardustWorkflowQuickHubHost",
+        "T3mAllProjectsWorkbench",
+        "T3mWorkflowQuickHubHost",
         "resolveSidebarSettledShelfCounts",
         "t3m:reveal-rail-project",
         "jumpFromFavoriteToAllProjects",
@@ -119,8 +182,8 @@
         "onChangeEnvironmentFilter"
       ],
       "mustNotInclude": [
-        "StardustAllProjectsRecentSection",
-        "StardustSidebarCategoryModals",
+        "T3mAllProjectsRecentSection",
+        "T3mSidebarCategoryModals",
         "selectProjectScopes"
       ]
     },
@@ -128,7 +191,7 @@
       "id": "P1.static-assets.index-html",
       "priority": "P1",
       "file": "apps/web/index.html",
-      "mustInclude": ["/t3m/quota-ui.css", "/t3m/quota-runtime.js", "/t3m/stardust-enhancer.js"]
+      "mustInclude": ["/t3m/quota-ui.css", "/t3m/quota-runtime.js", "/t3m/t3m-enhancer.js"]
     },
     {
       "id": "P1.static-assets.quota-runtime-unblocked",
@@ -140,9 +203,9 @@
     {
       "id": "P1.static-assets.enhancer",
       "priority": "P1",
-      "file": "apps/web/public/t3m/stardust-enhancer.js",
+      "file": "apps/web/public/t3m/t3m-enhancer.js",
       "mustInclude": [
-        "stardust",
+        "t3m-enhancer-v410-style",
         "t3m:thread-favorites:v1",
         "t3m:reveal-rail-project",
         "t3-fav-dialog"
@@ -159,7 +222,12 @@
       "id": "P1.chat.addons",
       "priority": "P1",
       "file": "apps/web/src/components/ChatView.tsx",
-      "mustInclude": ["StardustSessionStatsBar", "StardustLiveExecutionCapsule", "T3mTopbarQuotaPills"]
+      "mustInclude": [
+        "<T3mSessionStatsPanel",
+        "<T3mLiveExecutionCapsule",
+        "T3mTopbarQuotaPills",
+        "../t3m/stats/T3mSessionStatsPanel"
+      ]
     },
     {
       "id": "P1.quota.effort-slider",
@@ -219,25 +287,28 @@
       "id": "P1.files.workspace-download",
       "priority": "P1",
       "file": "apps/web/src/components/files/FileBrowserPanel.tsx",
-      "mustInclude": ["stardustWorkspaceDownload"]
+      "mustInclude": ["t3mWorkspaceDownload"]
     },
     {
       "id": "P1.details.artifacts",
       "priority": "P1",
       "file": "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
-      "mustInclude": ["StardustThreadArtifactsSection"]
+      "mustInclude": ["T3mThreadArtifactsSection"]
     },
     {
       "id": "P1.project-favicon.semantic",
       "priority": "P1",
       "file": "apps/web/src/components/ProjectFavicon.tsx",
-      "mustInclude": ["StardustSemanticIcon", "fallbackProjects?: ReadonlyArray<ProjectFaviconProject> | undefined;"]
+      "mustInclude": [
+        "T3mSemanticIcon",
+        "fallbackProjects?: ReadonlyArray<ProjectFaviconProject> | undefined;"
+      ]
     },
     {
       "id": "P1.markdown.carousel",
       "priority": "P1",
       "file": "apps/web/src/components/ChatMarkdown.tsx",
-      "mustInclude": ["MarkdownCarouselBlock"]
+      "mustInclude": ["renderMarkdownCarousel(", "renderMediaFileLink("]
     },
     {
       "id": "P1.stats.panel-v2",
@@ -245,6 +316,7 @@
       "file": "apps/web/src/t3m/stats/T3mSessionStatsPanel.tsx",
       "mustInclude": [
         "data-t3m-feature=\"session-stats-v2\"",
+        "data-t3m-session-stats",
         "SessionThroughputSparkline",
         "t3m-context-window-tab"
       ]
@@ -258,7 +330,7 @@
     {
       "id": "P1.export.delegated-subthreads",
       "priority": "P1",
-      "file": "apps/web/src/components/chat/StardustThreadExport.tsx",
+      "file": "apps/web/src/t3m/export/T3mThreadExport.tsx",
       "mustInclude": ["includeDelegatedSubthreads", "subthread-box", "委派子对话："]
     },
     {

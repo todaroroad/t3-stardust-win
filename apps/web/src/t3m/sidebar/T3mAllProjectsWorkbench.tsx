@@ -34,7 +34,7 @@ import {
   hasUnseenCompletion,
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
-} from "../../t3m/sidebar/T3mSidebar.logic";
+} from "./T3mSidebar.logic";
 import {
   isThreadHeldCompletedUnread,
   type PinnedCollapseScopeMode,
@@ -44,7 +44,7 @@ import {
   usePinnedSectionCollapsed,
   useSidebarNoAutoLocate,
   wasRecentSidebarCardClick,
-} from "./stardustCategories";
+} from "./t3mSidebarUiState";
 
 export function isThreadActivelyRunning(t: EnvironmentThreadShell): boolean {
   const status = resolveSidebarRowStatus(t);
@@ -165,7 +165,7 @@ function eventContextMenuSource(event: ReactMouseEvent): ContextMenuSource {
  * Top Alerts Tier in `所有项目`: `待处理` + `工作流`
  * (Official native `运行中` and `待编辑` render directly as native sidebar sections at the top!)
  */
-export const StardustAllProjectsTopWorkbench = memo(function StardustAllProjectsTopWorkbench({
+export const T3mAllProjectsTopWorkbench = memo(function T3mAllProjectsTopWorkbench({
   allThreads,
   connectedEnvironmentIds,
   routeRowThreadKey,
@@ -699,7 +699,7 @@ function useUnsentDraftThreadKeySet(): ReadonlySet<string> {
 /**
  * Collapsible `置顶` Section Header (`所有项目` 与单项目独立记忆折叠状态)
  */
-export const StardustAllProjectsPinnedHeader = memo(function StardustAllProjectsPinnedHeader({
+export const T3mAllProjectsPinnedHeader = memo(function T3mAllProjectsPinnedHeader({
   pinnedThreads,
   routeRowThreadKey,
   scopeMode = "all",

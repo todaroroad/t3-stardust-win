@@ -1,5 +1,5 @@
-import { StardustLiveExecutionCapsule } from "./chat/StardustLiveExecutionCapsule";
-import { StardustSessionStatsBar } from "./chat/StardustSessionStatsBar";
+import { T3mLiveExecutionCapsule } from "../t3m/chat/T3mLiveExecutionCapsule";
+import { T3mSessionStatsPanel } from "../t3m/stats/T3mSessionStatsPanel";
 import { composerDraftHasUserContent } from "../composerDraftStore";
 import {
   composerRequiresModifier,
@@ -4682,7 +4682,7 @@ export default function ChatView(props: ChatViewProps) {
                           "pointer-events-none invisible translate-y-3 scale-[0.88] opacity-0",
                       )}
                     >
-                      <StardustLiveExecutionCapsule
+                      <T3mLiveExecutionCapsule
                         projection={serverProjection}
                         shell={activeThreadShell}
                         isDraftHeroState={isDraftHeroState}
@@ -4989,7 +4989,7 @@ export default function ChatView(props: ChatViewProps) {
                           </div>
                         </ComposerSurface.Shell>
                         {!isDraftHeroState ? (
-                          <StardustSessionStatsBar
+                          <T3mSessionStatsPanel
                             projection={serverProjection}
                             disconnected={Boolean(activeEnvironmentUnavailableState)}
                           />

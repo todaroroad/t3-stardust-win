@@ -130,6 +130,60 @@ const spec = JSON.parse(fs.readFileSync(seamsPath, "utf8"));
 const layers = JSON.parse(fs.readFileSync(layersPath, "utf8"));
 const errors = [];
 
+// Check every tracked path, but inspect only tracked source text. NUL delimiters
+// keep non-ASCII names intact even with Git's default core.quotePath setting.
+const forbiddenBrand = /stardust|星辰/i;
+const releaseRepo = "todaroroad/t3-stardust-win";
+const repoSlug = new RegExp("(?<![\\w.-])" + releaseRepo + "(?![\\w.-])", "g");
+const quotedRepoName = JSON.stringify(releaseRepo.split("/")[1]);
+const endpointBan = 'grep -rn "xiaoxin666\\|api/stardust"';
+
+function gitPaths(args) {
+  return execFileSync("git", args, {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
+  })
+    .split("\0")
+    .filter(Boolean);
+}
+
+const tracked = gitPaths(["ls-files", "-z", "--", ":!.repos"]);
+for (const rel of tracked) {
+  if (forbiddenBrand.test(rel)) errors.push("[branding] Forbidden tracked path: " + rel);
+}
+// Git skips binary files and narrows the full scan to the few candidate files.
+const candidates = gitPaths([
+  "grep",
+  "-IlziE",
+  forbiddenBrand.source,
+  "--",
+  "apps",
+  "packages",
+  "scripts",
+  "t3m",
+  ".github/workflows",
+  ":!.repos",
+  ":!t3m/RELEASE_NOTES.md",
+]);
+for (const rel of candidates) {
+  const lines = fs.readFileSync(path.join(repoRoot, rel), "utf8").split(/\r?\n/);
+  for (const [index, line] of lines.entries()) {
+    if (!forbiddenBrand.test(line)) continue;
+    if (
+      rel === "t3m/guards/seam-guard.mjs" &&
+      (line === "const forbiddenBrand = " + forbiddenBrand + ";" ||
+        line === "const endpointBan = '" + endpointBan.replaceAll("\\", "\\\\") + "';")
+    )
+      continue;
+    let rest = line.replaceAll(repoSlug, "").replaceAll(quotedRepoName, "");
+    if (rel === ".github/workflows/release-t3m.yml") rest = rest.replace(endpointBan, "");
+    if (forbiddenBrand.test(rest)) {
+      errors.push("[branding] Forbidden text in " + rel + ":" + (index + 1));
+    }
+  }
+}
+
 // 1. Declarative seams check
 for (const seam of spec.seams) {
   const abs = path.join(repoRoot, seam.file);
@@ -157,7 +211,7 @@ for (const seam of spec.seams) {
 // 2. Static JS syntax check
 for (const jsRel of [
   "apps/web/public/t3m/quota-runtime.js",
-  "apps/web/public/t3m/stardust-enhancer.js",
+  "apps/web/public/t3m/t3m-enhancer.js",
 ]) {
   const abs = path.join(repoRoot, jsRel);
   if (!fs.existsSync(abs)) {
@@ -167,7 +221,9 @@ for (const jsRel of [
   try {
     execFileSync(process.execPath, ["--check", abs], { stdio: "pipe" });
   } catch (err) {
-    errors.push(`[P1.static-js] Syntax error in ${jsRel}: ${err.stderr?.toString() || err.message}`);
+    errors.push(
+      `[P1.static-js] Syntax error in ${jsRel}: ${err.stderr?.toString() || err.message}`,
+    );
   }
 }
 
@@ -261,12 +317,8 @@ if (cli.officialTree) {
     }
 
     // 4b. Full core tree completeness audit (`apps`, `packages`, `scripts`, `assets`)
-    const trackedOut = execFileSync(
-      "git",
-      ["-c", "core.quotepath=false", "ls-files", "--", "apps", "packages", "scripts", "assets"],
-      { cwd: repoRoot, encoding: "utf8" },
-    );
-    for (const rel of trackedOut.split(/\r?\n/).filter(Boolean)) {
+    for (const rel of tracked) {
+      if (!/^(apps|packages|scripts|assets)\//.test(rel)) continue;
       const localAbs = path.join(repoRoot, rel);
       if (!fs.existsSync(localAbs)) continue;
       const offAbs = path.join(cli.officialTree, rel);
@@ -324,6 +376,9 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
+console.log(
+  "[seam-guard] Branding verified across " + tracked.length + " tracked paths and scoped text.",
+);
 console.log(
   `✅ [seam-guard] Verified ${spec.seams.length} T3M seams, ${Object.keys(baseline.hashes).length} pure official/SQLite/contract hashes (${baseline.upstreamTag}), and ${layers.layers.length} layers.`,
 );

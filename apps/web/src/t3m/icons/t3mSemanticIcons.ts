@@ -47,7 +47,7 @@ import {
 import { createElement } from "react";
 
 import { cn } from "~/lib/utils";
-import { projectIconColorClassName } from "../projectIconColors";
+import { projectIconColorClassName } from "../../projectIconColors";
 
 export interface SemanticIconSpec {
   readonly name: string;
@@ -179,7 +179,7 @@ export function shouldBeautifyProjectIcon(
   return projectIcon.kind === "monogram";
 }
 
-export function StardustSemanticIcon({
+export function T3mSemanticIcon({
   name,
   color,
   className,

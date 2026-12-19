@@ -24,8 +24,8 @@ import {
   toggleInlineMediaPreviewEnabled,
   useInlineMediaPreviewEnabled,
   useThreadResponseCollapseState,
-} from "../sidebar/stardustCategories";
-import { StardustBottomExportIconButton } from "./StardustThreadExport";
+} from "../../t3m/sidebar/t3mSidebarUiState";
+import { T3mBottomExportIconButton } from "../../t3m/export/T3mThreadExport";
 
 export function WorkspaceFileDropOverlay() {
   return (
@@ -383,7 +383,7 @@ export function ScrollToEndButton(props: {
             </button>
 
             {props.exportTarget ? (
-              <StardustBottomExportIconButton
+              <T3mBottomExportIconButton
                 threadRef={scopeThreadRef(
                   props.exportTarget.environmentId,
                   props.exportTarget.threadId,

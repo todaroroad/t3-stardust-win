@@ -35,9 +35,9 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import { WorkflowInbox } from "./WorkflowInbox";
 import {
-  StardustScheduledTasksFullView,
+  T3mScheduledTasksFullView,
   useScheduledTasksTotalCount,
-} from "./StardustWorkflowQuickHub";
+} from "../../t3m/workflows/T3mWorkflowQuickHub";
 import {
   activeWorkflowPaneTab,
   toggleWorkflowPaneTab,
@@ -425,7 +425,7 @@ export function WorkflowsPage() {
               />
             </Suspense>
           ) : showingScheduled ? (
-            <StardustScheduledTasksFullView
+            <T3mScheduledTasksFullView
               projectFilter={search.project}
               focusedTaskId={search.task}
               onChangeProjectFilter={(nextProject) =>

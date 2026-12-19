@@ -47,7 +47,7 @@ import {
 import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathReconciliation";
 import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
-import { useWorkspaceFileDownloader } from "./stardustWorkspaceDownload";
+import { useWorkspaceFileDownloader } from "../../t3m/files/t3mWorkspaceDownload";
 import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";

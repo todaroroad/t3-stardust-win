@@ -3297,12 +3297,12 @@
     // ==================== Styles ====================
     function ensureStyles() {
       for (const ver of ['v400', 'v401', 'v402', 'v403', 'v404', 'v405', 'v406']) {
-        const oldStyle = document.getElementById('t3-stardust-enhancer-' + ver + '-style');
+        const oldStyle = document.getElementById('t3m-enhancer-' + ver + '-style');
         if (oldStyle) oldStyle.remove();
       }
-      if (document.getElementById('t3-stardust-enhancer-v410-style')) return;
+      if (document.getElementById('t3m-enhancer-v410-style')) return;
       const style = document.createElement('style');
-      style.id = 't3-stardust-enhancer-v410-style';
+      style.id = 't3m-enhancer-v410-style';
       style.textContent = `
         :root {
           --t3-rail-width: ${RAIL_WIDTH}px;
@@ -4645,7 +4645,7 @@
           background: color-mix(in srgb, var(--foreground) 9%, transparent);
         }
 
-        /* Stardust Hi-Res Audio Preview Vinyl Glass Deck */
+        /* T3M Hi-Res Audio Preview Vinyl Glass Deck */
         html:root div:has(> audio[controls][preload="metadata"]) {
           display: flex !important;
           flex-direction: column !important;

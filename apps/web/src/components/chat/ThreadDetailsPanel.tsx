@@ -30,7 +30,7 @@ import {
   ThreadDetailsUsage,
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
-import { StardustThreadArtifactsSection } from "./StardustThreadArtifactsSection";
+import { T3mThreadArtifactsSection } from "../../t3m/chat/T3mThreadArtifactsSection";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
@@ -364,7 +364,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
 
               {density !== "essential" ? (
-                <StardustThreadArtifactsSection
+                <T3mThreadArtifactsSection
                   environmentId={props.environmentId}
                   threadId={props.threadId}
                   projectId={props.projectId}

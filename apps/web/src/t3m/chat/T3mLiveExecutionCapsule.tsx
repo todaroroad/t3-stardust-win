@@ -228,7 +228,7 @@ function GroupKindIcon({
   }
 }
 
-export const StardustLiveExecutionCapsule = memo(function StardustLiveExecutionCapsule({
+export const T3mLiveExecutionCapsule = memo(function T3mLiveExecutionCapsule({
   projection,
   shell,
   isDraftHeroState,

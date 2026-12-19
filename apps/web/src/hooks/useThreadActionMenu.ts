@@ -28,7 +28,7 @@ import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.sn
 import {
   exportThreadsQuick,
   openThreadExportDialog,
-} from "../components/chat/StardustThreadExport";
+} from "../t3m/export/T3mThreadExport";
 import { runThreadFavoriteContextMenuAction } from "../t3m/favorites/threadFavoritesStore";
 import {
   buildThreadActionMenuItems,

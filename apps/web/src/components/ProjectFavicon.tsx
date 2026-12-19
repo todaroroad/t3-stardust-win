@@ -13,7 +13,7 @@ import { projectFaviconUrlAtom, refreshProjectFaviconUrl } from "../state/assets
 import { deriveProjectIdentity } from "../projectIdentity";
 import { projectIconColorClassName } from "../projectIconColors";
 import { ProjectMonogram } from "./ProjectMonogram";
-import { resolveSemanticFolderIcon, StardustSemanticIcon } from "../lib/stardustSemanticIcons";
+import { resolveSemanticFolderIcon, T3mSemanticIcon } from "../t3m/icons/t3mSemanticIcons";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { cn } from "~/lib/utils";
 
@@ -89,7 +89,7 @@ export function ProjectFavicon(input: ProjectFaviconProps) {
     project.title.trim()
   ) {
     const spec = resolveSemanticFolderIcon(project.title);
-    return <StardustSemanticIcon name={spec.name} color={spec.color} className={input.className} />;
+    return <T3mSemanticIcon name={spec.name} color={spec.color} className={input.className} />;
   }
   const explicit = renderExplicitProjectIcon(input.project.projectIcon, input.className);
   if (explicit !== null) return explicit;
@@ -242,7 +242,7 @@ function ProjectFaviconFallback({
   if (projectName && projectName.trim().length > 0) {
     void deriveProjectIdentity;
     const spec = resolveSemanticFolderIcon(projectName);
-    return <StardustSemanticIcon name={spec.name} color={spec.color} className={className} />;
+    return <T3mSemanticIcon name={spec.name} color={spec.color} className={className} />;
   }
 
   if (emoji) {

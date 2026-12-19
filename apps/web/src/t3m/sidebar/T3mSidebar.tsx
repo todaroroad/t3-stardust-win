@@ -13,7 +13,7 @@ import {
   usePendingEditsCollapsed,
   usePinnedSectionCollapsed,
   wasRecentSidebarCardClick,
-} from "../../components/sidebar/stardustCategories";
+} from "./t3mSidebarUiState";
 import {
   T3mFavoriteEmptyState,
   T3mFavoriteFolderHeader,
@@ -29,16 +29,16 @@ import {
   useThreadFavoriteFolders,
 } from "../favorites/threadFavoritesStore";
 import {
-  StardustAllProjectsPinnedHeader,
-  StardustAllProjectsTopWorkbench,
-} from "../../components/sidebar/StardustAllProjectsWorkbench";
+  T3mAllProjectsPinnedHeader,
+  T3mAllProjectsTopWorkbench,
+} from "./T3mAllProjectsWorkbench";
 import {
-  StardustThreadExportDialogHost,
+  T3mThreadExportDialogHost,
   exportThreadsQuick,
   openThreadExportDialog,
   readThreadExportEnabled,
-} from "../../components/chat/StardustThreadExport";
-import { StardustWorkflowQuickHubHost } from "../../components/workflows/StardustWorkflowQuickHub";
+} from "../export/T3mThreadExport";
+import { T3mWorkflowQuickHubHost } from "../workflows/T3mWorkflowQuickHub";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../../searchQueryHistoryStore";
@@ -191,7 +191,7 @@ import {
 } from "../../hooks/useThreadActions";
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useProjectGroupUpdate, useProjectPin } from "../../hooks/useProjectGroupUpdate";
-import { resolveSemanticFolderIcon } from "../../lib/stardustSemanticIcons";
+import { resolveSemanticFolderIcon } from "../icons/t3mSemanticIcons";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../../advanceToNextThread";
@@ -2842,7 +2842,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   // Folder rows only drag out to the composer in official compact folder mode;
-  // in Stardust modes, `置顶`, `待唤醒` and `已收尾` remain draggable while subfolders/categories own `active`.
+  // in T3M modes, `置顶`, `待唤醒` and `已收尾` remain draggable while subfolders/categories own `active`.
   const activeReplacedBySubfolders = !boringSidebarEnabled && projectFolders !== null;
   const disableListReorderDrag = boringSidebarEnabled;
   const isContextDrag =
@@ -5424,7 +5424,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       />,
                       ...(!isSearchingThreads
                         ? [
-                            <StardustAllProjectsTopWorkbench
+                            <T3mAllProjectsTopWorkbench
                               key="t3m-top-workbench"
                               allThreads={listedThreads}
                               connectedEnvironmentIds={connectedEnvironmentIds}
@@ -5616,7 +5616,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         case "pinned-header":
                           if (pinnedThreads.length > 0) {
                             items.push(
-                              <StardustAllProjectsPinnedHeader
+                              <T3mAllProjectsPinnedHeader
                                 key="t3m-pinned-header"
                                 pinnedThreads={pinnedThreads}
                                 routeRowThreadKey={routeRowThreadKey}
@@ -5785,8 +5785,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         isElectron={isElectron}
         topSlot={!isElectron ? sidebarThreadControls : undefined}
       />
-      <StardustThreadExportDialogHost />
-      <StardustWorkflowQuickHubHost />
+      <T3mThreadExportDialogHost />
+      <T3mWorkflowQuickHubHost />
     </SidebarFolderDrop>
   );
 }

@@ -27,7 +27,7 @@ import { readEnvironmentScope } from "~/state/session";
 import {
   confirmProjectFileQueryData,
   getUnsavedProjectFileQueryData,
-} from "./projectFilesQueryState";
+} from "../../components/files/projectFilesQueryState";
 
 const MAX_ZIP_FILES = 250;
 const MAX_ZIP_TOTAL_BYTES = 150 * 1024 * 1024;

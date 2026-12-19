@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Strict Pre-Build Safety & Scope Verifier (`stardust-win/verify-overlay-safety.mjs`)
+ * Strict Pre-Build Safety & Scope Verifier (`t3m/guards/verify-safety.mjs`)
  *
  * Prevents runtime crashes like `ReferenceError: X is not defined` before CI/packaging by:
- *  1. Transpiling every overlay-touched `.ts` / `.tsx` file into JS (catching all syntax errors),
+ *  1. Transpiling every layer-registered `.ts` / `.tsx` file into JS (catching all syntax errors),
  *  2. Parsing the emitted JS AST and performing full lexical scope analysis on EVERY identifier
  *     reference (catching any forgotten import or undeclared variable like `useSidebarNoAutoLocate`),
  *  3. Verifying that every named relative import (`import { foo } from "./bar"`) is actually
@@ -14,7 +14,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(__dirname, "..");
+const repoRoot = path.resolve(__dirname, "../..");
 
 function deriveTargetFilesFromLayers() {
   const layersPath = path.join(repoRoot, "t3m/layers.json");
@@ -268,8 +268,8 @@ function collectExportedNames(filePath, visited = new Set()) {
 export async function runSafetyAudit() {
   const errors = [];
 
-  // Support both `bun stardust-win/verify-overlay-safety.mjs` (Bun.Transpiler)
-  // and `node stardust-win/verify-overlay-safety.mjs` (Vite built-in Oxc transform).
+  // Support both `bun t3m/guards/verify-safety.mjs` (Bun.Transpiler)
+  // and `node t3m/guards/verify-safety.mjs` (Vite built-in Oxc transform).
   const hasBun = typeof globalThis.Bun !== "undefined";
   let viteTransformWithOxc = null;
   if (!hasBun) {
@@ -394,19 +394,17 @@ export async function runSafetyAudit() {
       }
     }
   } catch (rcErr) {
-    // Skip only if node_modules are not installed yet in the environment
-    if (!String(rcErr?.code || rcErr?.message || "").includes("MODULE_NOT_FOUND")) {
-      errors.push(`[REACT COMPILER CHECK ERROR] ${rcErr?.message || rcErr}`);
-    }
+    errors.push(`[REACT COMPILER CHECK ERROR] ${rcErr?.message || rcErr}`);
   }
 
   // 4) Syntax-check static T3M runtime scripts & guard/bundle scripts
   for (const jsRel of [
     "apps/web/public/t3m/quota-runtime.js",
-    "apps/web/public/t3m/stardust-enhancer.js",
+    "apps/web/public/t3m/t3m-enhancer.js",
     "t3m/guards/seam-guard.mjs",
     "t3m/guards/bundle-guard.mjs",
-    "stardust-win/verify-overlay-safety.mjs",
+    "t3m/guards/verify-safety.mjs",
+    "t3m/scripts/upgrade-upstream.mjs",
   ]) {
     const full = path.join(repoRoot, jsRel);
     if (!fs.existsSync(full)) {
@@ -431,7 +429,7 @@ export async function runSafetyAudit() {
   let distJsVerifiedCount = 0;
   if (fs.existsSync(distAssetsDir)) {
     const jsTranspiler = hasBun ? new globalThis.Bun.Transpiler({ loader: "js" }) : null;
-    const distEnhancer = path.join(distClientDir, "t3m/stardust-enhancer.js");
+    const distEnhancer = path.join(distClientDir, "t3m/t3m-enhancer.js");
     let foundEffortSlider = false;
     let foundTopbarQuota = false;
     let foundMpHelpers = false;
@@ -463,7 +461,7 @@ export async function runSafetyAudit() {
       }
     }
     if (!fs.existsSync(distEnhancer)) {
-      errors.push("[DIST PATCH MISSING] stardust-enhancer.js not found in apps/server/dist/client/t3m");
+      errors.push("[DIST PATCH MISSING] t3m-enhancer.js not found in apps/server/dist/client/t3m");
     }
     if (!foundEffortSlider) {
       errors.push("[DIST FEATURE MISSING] Native T3mEffortSlider not found in built dist chunks");
@@ -477,13 +475,13 @@ export async function runSafetyAudit() {
   }
 
   if (errors.length > 0) {
-    console.error(`\n❌ [verify-overlay-safety] Found ${errors.length} error(s):`);
+    console.error(`\n❌ [verify-safety] Found ${errors.length} error(s):`);
     for (const e of errors) console.error(`  - ${e}`);
     process.exit(1);
   }
 
   console.log(
-    `✅ [verify-overlay-safety] Passed 100%: ${TARGET_FILES.length} overlay files${distJsVerifiedCount > 0 ? ` + ${distJsVerifiedCount} dist JS bundles` : ""} transpiled, imports verified, and 0 undeclared identifiers found.`,
+    `✅ [verify-safety] Passed 100%: ${TARGET_FILES.length} T3M layer files${distJsVerifiedCount > 0 ? ` + ${distJsVerifiedCount} dist JS bundles` : ""} transpiled, imports verified, and 0 undeclared identifiers found.`,
   );
 }
 

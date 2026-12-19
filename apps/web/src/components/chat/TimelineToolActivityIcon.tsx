@@ -53,7 +53,7 @@ function BrowserAppIcon({ className }: { className: string }) {
   );
 }
 
-function StardustThoughtIcon({ className }: { className: string }) {
+function T3mThoughtIcon({ className }: { className: string }) {
   const { resolvedTheme } = use(TimelineRowCtx);
   const gradId = useId();
   const isDark = resolvedTheme === "dark";
@@ -251,7 +251,7 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
     case "bot":
       return <BotIcon className={className} aria-hidden />;
     case "brain":
-      return <StardustThoughtIcon className={className} />;
+      return <T3mThoughtIcon className={className} />;
     case "browser":
     case "computer":
       return <BrowserAppIcon className={className} />;

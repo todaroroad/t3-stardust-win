@@ -359,7 +359,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
           'rm -rf "$PREV_DIR"',
           'rm -rf "$SRC_DIR" 2>/dev/null || true',
           'UNIT_FILE="$HOME/.config/systemd/user/t3m.service"',
-          'if [ -f "$UNIT_FILE" ] && [ ! -L "$UNIT_FILE" ]; then sed -i "s|^Description=.*|Description=T3M Server (Stardust Edition v${VER})|" "$UNIT_FILE" 2>/dev/null || true; fi',
+          'if [ -f "$UNIT_FILE" ] && [ ! -L "$UNIT_FILE" ]; then sed -i "s|^Description=.*|Description=T3M Server (v${VER})|" "$UNIT_FILE" 2>/dev/null || true; fi',
           'UID_NUM="$(id -u)"',
           'export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID_NUM}"',
           'export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"',

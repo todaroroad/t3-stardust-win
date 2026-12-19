@@ -207,7 +207,7 @@ export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
 
   return (
     <div
-      data-stardust-session-stats="true"
+      data-t3m-session-stats="true"
       data-t3m-feature="session-stats-v2"
       className="pointer-events-auto mt-1 flex items-center justify-center pb-1"
     >

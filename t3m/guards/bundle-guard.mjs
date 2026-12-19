@@ -25,18 +25,22 @@ if (!fs.existsSync(indexHtmlPath)) {
   errors.push(`Missing ${indexHtmlPath}`);
 } else {
   const html = fs.readFileSync(indexHtmlPath, "utf8");
-  for (const ref of ["/t3m/quota-ui.css", "/t3m/quota-runtime.js", "/t3m/stardust-enhancer.js"]) {
+  for (const ref of ["/t3m/quota-ui.css", "/t3m/quota-runtime.js", "/t3m/t3m-enhancer.js"]) {
     if (!html.includes(ref)) {
       errors.push(`dist/client/index.html missing reference: ${ref}`);
     }
   }
 }
 
-for (const name of ["quota-ui.css", "quota-runtime.js", "stardust-enhancer.js"]) {
+for (const name of ["quota-ui.css", "quota-runtime.js", "t3m-enhancer.js"]) {
   const full = path.join(t3mStaticDir, name);
   if (!fs.existsSync(full)) {
     errors.push(`Missing dist static asset: client/t3m/${name}`);
     continue;
+  }
+  const source = path.join(repoRoot, "apps/web/public/t3m", name);
+  if (!fs.readFileSync(full).equals(fs.readFileSync(source))) {
+    errors.push("Built static asset differs from source: " + name);
   }
   if (name.endsWith(".js")) {
     try {
@@ -61,12 +65,17 @@ if (fs.existsSync(quotaRuntimePath)) {
   }
 }
 
-const enhancerPath = path.join(t3mStaticDir, "stardust-enhancer.js");
+const enhancerPath = path.join(t3mStaticDir, "t3m-enhancer.js");
 if (fs.existsSync(enhancerPath)) {
   const enh = fs.readFileSync(enhancerPath, "utf8");
-  for (const required of ["t3m:thread-favorites:v1", "t3m:reveal-rail-project", "t3-fav-dialog"]) {
+  for (const required of [
+    "t3m-enhancer-v410-style",
+    "t3m:thread-favorites:v1",
+    "t3m:reveal-rail-project",
+    "t3-fav-dialog",
+  ]) {
     if (!enh.includes(required)) {
-      errors.push(`client/t3m/stardust-enhancer.js missing marker: ${required}`);
+      errors.push(`client/t3m/t3m-enhancer.js missing marker: ${required}`);
     }
   }
   for (const forbidden of [
@@ -77,7 +86,7 @@ if (fs.existsSync(enhancerPath)) {
     "slot:cat",
   ]) {
     if (enh.includes(forbidden)) {
-      errors.push(`client/t3m/stardust-enhancer.js still contains removed token: ${forbidden}`);
+      errors.push(`client/t3m/t3m-enhancer.js still contains removed token: ${forbidden}`);
     }
   }
 }
@@ -96,7 +105,10 @@ const requiredBundleMarkers = [
   { id: "usage-cny-format", pattern: /currency:\s*["'`]CNY["'`]/ },
   { id: "usage-burn-forecast", marker: "t3-burn-row" },
   { id: "usage-split-grid", marker: "t3-quota-col-1" },
-  { id: "session-stats-bar", marker: "data-stardust-session-stats" },
+  { id: "session-stats-bar", marker: "data-t3m-session-stats" },
+  { id: "pending-draft", marker: "data-t3m-pending-draft" },
+  { id: "media-link-card", marker: "data-t3m-media-link-card" },
+  { id: "export-trigger", marker: "data-t3m-export-trigger" },
   { id: "session-stats-v2", marker: "session-stats-v2" },
   { id: "export-delegated-subthreads", marker: "subthread-box" },
   { id: "t3m-brand", marker: "T3M版" },
@@ -122,7 +134,9 @@ if (!fs.existsSync(assetsDir)) {
 
 for (const item of requiredBundleMarkers) {
   if (!found.has(item.id)) {
-    errors.push(`Missing built feature marker [${item.id}]: "${"pattern" in item ? item.pattern : item.marker}" across ${scannedChunks} dist chunks`);
+    errors.push(
+      `Missing built feature marker [${item.id}]: "${"pattern" in item ? item.pattern : item.marker}" across ${scannedChunks} dist chunks`,
+    );
   }
 }
 

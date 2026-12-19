@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import enhancerSrc from "../../../public/t3m/stardust-enhancer.js?raw";
+import enhancerSrc from "../../../public/t3m/t3m-enhancer.js?raw";
 
 function loadEnhancerProjectMatchers() {
   const startIdx = enhancerSrc.indexOf("function matchScopeKeyWorkspacePath(");
   const endMarker = "// ==================== Completed-Session Recorder ====================";
   const endIdx = enhancerSrc.indexOf(endMarker, startIdx);
   if (startIdx < 0 || endIdx < 0) {
-    throw new Error("Could not locate project matcher functions in stardust-enhancer.js");
+    throw new Error("Could not locate project matcher functions in t3m-enhancer.js");
   }
   const snippet = enhancerSrc.slice(startIdx, endIdx);
   const factory = new Function(

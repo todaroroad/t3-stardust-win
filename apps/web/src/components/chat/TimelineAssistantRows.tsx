@@ -27,7 +27,7 @@ import {
   isAssistantResponseCollapsed,
   setAssistantResponseCollapsed,
   useThreadResponseCollapseState,
-} from "../sidebar/stardustCategories";
+} from "../../t3m/sidebar/t3mSidebarUiState";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";

@@ -246,24 +246,24 @@ export function useInlineMediaPreviewEnabled(): boolean {
 }
 
 // -------------------- Assistant Response Collapse / Expand Store --------------------
-export interface StardustThreadCollapseState {
+export interface T3mThreadCollapseState {
   readonly collapsedBeforeMs: number;
   readonly overrides: Readonly<Record<string, boolean>>;
 }
 
 const RESPONSE_COLLAPSE_SESSION_KEY = "t3m:response-collapse:v1";
 const MAX_COLLAPSE_THREADS = 80;
-const EMPTY_THREAD_COLLAPSE_STATE: StardustThreadCollapseState = {
+const EMPTY_THREAD_COLLAPSE_STATE: T3mThreadCollapseState = {
   collapsedBeforeMs: 0,
   overrides: {},
 };
 
-let responseCollapseMap: Map<string, StardustThreadCollapseState> | null = null;
+let responseCollapseMap: Map<string, T3mThreadCollapseState> | null = null;
 const responseCollapseListeners = new Set<() => void>();
 
-function ensureResponseCollapseMap(): Map<string, StardustThreadCollapseState> {
+function ensureResponseCollapseMap(): Map<string, T3mThreadCollapseState> {
   if (responseCollapseMap !== null) return responseCollapseMap;
-  const map = new Map<string, StardustThreadCollapseState>();
+  const map = new Map<string, T3mThreadCollapseState>();
   try {
     const raw =
       typeof window !== "undefined"
@@ -309,7 +309,7 @@ function persistAndNotifyResponseCollapse() {
   }
   try {
     if (typeof window !== "undefined") {
-      const obj: Record<string, StardustThreadCollapseState> = {};
+      const obj: Record<string, T3mThreadCollapseState> = {};
       for (const [k, v] of map.entries()) obj[k] = v;
       window.sessionStorage.setItem(RESPONSE_COLLAPSE_SESSION_KEY, JSON.stringify(obj));
     }
@@ -328,14 +328,14 @@ function subscribeResponseCollapse(listener: () => void) {
 
 export function readThreadResponseCollapseState(
   threadKey: string | null | undefined,
-): StardustThreadCollapseState {
+): T3mThreadCollapseState {
   if (!threadKey) return EMPTY_THREAD_COLLAPSE_STATE;
   return ensureResponseCollapseMap().get(threadKey) ?? EMPTY_THREAD_COLLAPSE_STATE;
 }
 
 export function useThreadResponseCollapseState(
   threadKey: string | null | undefined,
-): StardustThreadCollapseState {
+): T3mThreadCollapseState {
   return useSyncExternalStore(
     subscribeResponseCollapse,
     () => readThreadResponseCollapseState(threadKey),
@@ -344,7 +344,7 @@ export function useThreadResponseCollapseState(
 }
 
 export function isAssistantResponseCollapsed(
-  state: StardustThreadCollapseState,
+  state: T3mThreadCollapseState,
   messageId: string,
   createdAtIso: string,
   isStreaming: boolean,

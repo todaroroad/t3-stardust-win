@@ -1,4 +1,4 @@
-name: Sync Official T3 & Release T3M版 (Windows & Linux)
+name: Sync Official T3 & Release T3M (Windows & Linux)
 
 on:
   schedule:
@@ -35,7 +35,7 @@ on:
         type: string
 
 concurrency:
-  group: stardust-windows-release
+  group: t3m-release
   cancel-in-progress: false
 
 permissions:
@@ -45,7 +45,7 @@ permissions:
 
 jobs:
   prepare_and_build_bundle:
-    name: Merge Official T3, Build Bundle & Package Linux x64
+    name: Merge Official T3, Build T3M Bundle & Package Linux x64
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
@@ -209,7 +209,7 @@ jobs:
                 git checkout --theirs pnpm-lock.yaml
                 git add pnpm-lock.yaml
               fi
-              for keep_ours in .github/workflows stardust-win t3m apps/web/src/t3m apps/web/public/t3m README.md; do
+              for keep_ours in .github/workflows t3m apps/web/src/t3m apps/web/public/t3m README.md; do
                 if git diff --name-only --diff-filter=U | grep -q "^${keep_ours}"; then
                   git checkout --ours -- "$keep_ours" || true
                   git add -- "$keep_ours" || true
@@ -237,9 +237,9 @@ jobs:
               git checkout -B "$CONFLICT_BRANCH" "$HEAD_SHA"
               git push -f origin "$CONFLICT_BRANCH" || true
 
-              ISSUE_TITLE="⚠️ T3M版自动同步提示：官方 ${TARGET_TAG} 存在代码交集冲突需适配"
+              ISSUE_TITLE="⚠️ T3M 自动同步提示：官方 ${TARGET_TAG} 存在代码交集冲突需适配"
               EXISTING_ISSUE="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$ISSUE_TITLE in:title" --json number --jq '.[0].number // empty' 2>/dev/null || true)"
-              BODY="$(printf '检测到 T3 官方发布新正式版 **`%s`**（`%s`），自动三方合并时以下交集文件存在冲突，**主分支 `main` 未受任何影响**：\n\n```\n%s\n```\n\n您可以在 T3 中直接对 AI 说：\n> 帮我把 `todaroroad/t3-stardust-win` 合并适配官方 `%s` 的冲突并打包发布' "$TARGET_TAG" "${TARGET_SHA:0:10}" "$REMAINING_CONFLICTS" "$TARGET_TAG")"
+              BODY="$(printf '检测到 T3 官方发布新正式版 **`%s`**（`%s`），自动三方合并时以下交集文件存在冲突，**主分支 `main` 未受任何影响**：\n\n```\n%s\n```\n\n您可以在 T3M 中直接对 AI 说：\n> 帮我把 T3M 仓库 `%s` 合并适配官方 `%s` 的冲突并打包发布' "$TARGET_TAG" "${TARGET_SHA:0:10}" "$REMAINING_CONFLICTS" "$GITHUB_REPOSITORY" "$TARGET_TAG")"
               if [[ -z "${EXISTING_ISSUE}" ]]; then
                 gh issue create --repo "$GITHUB_REPOSITORY" --title "$ISSUE_TITLE" --body "$BODY" || echo "Warning: could not create GitHub issue."
               fi
@@ -289,7 +289,7 @@ jobs:
           echo "release_version=${RELEASE_VERSION}" >> "$GITHUB_OUTPUT"
           echo "reuse_mode=${REUSE_MODE}" >> "$GITHUB_OUTPUT"
 
-      - name: Verify T3M版 seams & hard invariants
+      - name: Verify T3M seams & hard invariants
         if: steps.sync.outputs.should_build == 'true'
         run: node t3m/guards/seam-guard.mjs
 
@@ -346,7 +346,7 @@ jobs:
         if: steps.sync.outputs.should_build == 'true' && steps.sync.outputs.build_linux == 'true' && steps.linux_resource_monitor_cache.outputs.cache-hit != 'true'
         run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
 
-      - name: Align package versions, Build JS bundle, Inject Stardust Suite & Package Linux x64 Archive
+      - name: Align package versions, Build JS bundle, Verify T3M & Package Linux x64 Archive
         id: build_verify
         if: steps.sync.outputs.should_build == 'true'
         continue-on-error: true
@@ -363,6 +363,7 @@ jobs:
           }
           echo "=== Running T3M regression unit tests ==="
           node --test t3m/scripts/resolve-release-version.test.mjs
+          (cd packages/shared && vp test run src/cliRelease.test.ts)
           (cd packages/client-runtime && vp test run src/state/olderSettledThreads.test.ts)
           (cd apps/desktop && vp test run src/window/T3mContextMenuSearch.test.ts)
           (cd apps/web && vp test run \
@@ -376,7 +377,7 @@ jobs:
             src/components/desktopUpdate.logic.test.ts)
           vp run build:desktop
           node t3m/scripts/upgrade-upstream.mjs --verify
-          node stardust-win/verify-overlay-safety.mjs
+          node t3m/guards/verify-safety.mjs
           if grep -rn "xiaoxin666\|api/stardust" apps/server/dist apps/desktop/dist-electron; then
             echo "ERROR: Unexpected third-party endpoint found in compiled bundle!"
             exit 1
@@ -400,23 +401,23 @@ jobs:
 
             WORK_LINUX="$(mktemp -d)"
             tar -xzf "release-linux/t3-${RELEASE_VERSION}-linux-x64.tar.gz" -C "$WORK_LINUX"
-            mv "$WORK_LINUX/t3-${RELEASE_VERSION}-linux-x64" "$WORK_LINUX/T3-Stardust-${RELEASE_VERSION}-linux-x64"
-            ln -sf t3 "$WORK_LINUX/T3-Stardust-${RELEASE_VERSION}-linux-x64/t3m"
-            printf '%s\n' "${RELEASE_VERSION}" > "$WORK_LINUX/T3-Stardust-${RELEASE_VERSION}-linux-x64/.install-complete"
+            mv "$WORK_LINUX/t3-${RELEASE_VERSION}-linux-x64" "$WORK_LINUX/T3M-${RELEASE_VERSION}-linux-x64"
+            ln -sf t3 "$WORK_LINUX/T3M-${RELEASE_VERSION}-linux-x64/t3m"
+            printf '%s\n' "${RELEASE_VERSION}" > "$WORK_LINUX/T3M-${RELEASE_VERSION}-linux-x64/.install-complete"
 
-            SMOKE_OUT="$("$WORK_LINUX/T3-Stardust-${RELEASE_VERSION}-linux-x64/t3m" --version)"
+            SMOKE_OUT="$("$WORK_LINUX/T3M-${RELEASE_VERSION}-linux-x64/t3m" --version)"
             echo "Linux standalone SEA smoke-test: ${SMOKE_OUT}"
             if [[ "${SMOKE_OUT}" != *"${RELEASE_VERSION}"* ]]; then
               echo "ERROR: Unexpected Linux SEA version output: ${SMOKE_OUT}"
               exit 1
             fi
-            grep -q "/t3m/stardust-enhancer.js" "$WORK_LINUX/T3-Stardust-${RELEASE_VERSION}-linux-x64/client/index.html"
-            test -f "$WORK_LINUX/T3-Stardust-${RELEASE_VERSION}-linux-x64/client/t3m/quota-runtime.js"
-            test -f "$WORK_LINUX/T3-Stardust-${RELEASE_VERSION}-linux-x64/client/t3m/stardust-enhancer.js"
+            grep -q "/t3m/t3m-enhancer.js" "$WORK_LINUX/T3M-${RELEASE_VERSION}-linux-x64/client/index.html"
+            test -f "$WORK_LINUX/T3M-${RELEASE_VERSION}-linux-x64/client/t3m/quota-runtime.js"
+            test -f "$WORK_LINUX/T3M-${RELEASE_VERSION}-linux-x64/client/t3m/t3m-enhancer.js"
 
             mkdir -p release-linux-publish
-            tar --hard-dereference -czf "release-linux-publish/T3-Stardust-${RELEASE_VERSION}-linux-x64.tar.gz" \
-              -C "$WORK_LINUX" "T3-Stardust-${RELEASE_VERSION}-linux-x64"
+            tar --hard-dereference -czf "release-linux-publish/T3M-${RELEASE_VERSION}-linux-x64.tar.gz" \
+              -C "$WORK_LINUX" "T3M-${RELEASE_VERSION}-linux-x64"
             rm -rf "$WORK_LINUX" release-linux apps/server/dist/resource-monitor
             ls -lh release-linux-publish/
           fi
@@ -432,11 +433,11 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${NEEDS_MERGE}" == "true" ]]; then
-            ISSUE_TITLE="⚠️ T3星辰版自动同步提示：官方 ${TARGET_TAG} 合并后编译需适配"
+            ISSUE_TITLE="⚠️ T3M 自动同步提示：官方 ${TARGET_TAG} 合并后编译需适配"
             EXISTING_ISSUE="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$ISSUE_TITLE in:title" --json number --jq '.[0].number // empty' 2>/dev/null || true)"
             if [[ -z "${EXISTING_ISSUE}" ]]; then
               gh issue create --repo "$GITHUB_REPOSITORY" --title "$ISSUE_TITLE" \
-                --body "官方 **\`${TARGET_TAG}\`** Git 合并无文本冲突，但 TypeScript / Vite 编译校验未通过（可能上游调整了组件 Props 或协议字段）。**主分支 \`main\` 未被修改**，请查看本次 Actions 日志或在 T3 中让 AI 协助适配。" || echo "Warning: could not create GitHub issue."
+                --body "官方 **\`${TARGET_TAG}\`** Git 合并无文本冲突，但 TypeScript / Vite 编译校验未通过（可能上游调整了组件 Props 或协议字段）。**主分支 \`main\` 未被修改**，请查看本次 Actions 日志或在 T3M 中让 AI 协助适配。" || echo "Warning: could not create GitHub issue."
             fi
           fi
           exit 1
@@ -470,7 +471,7 @@ jobs:
             if [[ -n "$(git diff --cached --name-only)" ]]; then
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              git commit --no-verify -m "chore(sync): merge official pingdotgg/t3code ${TARGET_TAG} for T3M版 v${RELEASE_VERSION} [skip ci]"
+              git commit --no-verify -m "chore(sync): merge official pingdotgg/t3code ${TARGET_TAG} for T3M v${RELEASE_VERSION} [skip ci]"
               git push origin HEAD:main
             fi
           fi
@@ -539,7 +540,7 @@ jobs:
             }
 
             let changeBody = "";
-            const notesPath = "stardust-win/RELEASE_NOTES.md";
+            const notesPath = "t3m/RELEASE_NOTES.md";
             if (fs.existsSync(notesPath)) {
               const md = fs.readFileSync(notesPath, "utf8");
               const escVer = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -593,8 +594,8 @@ jobs:
               "",
               "---",
               `### 发行包说明（基于 T3 官方正式版 \`pingdotgg/t3code@${officialTag}\`${officialSha ? ` / \`${officialSha}\`` : ""}）`,
-              `- **Windows 桌面安装包**：\`T3-Stardust-${ver}-x64.exe\`（支持应用内 \`latest.yml\` 自动检查与热更新）`,
-              `- **Linux 服务端/CLI 独立发行包**：\`T3-Stardust-${ver}-linux-x64.tar.gz\`（内置 Node SEA 单二进制 \`t3m\`/\`t3\`、完整增强版网页端、Linux 原生依赖与 \`libatomic.so.1\`，免环境解压即跑，适配 Debian / Ubuntu / GCP / AWS 等云服务器，支持 \`t3m-update\` 一键升级）`,
+              `- **Windows 桌面安装包**：\`T3M-${ver}-x64.exe\`（进程名 \`T3M.exe\`，支持应用内 \`latest.yml\` 自动检查与热更新）`,
+              `- **Linux 服务端/CLI 独立发行包**：\`T3M-${ver}-linux-x64.tar.gz\`（内置 Node SEA 单二进制 \`t3m\`/\`t3\`、完整增强版网页端、Linux 原生依赖与 \`libatomic.so.1\`，免环境解压即跑，适配 Debian / Ubuntu / GCP / AWS 等云服务器，支持 \`t3m-update\` 一键升级）`,
               ""
             ].join("\n");
 
@@ -627,12 +628,12 @@ jobs:
         if: steps.sync.outputs.should_build == 'true' && steps.build_verify.outcome == 'success' && steps.sync.outputs.build_linux == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: "T3-Stardust-${{ steps.sync.outputs.release_version }}-Linux-x64"
+          name: "T3M-${{ steps.sync.outputs.release_version }}-Linux-x64"
           path: release-linux-publish/*
           if-no-files-found: error
 
   package_windows:
-    name: Package Windows x64 Installer & Update Feed
+    name: Package T3M Windows x64 Installer & Update Feed
     needs: [prepare_and_build_bundle]
     if: needs.prepare_and_build_bundle.outputs.should_build == 'true' && needs.prepare_and_build_bundle.outputs.build_windows == 'true'
     runs-on: windows-2025
@@ -741,7 +742,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path release-win-publish | Out-Null
 
-          $exeName = "T3-Stardust-${env:RELEASE_VERSION}-x64.exe"
+          $exeName = "T3M-${env:RELEASE_VERSION}-x64.exe"
           $requiredFiles = @(
             "release\$exeName",
             "release\$exeName.blockmap",
@@ -761,12 +762,12 @@ jobs:
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: "T3-Stardust-${{ needs.prepare_and_build_bundle.outputs.release_version }}-Windows-x64"
+          name: "T3M-${{ needs.prepare_and_build_bundle.outputs.release_version }}-Windows-x64"
           path: release-win-publish/*
           if-no-files-found: error
 
   publish_release:
-    name: Publish GitHub Release (Windows + Linux)
+    name: Publish T3M GitHub Release (Windows + Linux)
     needs: [prepare_and_build_bundle, package_windows]
     if: >-
       always() &&
@@ -780,14 +781,14 @@ jobs:
         if: needs.prepare_and_build_bundle.outputs.build_windows == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: "T3-Stardust-${{ needs.prepare_and_build_bundle.outputs.release_version }}-Windows-x64"
+          name: "T3M-${{ needs.prepare_and_build_bundle.outputs.release_version }}-Windows-x64"
           path: release-publish
 
       - name: Download Linux Release Artifacts
         if: needs.prepare_and_build_bundle.outputs.build_linux == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: "T3-Stardust-${{ needs.prepare_and_build_bundle.outputs.release_version }}-Linux-x64"
+          name: "T3M-${{ needs.prepare_and_build_bundle.outputs.release_version }}-Linux-x64"
           path: release-publish
 
       - name: Download Generated Release Notes
@@ -857,7 +858,7 @@ jobs:
             cat SHA256SUMS.txt
           )
 
-          title="T3M版 v${RELEASE_VERSION} for Windows & Linux (x64) [纯净官方 ${OFFICIAL_TAG} 增强版]"
+          title="T3M v${RELEASE_VERSION} for Windows & Linux (x64) [纯净官方 ${OFFICIAL_TAG} 增强版]"
           notes_file="release-notes-in/RELEASE_NOTES_BODY.md"
 
           if [[ "${RELEASE_EXISTS}" != "true" ]]; then

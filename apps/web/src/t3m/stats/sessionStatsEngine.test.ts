@@ -6,7 +6,7 @@ import {
   buildExportedHtml,
   buildExportedMarkdown,
   type ExportedRound,
-} from "../../components/chat/StardustThreadExport";
+} from "../export/T3mThreadExport";
 import {
   estimateTurnReferenceCost,
   formatSessionMoney,
@@ -279,7 +279,7 @@ describe("computeSessionStats", () => {
   });
 });
 
-describe("StardustThreadExport delegated subthread rendering", () => {
+describe("T3mThreadExport delegated subthread rendering", () => {
   it("renders default-collapsed <details> subthread cards in both HTML and Markdown", () => {
     const sampleRounds: ReadonlyArray<ExportedRound> = [
       {

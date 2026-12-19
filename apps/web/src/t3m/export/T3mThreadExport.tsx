@@ -49,10 +49,10 @@ import {
   environmentThreadStateAtom,
   threadEnvironment,
 } from "../../state/threads";
-import { Dialog, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { toastManager } from "../ui/toast";
+import { Dialog, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "../../components/ui/dialog";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../../components/ui/popover";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { toastManager } from "../../components/ui/toast";
 
 export const THREAD_EXPORT_ENABLED_KEY = "t3m:thread-export-enabled:v1";
 const THREAD_EXPORT_PREFS_KEY = "t3m:thread-export-prefs:v1";
@@ -2120,7 +2120,7 @@ function buildDirectoryIndexHtml(
           ?.userText?.trim()
           .replace(/\s+/g, " ")
           .slice(0, 90) || "无提问摘要";
-      return `<a class="card" href="./${encodeURI(d.fileName)}" data-q="${escapeHtml((d.title + " " + d.projectName + " " + firstUser).toLowerCase())}">
+      return `<a class="card" href="../../components/chat/${encodeURI(d.fileName)}" data-q="${escapeHtml((d.title + " " + d.projectName + " " + firstUser).toLowerCase())}">
         <div class="card-top">
           <span class="idx">#${String(idx + 1).padStart(2, "0")}</span>
           <span class="title">${escapeHtml(d.title)}</span>
@@ -3139,7 +3139,7 @@ function ProjectBatchExportPanel({
 }
 
 // -------------------- 1. Topbar Export Popover Button --------------------
-export const StardustTopbarExportButton = memo(function StardustTopbarExportButton({
+export const T3mTopbarExportButton = memo(function T3mTopbarExportButton({
   threadRef,
   threadTitle,
   isServerThread,
@@ -3162,7 +3162,7 @@ export const StardustTopbarExportButton = memo(function StardustTopbarExportButt
       <SharedTooltipTrigger
         render={
           <PopoverTrigger
-            data-stardust-export-trigger="true"
+            data-t3m-export-trigger="true"
             className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/60 bg-muted/35 px-2 text-[11px] font-medium text-muted-foreground transition-colors duration-150 select-none [-webkit-app-region:no-drag] hover:bg-muted/65 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden active:scale-[0.97]"
           />
         }
@@ -3191,7 +3191,7 @@ export const StardustTopbarExportButton = memo(function StardustTopbarExportButt
   );
 });
 
-export const StardustBottomExportIconButton = memo(function StardustBottomExportIconButton({
+export const T3mBottomExportIconButton = memo(function T3mBottomExportIconButton({
   threadRef,
   threadTitle,
   isServerThread,
@@ -3214,7 +3214,7 @@ export const StardustBottomExportIconButton = memo(function StardustBottomExport
       <SharedTooltipTrigger
         render={
           <PopoverTrigger
-            data-stardust-export-trigger="true"
+            data-t3m-export-trigger="true"
             aria-label="下载或导出当前会话"
             onPointerDown={(event) => event.preventDefault()}
             className={cn(
@@ -3253,7 +3253,7 @@ export const StardustBottomExportIconButton = memo(function StardustBottomExport
 });
 
 // -------------------- 2. Global Modal Host for Custom & Batch Project Export --------------------
-export const StardustThreadExportDialogHost = memo(function StardustThreadExportDialogHost() {
+export const T3mThreadExportDialogHost = memo(function T3mThreadExportDialogHost() {
   const state = useExportDialogState();
 
   if (!state.open) return null;

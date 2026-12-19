@@ -17,15 +17,9 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
 
-const OFFICIAL_SIDEBAR_FILES = [
-  "apps/web/src/components/Sidebar.tsx",
-  "apps/web/src/components/Sidebar.logic.ts",
-  "apps/web/src/components/Sidebar.drag.ts",
-  "apps/web/src/components/sidebar/SidebarChrome.tsx",
-  "apps/web/src/components/sidebar/SidebarDraftBlock.tsx",
-  "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
-  "apps/web/src/components/sidebar/SidebarListMarkers.tsx",
-];
+const { protectedFiles: OFFICIAL_SIDEBAR_FILES } = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, "t3m/guards/official-baseline.json"), "utf8"),
+);
 
 function run(cmd, args, cwd = repoRoot) {
   return execFileSync(cmd, args, { cwd, stdio: "inherit" });
