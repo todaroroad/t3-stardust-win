@@ -10,11 +10,13 @@ import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.
 import { useClosedViewStore } from "../closedViewStore";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
 import { useThreadTerminalActions } from "../components/terminal/useThreadTerminalActions";
-import { m } from "../i18n/messages";
+import { useMessages } from "gt-react";
+
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
 import { readLocalApi } from "../localApi";
-import { setActivePreviewTab, useThreadPreviewState } from "../previewStateStore";
+import { readThreadPreviewState, setActivePreviewTab } from "../previewStateStore";
 import {
   selectActiveRightPanelSurface,
   selectThreadRightPanelState,
@@ -37,14 +39,15 @@ export function useRightPanelSurfaceClose(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly terminalLabelsById: ReadonlyMap<string, string>;
 }) {
+  const m = useMessages();
   const { threadRef, terminalLabelsById } = input;
+  const view = useOwnerWindow();
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
   const deleteThread = useAtomCommand(threadEnvironment.delete, "side chat delete");
   const canOperatePreview = useEnvironmentScope(
     threadRef?.environmentId ?? null,
     AuthPreviewOperateScope,
   );
-  const previewState = useThreadPreviewState(threadRef);
   const terminalActions = useThreadTerminalActions(threadRef);
   const storeCloseTerminal = useTerminalUiStateStore((state) => state.closeTerminal);
   const surfaces = useRightPanelStore(
@@ -56,7 +59,7 @@ export function useRightPanelSurfaceClose(input: {
     if (canOperatePreview && surface.kind === "preview" && surface.resourceId) {
       void closePreviewSession({
         closePreview,
-        snapshot: previewState.sessions[surface.resourceId] ?? null,
+        snapshot: readThreadPreviewState(ref).sessions[surface.resourceId] ?? null,
         tabId: surface.resourceId,
         threadRef: ref,
       });
@@ -94,7 +97,12 @@ export function useRightPanelSurfaceClose(input: {
     toClose: readonly RightPanelSurface[],
     closeSurfaces: () => void,
   ) => {
-    const message = agentControlledBrowserCloseConfirmation(toClose, previewState.desktopByTabId);
+    if (!threadRef) return;
+    const message = agentControlledBrowserCloseConfirmation(
+      toClose,
+      readThreadPreviewState(threadRef).desktopByTabId,
+      m,
+    );
     if (!message) {
       closeSurfaces();
       return;
@@ -108,23 +116,21 @@ export function useRightPanelSurfaceClose(input: {
       () => undefined,
     );
   };
-  // Close all requested surfaces in a single atomic store commit so multi-tab / close-all
-  // actions never trigger N sequential localStorage writes and layout re-render cascades.
   const finishClose = (toClose: readonly RightPanelSurface[]) => {
-    if (!threadRef || toClose.length === 0) return;
+    if (!threadRef) return;
     const store = useRightPanelStore.getState();
     const { activeSurfaceId, surfaces } = selectThreadRightPanelState(store.byThreadKey, threadRef);
     const openIds = new Set(surfaces.map((surface) => surface.id));
     const closingSurfaces = toClose.filter((surface) => openIds.has(surface.id));
     if (closingSurfaces.length === 0) return;
-    // The active tab's session closes last so reopening restores it first.
-    const releaseOrder = closingSurfaces.toSorted(
-      (left, right) => Number(left.id === activeSurfaceId) - Number(right.id === activeSurfaceId),
-    );
     // Close the tabs before releasing sessions, which can prune the tabs during reconciliation.
     store.closeSurfaces(
       threadRef,
-      releaseOrder.map((surface) => surface.id),
+      closingSurfaces.map((surface) => surface.id),
+    );
+    // The active tab's session closes last so reopening restores it first.
+    const releaseOrder = closingSurfaces.toSorted(
+      (left, right) => Number(left.id === activeSurfaceId) - Number(right.id === activeSurfaceId),
     );
     for (const surface of releaseOrder) {
       releaseSurfaceResources(threadRef, surface);
@@ -153,7 +159,7 @@ export function useRightPanelSurfaceClose(input: {
         finishClose(toClose);
         return;
       }
-      void confirmTerminalClose([first, ...rest]).then((confirmed) => {
+      void confirmTerminalClose([first, ...rest], view).then((confirmed) => {
         if (confirmed) finishClose(toClose);
       });
     });
@@ -175,7 +181,7 @@ export function useRightPanelSurfaceClose(input: {
     const otherLabels = surface.terminalIds
       .filter((terminalId) => terminalId !== surface.activeTerminalId)
       .map(labelFor);
-    void confirmTerminalClose([labelFor(surface.activeTerminalId), ...otherLabels]).then(
+    void confirmTerminalClose([labelFor(surface.activeTerminalId), ...otherLabels], view).then(
       (confirmed) => {
         if (confirmed) finishClose([surface]);
       },

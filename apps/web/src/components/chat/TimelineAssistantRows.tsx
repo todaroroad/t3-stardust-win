@@ -8,12 +8,21 @@ import {
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
-import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
+import {
+  agentDelegateWorktrees,
+  agentWorkingDirectories,
+} from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { ChevronDownIcon, ChevronUpIcon, GitForkIcon, ReplyIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  GitForkIcon,
+  LayoutGridIcon,
+  ReplyIcon,
+} from "lucide-react";
 import {
   isAssistantResponseCollapsed,
   setAssistantResponseCollapsed,
@@ -31,7 +40,7 @@ import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
-import { readThreadTurnItems } from "../../state/entities";
+import { readEnvironmentThreadsWithFamily, readThreadTurnItems } from "../../state/entities";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
@@ -49,7 +58,11 @@ function summarizeCollapsedAssistantText(text: string): {
     .replace(/[`*_~]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  const preview = cleaned ? (cleaned.length > 96 ? `${cleaned.slice(0, 96)}…` : cleaned) : "已折叠回答内容";
+  const preview = cleaned
+    ? cleaned.length > 96
+      ? `${cleaned.slice(0, 96)}…`
+      : cleaned
+    : "已折叠回答内容";
   const charCount = text.trim().length;
   return {
     preview,
@@ -134,7 +147,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           <div className="my-0.5 flex min-w-0 items-center gap-2 rounded-lg border border-border/65 bg-muted/30 px-2.5 py-1.5 text-xs select-none transition-colors duration-150 hover:border-border hover:bg-muted/50">
             <button
               type="button"
-              onClick={() => setAssistantResponseCollapsed(collapseThreadKey, row.message.id, false)}
+              onClick={() =>
+                setAssistantResponseCollapsed(collapseThreadKey, row.message.id, false)
+              }
               title="展开完整回答内容"
               className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 text-[11px] font-medium text-foreground/90 transition-colors duration-150 hover:bg-primary/18 active:scale-[0.98]"
             >
@@ -143,7 +158,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             </button>
             <button
               type="button"
-              onClick={() => setAssistantResponseCollapsed(collapseThreadKey, row.message.id, false)}
+              onClick={() =>
+                setAssistantResponseCollapsed(collapseThreadKey, row.message.id, false)
+              }
               title="点击展开完整回答"
               className="min-w-0 flex-1 cursor-pointer truncate text-left text-xs text-muted-foreground hover:text-foreground"
             >
@@ -177,11 +194,26 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 renderInsights
                 previewMarkdownFences
                 cwd={ctx.markdownCwd}
-                agentDirectories={() =>
-                  ctx.threadRef && row.projectedItem
-                    ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
-                    : []
-                }
+                agentDirectories={() => {
+                  const { threadRef, markdownCwd } = ctx;
+                  const reply = row.projectedItem;
+                  if (!threadRef || !reply || !markdownCwd) return [];
+                  const items = readThreadTurnItems(threadRef);
+                  const visited = agentWorkingDirectories(items, reply, markdownCwd);
+                  return [
+                    () => visited,
+                    async () =>
+                      agentDelegateWorktrees(
+                        items,
+                        reply,
+                        [markdownCwd, ...visited],
+                        await readEnvironmentThreadsWithFamily(
+                          threadRef.environmentId,
+                          reply.sourceThreadId,
+                        ),
+                      ),
+                  ];
+                }}
                 threadRef={ctx.threadRef ?? undefined}
                 isStreaming={Boolean(row.message.streaming)}
                 streamingId={row.message.id}
@@ -191,6 +223,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 onUseArtifactTemplate={ctx.onUseArtifactTemplate}
                 onRunShellCommand={ctx.onRunShellCommand}
                 onImageExpand={ctx.onImageExpand}
+                mediaSizes={row.message.mediaSizes}
               />
             </AssistantCitationSource>
           </div>
@@ -210,7 +243,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             </button>
           </div>
         ) : null}
-        {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
+        {!row.showAssistantMeta &&
+        !row.assistantMetaBelow &&
+        row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />
           </div>
@@ -226,6 +261,26 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         ) : null}
       </div>
     </>
+  );
+}
+
+/** A phone Home Screen widget an agent saved; only the mobile app can place it. */
+export function HomeWidgetTimelineRow() {
+  return (
+    <div className="mx-1 flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 text-sm">
+      <LayoutGridIcon className="size-4 shrink-0 text-muted-foreground" />
+      <div className="min-w-0">
+        <p className="font-medium">
+          <T>Home Screen widget</T>
+        </p>
+        <p className="text-muted-foreground text-xs">
+          <T>
+            Home Screen widgets aren't supported on this platform. The next version of the T3 Code
+            phone app can add this widget.
+          </T>
+        </p>
+      </div>
+    </div>
   );
 }
 

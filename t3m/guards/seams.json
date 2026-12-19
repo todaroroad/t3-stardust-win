@@ -110,7 +110,13 @@
         "resolveSidebarSettledShelfCounts",
         "t3m:reveal-rail-project",
         "jumpFromFavoriteToAllProjects",
-        "T3mFavoriteFolderHeader"
+        "T3mFavoriteFolderHeader",
+        "buildSidebarThreadMenuItems",
+        "canMoveThreadWorkspace",
+        "useSidebarOutlines",
+        "useQuietThreadShells",
+        "SidebarProjectScopeMenu",
+        "onChangeEnvironmentFilter"
       ],
       "mustNotInclude": [
         "StardustAllProjectsRecentSection",
@@ -195,7 +201,7 @@
       "id": "P1.usage.limits-pooled",
       "priority": "P1",
       "file": "apps/web/src/components/usage/UsageLimitsPooled.tsx",
-      "mustInclude": ["t3-quota-col-1", "t3-burn-row", "splitAccount"]
+      "mustInclude": ["t3-quota-col-1", "t3-burn-row", "splitAccount", "data-broadcast-private"]
     },
     {
       "id": "P1.usage.claude-custom-api",

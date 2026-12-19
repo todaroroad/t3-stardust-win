@@ -56,7 +56,13 @@
         "packages/shared/src/cliRelease.ts",
         "packages/ssh/src/tunnel.ts",
         "scripts/build-desktop-artifact.ts",
-        "assets/prod/"
+        "assets/prod/",
+        "apps/web/package.json",
+        "apps/server/package.json",
+        "packages/contracts/package.json",
+        "packages/shared/package.json",
+        "packages/shared/src/markdownLinks.ts",
+        "packages/client-runtime/package.json"
       ]
     },
     {
@@ -112,10 +118,6 @@
         "apps/web/src/components/ThreadRouteView.tsx",
         "apps/web/src/components/ThreadNotificationCoordinator.tsx",
         "apps/web/src/components/chat/ChatHeader.tsx",
-        "apps/web/src/components/chat/ChatCanvas.tsx",
-        "apps/web/src/components/chat/canvasStore.ts",
-        "apps/web/src/components/chat/chatCanvasLayout.ts",
-        "apps/web/src/components/chat/chatCanvasLayout.test.ts",
         "apps/web/src/components/chat/ChatMarkdownMedia.tsx",
         "apps/web/src/components/chat/MarkdownCarouselBlock.tsx",
         "apps/web/src/t3m/stats/",
@@ -139,8 +141,6 @@
         "apps/web/src/components/workflows/StardustWorkflowQuickHub.tsx",
         "apps/web/src/components/workflows/WorkflowsPage.tsx",
         "apps/web/src/routes/_chat.workflows.tsx",
-        "apps/web/src/rightPanelStore.ts",
-        "apps/web/src/hooks/useRightPanelSurfaceClose.ts",
         "apps/server/src/http.ts",
         "apps/server/src/provider/AntigravityProvider.ts",
         "apps/server/src/provider/AntigravityProvider.test.ts",

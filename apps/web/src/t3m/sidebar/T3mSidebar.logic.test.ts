@@ -599,6 +599,8 @@ describe("Working shelf (beta)", () => {
         section: "active",
         pinnedOrder: [],
         activeOrder: ["a1", "a2", "p1"],
+        rows: ["a1", "a2", "p1"],
+        group: null,
       });
       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
     });
@@ -806,7 +808,12 @@ describe("shouldCreateNewThreadInCurrentProject", () => {
     expect(shouldCreateNewThreadInCurrentProject(false, 0, 2)).toBe(false);
     expect(shouldCreateNewThreadInCurrentProject(false, 1, 3)).toBe(true);
     expect(shouldCreateNewThreadInCurrentProject(false, 0, 0)).toBe(true);
-    expect(shouldCreateNewThreadInCurrentProject(true, 2, 2)).toBe(true);
+  });
+
+  it("keeps automatic new threads within the environment filter", () => {
+    expect(shouldCreateNewThreadInCurrentProject(true, 2, 2)).toBe(false);
+    expect(shouldCreateNewThreadInCurrentProject(true, 1, 1)).toBe(false);
+    expect(shouldCreateNewThreadInCurrentProject(true, 0, 0)).toBe(false);
   });
 });
 

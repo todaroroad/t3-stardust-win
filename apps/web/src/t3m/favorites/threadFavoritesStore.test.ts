@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
+  buildSidebarThreadMenuItems,
   buildThreadActionMenuItems,
   threadActionRequiresOperate,
   type ThreadActionMenuState,
@@ -62,7 +63,6 @@ function installMemoryLocalStorage() {
 const sampleMenuState: ThreadActionMenuState = {
   canOperate: false,
   branch: null,
-  projectFilter: null,
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,
@@ -255,6 +255,16 @@ describe("threadFavoritesStore", () => {
       ...sampleMenuState,
       favoriteThreadRef: ref,
     });
+    const sidebarItems = buildSidebarThreadMenuItems({
+      ...sampleMenuState,
+      favoriteThreadRef: ref,
+      canMoveWorkspace: true,
+      confirmsDelete: true,
+    });
+    const sidebarFavorite = sidebarItems.find((item) => item.id === "favorite");
+    expect(sidebarFavorite?.children?.[0]?.checked).toBe(true);
+    expect(sidebarFavorite?.disabled).not.toBe(true);
+    expect(sidebarItems.find((item) => item.id === "move-workspace")?.disabled).toBe(true);
     const favItem = fullItems.find((item) => item.id === "favorite");
     expect(favItem).toBeDefined();
     expect(favItem?.disabled).not.toBe(true);

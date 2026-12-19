@@ -52,6 +52,7 @@ function deriveTargetFilesFromLayers() {
 const TARGET_FILES = deriveTargetFilesFromLayers();
 
 const KNOWN_GLOBALS = new Set([
+  "__T3CODE_BUILD_CONNECT_CONFIG__",
   // JS & Web / Node runtime globals
   "undefined",
   "NaN",
@@ -343,7 +344,8 @@ export async function runSafetyAudit() {
     const viteReact = viteReactMod.default ?? viteReactMod;
     const plugins = viteReact({ compiler: { reportDiagnostics: true } });
     const rcPlugin = plugins.flat().find((p) => p && p.name === "vite:react-compiler");
-    if (rcPlugin) {
+    if (!rcPlugin) throw new Error("Missing vite:react-compiler plugin");
+    {
       if (rcPlugin.configResolved) {
         rcPlugin.configResolved({
           isProduction: true,
@@ -378,12 +380,15 @@ export async function runSafetyAudit() {
             `[REACT COMPILER BAILOUT] ${criticalRel}: ${rcDiags.join("; ")}`,
           );
         }
-        if (
-          criticalRel.endsWith("ChatView.tsx") &&
-          !/function ChatView\([^{]*\{\s*const \$ = _c\(/.test(res?.code ?? "")
-        ) {
+        const component = criticalRel.endsWith("TimelineOverlays.tsx")
+          ? "ScrollToEndButton"
+          : path.basename(criticalRel, ".tsx");
+        const memoCache = new RegExp(
+          String.raw`function ${component}\([^)]*\)\s*\{\s*const \$ = _c\(`,
+        );
+        if (!memoCache.test(res?.code ?? "")) {
           errors.push(
-            `[REACT COMPILER MISSING MEMO CACHE] ${criticalRel}: ChatView lost _c(...) memoization!`,
+            `[REACT COMPILER MISSING MEMO CACHE] ${criticalRel}: ${component} lost _c(...) memoization!`,
           );
         }
       }

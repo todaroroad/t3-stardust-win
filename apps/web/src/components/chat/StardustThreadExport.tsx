@@ -39,7 +39,7 @@ import {
   readProject,
   readThreadShell,
   useProjects,
-  useThreadShells,
+  useVisibleThreadShells,
 } from "../../state/entities";
 import { environmentProjects } from "../../state/projects";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -49,13 +49,7 @@ import {
   environmentThreadStateAtom,
   threadEnvironment,
 } from "../../state/threads";
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
@@ -423,7 +417,8 @@ async function resolveAttachmentDataOrUrl(
   attachment: ChatAttachment,
   asBase64: boolean,
 ): Promise<{ readonly name: string; readonly isImage: boolean; readonly src: string | null }> {
-  const name = "name" in attachment && typeof attachment.name === "string" ? attachment.name : "附件";
+  const name =
+    "name" in attachment && typeof attachment.name === "string" ? attachment.name : "附件";
   const mimeType =
     "mimeType" in attachment && typeof attachment.mimeType === "string"
       ? attachment.mimeType
@@ -510,7 +505,10 @@ export interface ExportedRound {
   readonly modelName: string | null;
   readonly userText: string | null;
   readonly userAttachments: ReadonlyArray<ExportedAttachmentView>;
-  readonly reasoningBlocks: ReadonlyArray<{ readonly text: string; readonly durationSec: number | null }>;
+  readonly reasoningBlocks: ReadonlyArray<{
+    readonly text: string;
+    readonly durationSec: number | null;
+  }>;
   readonly toolSteps: ReadonlyArray<string>;
   readonly subthreads: ReadonlyArray<ExportedSubthread>;
   readonly assistantBlocks: ReadonlyArray<{
@@ -2070,7 +2068,7 @@ async function buildThreadDocumentData(
   const shell = readThreadShell(ref);
   const project = readProject(scopeProjectRef(ref.environmentId, projection.thread.projectId));
   const title = (shell?.title || projection.thread.title || "未命名会话").trim();
-  const projectName = project?.isScratch ? "未归类" : (project?.title?.trim() || "未归类");
+  const projectName = project?.isScratch ? "未归类" : project?.title?.trim() || "未归类";
   const exportedAt = formatLocalDateTime(Date.now());
   const updatedMs = instantToMs(shell?.updatedAt ?? projection.thread.updatedAt);
   const updatedAtLabel = formatLocalDateTime(updatedMs) || exportedAt;
@@ -2117,8 +2115,11 @@ function buildDirectoryIndexHtml(
   const rowsHtml = docs
     .map((d, idx) => {
       const firstUser =
-        d.rounds.find((r) => r.userText?.trim())?.userText?.trim().replace(/\s+/g, " ").slice(0, 90) ||
-        "无提问摘要";
+        d.rounds
+          .find((r) => r.userText?.trim())
+          ?.userText?.trim()
+          .replace(/\s+/g, " ")
+          .slice(0, 90) || "无提问摘要";
       return `<a class="card" href="./${encodeURI(d.fileName)}" data-q="${escapeHtml((d.title + " " + d.projectName + " " + firstUser).toLowerCase())}">
         <div class="card-top">
           <span class="idx">#${String(idx + 1).padStart(2, "0")}</span>
@@ -2366,9 +2367,7 @@ export async function exportThreadsBundle(input: {
             ...r,
             index: roundCursor++,
             userText:
-              r.index === 1
-                ? `【会话：${d.title}】\n\n${r.userText ?? ""}`.trim()
-                : r.userText,
+              r.index === 1 ? `【会话：${d.title}】\n\n${r.userText ?? ""}`.trim() : r.userText,
           });
         }
       }
@@ -2510,7 +2509,7 @@ function readActiveRouteThreadInfo(): {
     return {
       threadRef: ref,
       title: shell.title?.trim() || "未命名会话",
-      projectName: proj?.isScratch ? "未归类" : (proj?.title?.trim() || "未归类"),
+      projectName: proj?.isScratch ? "未归类" : proj?.title?.trim() || "未归类",
     };
   } catch {
     return null;
@@ -2717,9 +2716,7 @@ function ExportOptionsForm({
             </span>
             <span className="text-[10px] font-medium text-primary">推荐</span>
           </span>
-          <span className="text-[10.5px] text-muted-foreground">
-            离线阅读 · 带轮次目录与深浅色
-          </span>
+          <span className="text-[10.5px] text-muted-foreground">离线阅读 · 带轮次目录与深浅色</span>
         </button>
 
         <button
@@ -2866,7 +2863,7 @@ function ProjectBatchExportPanel({
   readonly onDone: () => void;
 }) {
   const projects = useProjects();
-  const allShells = useThreadShells();
+  const allShells = useVisibleThreadShells();
 
   const logicalGroups = useMemo(() => {
     const byTitle = new Map<
@@ -2875,7 +2872,7 @@ function ProjectBatchExportPanel({
     >();
     for (const p of projects) {
       if (p.archivedAt !== null) continue;
-      const label = p.isScratch ? "未归类" : (p.title.trim() || "未归类");
+      const label = p.isScratch ? "未归类" : p.title.trim() || "未归类";
       let entry = byTitle.get(label);
       if (!entry) {
         entry = { label, keys: new Set<string>(), refs: [] };
@@ -2906,7 +2903,7 @@ function ProjectBatchExportPanel({
   const projectNameByKey = useMemo(() => {
     const map = new Map<string, string>();
     for (const p of projects) {
-      map.set(`${p.environmentId}:${p.id}`, p.isScratch ? "未归类" : (p.title.trim() || "未归类"));
+      map.set(`${p.environmentId}:${p.id}`, p.isScratch ? "未归类" : p.title.trim() || "未归类");
     }
     return map;
   }, [projects]);
@@ -3006,7 +3003,9 @@ function ProjectBatchExportPanel({
           onChange={(e) => handleScopeChange(e.target.value)}
           className="h-8 max-w-[210px] cursor-pointer rounded-lg border border-border/70 bg-muted/40 px-2.5 text-xs font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
         >
-          <option value="__all__">全部项目 ({allShells.filter(isTopLevelUserThread).length})</option>
+          <option value="__all__">
+            全部项目 ({allShells.filter(isTopLevelUserThread).length})
+          </option>
           {logicalGroups.map((g) => (
             <option key={g.label} value={g.label}>
               项目：{g.label}
@@ -3093,7 +3092,9 @@ function ProjectBatchExportPanel({
                 onClick={() => toggleOne(key)}
                 className={cn(
                   "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-100",
-                  checked ? "bg-primary/10 text-foreground" : "text-foreground/80 hover:bg-muted/50",
+                  checked
+                    ? "bg-primary/10 text-foreground"
+                    : "text-foreground/80 hover:bg-muted/50",
                 )}
               >
                 <span

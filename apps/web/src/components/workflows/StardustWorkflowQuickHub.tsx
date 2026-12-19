@@ -60,7 +60,7 @@ import { cn } from "../../lib/utils";
 import { useOptionalSidebar } from "../ui/sidebar";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
+import { useProjects, useServerConfigs, useVisibleThreadShells } from "../../state/entities";
 import { useConnectedEnvironmentIds, useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -330,10 +330,7 @@ function useMountedThreadProjections(
 ): ReadonlyMap<string, OrchestrationV2ThreadProjection> {
   const [version, setVersion] = useState(0);
   const refsKey = useMemo(
-    () =>
-      enabled
-        ? refs.map((r) => `${r.environmentId}:${r.threadId}`).join("|")
-        : "",
+    () => (enabled ? refs.map((r) => `${r.environmentId}:${r.threadId}`).join("|") : ""),
     [enabled, refs],
   );
 
@@ -402,9 +399,7 @@ function buildBoundThreadExecutionRecords(
 
   if (projection) {
     const validRuns = projection.runs.filter((r) => r.status !== "rolled_back");
-    const runById = new Map<string, OrchestrationV2Run>(
-      validRuns.map((r) => [String(r.id), r]),
-    );
+    const runById = new Map<string, OrchestrationV2Run>(validRuns.map((r) => [String(r.id), r]));
     const runByUserMsgId = new Map<string, OrchestrationV2Run>(
       validRuns.map((r) => [String(r.userMessageId), r]),
     );
@@ -580,9 +575,7 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
     if (task.threadId !== null) {
       return [scopeThreadRef(environmentId, task.threadId)];
     }
-    return spawnedThreads
-      .slice(0, maxResults)
-      .map((t) => scopeThreadRef(environmentId, t.id));
+    return spawnedThreads.slice(0, maxResults).map((t) => scopeThreadRef(environmentId, t.id));
   }, [environmentId, expanded, maxResults, spawnedThreads, task.threadId]);
 
   const projectionsByKey = useMountedThreadProjections(refsToMount, expanded);
@@ -667,14 +660,7 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
     }
 
     return { visibleRecords: [], totalResultCount: task.runCount };
-  }, [
-    boundShell,
-    environmentId,
-    maxResults,
-    projectionsByKey,
-    spawnedThreads,
-    task,
-  ]);
+  }, [boundShell, environmentId, maxResults, projectionsByKey, spawnedThreads, task]);
 
   const scheduleText = scheduleLabel(
     task.schedule,
@@ -741,15 +727,15 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
     visibleRecords.some((r) => r.status === "running") ||
     Boolean(
       boundShell &&
-        (boundShell.latestRun?.status === "running" ||
-          boundShell.latestRun?.status === "starting" ||
-          boundShell.runtime?.activeRunId != null),
+      (boundShell.latestRun?.status === "running" ||
+        boundShell.latestRun?.status === "starting" ||
+        boundShell.runtime?.activeRunId != null),
     ) ||
     Boolean(
       spawnedThreads[0] &&
-        (spawnedThreads[0].latestRun?.status === "running" ||
-          spawnedThreads[0].latestRun?.status === "starting" ||
-          spawnedThreads[0].runtime?.activeRunId != null),
+      (spawnedThreads[0].latestRun?.status === "running" ||
+        spawnedThreads[0].latestRun?.status === "starting" ||
+        spawnedThreads[0].runtime?.activeRunId != null),
     );
 
   const statusBadge = isTaskCurrentlyRunning ? (
@@ -817,10 +803,7 @@ const ScheduledTaskAccordionCard = memo(function ScheduledTaskAccordionCard({
           </div>
         </div>
 
-        <div
-          className="flex shrink-0 items-center gap-1.5"
-          onClick={(e) => e.stopPropagation()}
-        >
+        <div className="flex shrink-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
           {statusBadge}
 
           <SharedTooltipTrigger
@@ -1019,7 +1002,7 @@ function useStardustWorkflowHubData() {
   const serverConfigs = useServerConfigs();
   const projects = useProjects();
   const projectGroups = useSidebarProjectGroups();
-  const allThreads = useThreadShells();
+  const allThreads = useVisibleThreadShells();
 
   const workflowEnabledIds = useMemo(
     () => connectedIds.filter((id) => serverConfigs.get(id)?.settings.workflowsEnabled === true),
@@ -1269,7 +1252,7 @@ export const StardustWorkflowQuickHubHost = memo(function StardustWorkflowQuickH
     };
     const onResize = () => {
       const curWidth = window.innerWidth;
-      const crossedMobileBreakpoint = (lastWidth < 768) !== (curWidth < 768);
+      const crossedMobileBreakpoint = lastWidth < 768 !== curWidth < 768;
       const widthChanged = Math.abs(curWidth - lastWidth) >= 2;
       if (crossedMobileBreakpoint) {
         lastWidth = curWidth;
@@ -1851,9 +1834,7 @@ export const StardustScheduledTasksFullView = memo(function StardustScheduledTas
       const fallbackVal = it.projectKey ?? `${it.environmentId}:${it.task.projectId}`;
       if (seen.has(fallbackVal)) continue;
       seen.add(fallbackVal);
-      const count = scheduledTaskItems.filter((x) =>
-        matchesProjectFilter(x, fallbackVal),
-      ).length;
+      const count = scheduledTaskItems.filter((x) => matchesProjectFilter(x, fallbackVal)).length;
       opts.push({ value: fallbackVal, label: it.projectName, count });
     }
     return opts;
