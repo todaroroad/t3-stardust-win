@@ -2,6 +2,10 @@
 
 > **发版规范**：每次向 `main` 推送改动触发发版前，请在下方 `## 待发布`（或对应 `## vX.Y.Z`）小节写明本次中文更新要点；GitHub Actions 发版时会自动提取该说明写入 GitHub Release 页面（若为夜间自动同步官方上游，则自动汇总合并版本与提交记录）。
 
+## v1.17.1
+
+- **新增 macOS Apple Silicon (arm64) 三端联合自动化打包与发布**：GitHub Actions 流水线接入原生 `macos-26` 构建节点，与 Windows x64、Linux x64 并行产出 `T3M-1.17.1-arm64.dmg`、`T3M-1.17.1-arm64.zip` 及 `latest-mac.yml` 并汇总进同一份 Release 与 `SHA256SUMS.txt`；支持通过 `platform_scope` 按需单独重打 `macos-only` / `windows-only` / `linux-only`。
+
 ## v1.17.0
 
 - 合并官方 `pingdotgg/t3code@v0.1.17`，保留官方持久化、通信契约和侧栏基线。

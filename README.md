@@ -1,4 +1,4 @@
-# T3M for Windows & Linux
+# T3M for Windows, macOS & Linux
 
 **T3M** 基于 [pingdotgg/t3code](https://github.com/pingdotgg/t3code) 官方正式版构建，桌面端与 Web 端共用以下增强功能。
 
@@ -14,6 +14,6 @@
    - 耗时行（`工作了 xx` / `已工作 xx`）模型名与入/出/缓存/思考 Token 胶囊 + 三芒星渐变思考图标与单步思考徽章
    - 底部居中会话轮次/上下文胶囊（流式布局自动避让，零遮挡对话内容）、音频预览黑胶唱机台、划词右键「用默认浏览器搜索」与会话导出「包含委派子对话内容」
 4. **安装与更新**
-   - 从 [T3M Releases](https://github.com/todaroroad/t3-stardust-win/releases) 下载。Windows 安装包为 `T3M-<ver>-x64.exe`，Linux 服务端与 CLI 独立包为 `T3M-<ver>-linux-x64.tar.gz`，解压后运行 `t3m`。
+   - 从 [T3M Releases](https://github.com/todaroroad/t3-stardust-win/releases) 下载：Windows 安装包为 `T3M-<ver>-x64.exe`，macOS Apple Silicon 安装包为 `T3M-<ver>-arm64.dmg` / `.zip`（ad-hoc 签名，首次拖入「应用程序」后若遇 Gatekeeper 拦截，终端运行一次 `xattr -cr /Applications/T3M版.app` 放行），Linux 服务端与 CLI 独立包为 `T3M-<ver>-linux-x64.tar.gz`（解压后运行 `t3m`）。
    - 自 v1.17.0 起，Windows 可执行文件为 `T3M.exe`，应用 ID 为 `com.todaroroad.t3m`。首次切换请退出旧版后安装，重新固定快捷方式，并更新依赖旧进程名的工具。
    - 继续使用 `%APPDATA%\t3code-v2` 和 `t3code://app`，保留已有本地偏好键及官方 SQLite 表结构。避免两个版本同时写入相同的数据目录。
