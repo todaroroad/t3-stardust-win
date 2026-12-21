@@ -172,7 +172,7 @@
         "T3mWorkflowQuickHubHost",
         "resolveSidebarSettledShelfCounts",
         "t3m:reveal-rail-project",
-        "jumpFromFavoriteToAllProjects",
+        "jumpToProject",
         "T3mFavoriteFolderHeader",
         "buildSidebarThreadMenuItems",
         "canMoveThreadWorkspace",

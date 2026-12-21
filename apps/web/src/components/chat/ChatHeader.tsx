@@ -15,7 +15,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useLocale, Var } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
@@ -99,6 +99,7 @@ export const ChatHeader = memo(function ChatHeader({
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const isZh = useLocale().startsWith("zh");
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
@@ -279,6 +280,25 @@ export const ChatHeader = memo(function ChatHeader({
       closeRename();
     }
   };
+  const canJumpToProject = activeProject !== null && !activeProject.isScratch;
+  const projectJumpLabel = isZh
+    ? `定位到项目「${activeProjectName ?? ""}」`
+    : `Jump to project ${activeProjectName ?? ""}`;
+  const handleProjectBreadcrumbClick = () => {
+    if (canJumpToProject) {
+      const bridge = (
+        window as unknown as {
+          __t3mProjectRailBridge?: {
+            jumpToProject?: (environmentId: string, projectId: string) => boolean;
+          };
+        }
+      ).__t3mProjectRailBridge;
+      if (bridge?.jumpToProject?.(activeProject.environmentId, activeProject.id)) {
+        return;
+      }
+    }
+    onNewThreadInProject?.();
+  };
   const projectLabel = activeProject ? (
     <>
       <ProjectFavicon
@@ -330,17 +350,25 @@ export const ChatHeader = memo(function ChatHeader({
                   render={
                     <button
                       type="button"
-                      aria-label={gt`New thread in ${{ project: activeProjectName }}`}
-                      onClick={onNewThreadInProject}
+                      aria-label={
+                        canJumpToProject
+                          ? projectJumpLabel
+                          : gt`New thread in ${{ project: activeProjectName }}`
+                      }
+                      onClick={handleProjectBreadcrumbClick}
                       className="[-webkit-app-region:no-drag] inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     />
                   }
                   label={
-                    <>
-                      <T>
-                        New thread in <Var>{activeProjectName}</Var>
-                      </T>
-                    </>
+                    canJumpToProject ? (
+                      projectJumpLabel
+                    ) : (
+                      <>
+                        <T>
+                          New thread in <Var>{activeProjectName}</Var>
+                        </T>
+                      </>
+                    )
                   }
                 >
                   {projectLabel}

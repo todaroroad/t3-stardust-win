@@ -326,7 +326,12 @@ import { copyThreadReference } from "../../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../../shortcuts/dispatcher";
 import { Button } from "../../components/ui/button";
-import { SidebarGroup, SidebarMenuButton, useSidebarMobile } from "../../components/ui/sidebar";
+import {
+  SidebarGroup,
+  SidebarMenuButton,
+  useOptionalSidebar,
+  useSidebarMobile,
+} from "../../components/ui/sidebar";
 import { textDirection } from "../../textDirection";
 import {
   joinableGroups,
@@ -1325,6 +1330,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } = useSidebarLookups(excludedEnvironmentIds);
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
+  const sidebar = useOptionalSidebar();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const composerRef = useComposerHandleContext();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -1539,6 +1545,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settings: projectGroupingSettings,
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   });
+  const favoriteFolders = useThreadFavoriteFolders();
+  const activeFavoriteFolderId = useActiveFavoriteFolderId();
+  const activeFavoriteFolder =
+    activeFavoriteFolderId !== null
+      ? (favoriteFolders.find((folder) => folder.id === activeFavoriteFolderId) ?? null)
+      : null;
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
@@ -1585,7 +1597,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeKey: routeRevealKey,
     routeKeyInPlace,
     isSearching: !showThreadList,
-    scopedProjectKeys: chosenScopeProjectKeys,
+    scopedProjectKeys: activeFavoriteFolder !== null ? null : chosenScopeProjectKeys,
     delegatedUnderParent,
     // An unsent draft's key names no thread, so it never scans the list.
     findThread: (key) =>
@@ -1846,12 +1858,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return keys;
     }),
   );
-  const favoriteFolders = useThreadFavoriteFolders();
-  const activeFavoriteFolderId = useActiveFavoriteFolderId();
-  const activeFavoriteFolder =
-    activeFavoriteFolderId !== null
-      ? (favoriteFolders.find((folder) => folder.id === activeFavoriteFolderId) ?? null)
-      : null;
   const isAllProjectsSidebarMode =
     activeFavoriteFolder === null && projectScopeKeys.length === 0 && !isSearchingThreads;
   const isPendingEditsCollapsed = usePendingEditsCollapsed();
@@ -2598,14 +2604,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     completeSidebarRouteReveal(routeReveal);
     scheduleLocateThreadInAllProjects(listedKey);
   };
-  const jumpFromFavoriteToAllProjects = jumpToThreadInAllProjects;
-
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
   const handleThreadActivate = (threadRef: ScopedThreadRef, rowSlotId?: string) => {
-    if (rowSlotId?.startsWith("slot:fav:")) {
-      jumpFromFavoriteToAllProjects(threadRef);
-      return;
-    }
     void navigateToThread(threadRef, { fromSidebarCard: true, rowSlotId });
   };
   const handleThreadActivateStable = useStableCallback(handleThreadActivate);
@@ -2615,10 +2615,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     rowSlotId?: string,
   ) => {
     if (isSidebarNestedLinkClick(event.target)) return;
-    if (rowSlotId?.startsWith("slot:fav:")) {
-      jumpFromFavoriteToAllProjects(threadRef);
-      return;
-    }
     const isMac = isMacPlatform(navigator.platform);
     const isModClick = isMac ? event.metaKey : event.ctrlKey;
     const threadKey = scopedThreadKey(threadRef);
@@ -3045,6 +3041,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             shiftKey?: boolean,
             options?: { readonly revealInRail?: boolean },
           ) => boolean;
+          jumpToProject: (environmentId: string, projectId: string) => boolean;
           openProjectManager: () => void;
           getLocalVisitedMap: () => Readonly<Record<string, string>>;
           markThreadVisited: (scopedKey: string, visitedAt?: string) => void;
@@ -3134,6 +3131,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           revealProjectInRail(targetValue);
         }
         leaveNonChatRouteIfNeeded();
+        return true;
+      },
+      jumpToProject: (environmentId, projectId) => {
+        const envId = environmentId as EnvironmentId;
+        const projId = projectId as ProjectId;
+        const group = projectGroupByMemberKey.get(`${envId}:${projId}`);
+        if (!group) return false;
+        handleJumpToProjectIcon(envId, projId);
+        if (isMobile) {
+          setOpenMobile(true);
+        } else {
+          sidebar?.setOpen(true);
+        }
         return true;
       },
       openProjectManager: () => {
@@ -5374,8 +5384,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     });
                                     return;
                                   }
-                                  jumpFromFavoriteToAllProjects(
+                                  void navigateToThread(
                                     scopeThreadRef(entryEnvId, entry.threadId as ThreadId),
+                                    { fromSidebarCard: true },
                                   );
                                 }}
                                 onRemove={() =>
