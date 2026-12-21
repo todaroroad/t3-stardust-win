@@ -185,7 +185,6 @@ import {
   use,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -2892,14 +2891,17 @@ export default function ChatView(props: ChatViewProps) {
     const mainSurface = composerOverlayElement?.querySelector<HTMLElement>(
       '[data-chat-composer-main-surface="true"]',
     );
-    const button =
+    const quickBar =
+      composerOverlayElement?.parentElement?.querySelector<HTMLElement>(
+        "[data-chat-bottom-quick-bar] > div",
+      ) ??
       composerOverlayElement?.parentElement?.querySelector<HTMLElement>("[data-scroll-to-end]");
     const clearance =
-      composerOverlayElement && mainSurface && button
+      composerOverlayElement && mainSurface && quickBar
         ? resolveScrollToEndClearance({
             overlayHeight: nextHeight,
             mainSurfaceTop: mainSurface.getBoundingClientRect().top,
-            button: button.getBoundingClientRect(),
+            button: quickBar.getBoundingClientRect(),
             attachments: Array.from(
               composerOverlayElement.querySelectorAll<HTMLElement>(
                 '[data-composer-banner-surface="attached"]',
@@ -2935,10 +2937,10 @@ export default function ChatView(props: ChatViewProps) {
     };
 
     updateHeight();
-    // The hero overlay fills the pane, so the composer's own growth only shows on its stack.
-    const stack = isDraftHeroState
-      ? composerOverlayElement.querySelector<HTMLElement>('[data-chat-composer-stack="true"]')
-      : null;
+    // Observe both the overlay and its inner stack so attached banners (e.g. usage limit) always re-measure.
+    const stack = composerOverlayElement.querySelector<HTMLElement>(
+      '[data-chat-composer-stack="true"]',
+    );
     return observeResize(
       stack ? [composerOverlayElement, stack] : composerOverlayElement,
       updateHeight,
@@ -3965,13 +3967,13 @@ export default function ChatView(props: ChatViewProps) {
         message.inputIntent === "queued_turn" &&
         !serverProjection?.messages.some((committed) => committed.id === message.id),
     );
-  const headerAssistantMessages = useMemo(() => {
+  const headerAssistantMessages = (() => {
     const seen = new Set<string>();
     const out: Array<{ readonly id: string; readonly createdAt: string }> = [];
     if (isServerThread) {
       for (const row of serverVisibleTurnItems) {
         const item = row.item;
-        if (item.type !== "assistant_message" || item.streaming) continue;
+        if (item.type !== "assistant_message" || (item.streaming && isWorking)) continue;
         const id = item.messageId;
         if (!id || seen.has(id)) continue;
         seen.add(id);
@@ -3985,7 +3987,7 @@ export default function ChatView(props: ChatViewProps) {
       if (
         entry.kind === "message" &&
         entry.message.role === "assistant" &&
-        !entry.message.streaming &&
+        (!entry.message.streaming || !isWorking) &&
         entry.message.text.trim().length > 0 &&
         !seen.has(entry.message.id)
       ) {
@@ -3994,7 +3996,7 @@ export default function ChatView(props: ChatViewProps) {
       }
     }
     return out;
-  }, [isServerThread, serverVisibleTurnItems, timelineEntries]);
+  })();
   const scrollToEndSummary =
     [
       childInputNow?.waitingLabel ?? null,
@@ -4631,7 +4633,7 @@ export default function ChatView(props: ChatViewProps) {
               className={
                 isDraftHeroState
                   ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 has-data-[capsule-open=true]:z-35 sm:pt-2"
+                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 has-data-[capsule-open=true]:z-40 sm:pt-2"
               }
             >
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">

@@ -244,7 +244,11 @@ import {
   markdownDestination,
   markdownImageCopy,
 } from "./chat/ChatMarkdownMedia";
-import { renderMediaFileLink } from "../t3m/chat/T3mMediaFileLinkCard";
+import {
+  renderMediaFileLink,
+  T3mCollapsedMarkdownMediaChip,
+  useInlineMediaPreviewEnabled,
+} from "../t3m/chat/T3mMediaFileLinkCard";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
@@ -2032,6 +2036,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       resolvedTheme,
     } = use(ChatMarkdownRendererContext);
     const insideLink = use(MarkdownLinkContext);
+    const inlineMediaPreviewEnabled = useInlineMediaPreviewEnabled();
     const imageExpand = insideLink ? undefined : expandMedia;
     const contextReference = typeof src === "string" ? parseComposerContextHref(src) : null;
     if (contextReference) {
@@ -2098,6 +2103,17 @@ const CHAT_MARKDOWN_COMPONENTS = {
       if (fileLinkMeta) return fileLinkChip(fileLinkMeta, copyMarkdown, false, srcString);
     }
     const kind = mediaKind ?? "image";
+    if (!inlineMediaPreviewEnabled) {
+      return (
+        <T3mCollapsedMarkdownMediaChip
+          alt={altText}
+          src={srcString}
+          kind={kind}
+          copyMarkdown={copyMarkdown}
+          insideLink={insideLink}
+        />
+      );
+    }
     const directUri = imageSource._tag === "Direct" ? imageSource.uri : null;
     const hostMediaUrl =
       directUri === null

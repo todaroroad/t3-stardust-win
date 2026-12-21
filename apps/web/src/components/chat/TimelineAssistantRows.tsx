@@ -96,7 +96,9 @@ function toggleAssistantCollapseFromBottom(
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
+  const activity = use(TimelineRowActivityCtx);
   const gt = useGT();
+  const isActivelyStreaming = Boolean(row.message.streaming) && activity.isWorking;
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
     row.message.streaming ? ctx.threadRef : null,
@@ -122,7 +124,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       collapseState,
       row.message.id,
       row.message.createdAt,
-      Boolean(row.message.streaming),
+      isActivelyStreaming,
     );
   const collapsedSummary = isCollapsed ? summarizeCollapsedAssistantText(messageText) : null;
 
@@ -228,7 +230,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             </AssistantCitationSource>
           </div>
         )}
-        {!isCollapsed && !row.showAssistantMeta && !row.message.streaming && hasCollapsibleText ? (
+        {!isCollapsed && !row.showAssistantMeta && !isActivelyStreaming && hasCollapsibleText ? (
           <div className="mt-1.5 flex items-center select-none">
             <button
               type="button"

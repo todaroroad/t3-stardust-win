@@ -212,13 +212,19 @@ export function usePendingEditsCollapsed(): boolean {
 const INLINE_MEDIA_PREVIEW_STORAGE_KEY = "t3m:inline-media-preview:v1";
 let cachedInlineMediaPreviewRaw: string | null | undefined;
 let cachedInlineMediaPreview = true;
+let inlineMediaPreviewStorageFailed = false;
 
 export function readInlineMediaPreviewEnabled(): boolean {
+  if (inlineMediaPreviewStorageFailed) {
+    return cachedInlineMediaPreview;
+  }
   let raw: string | null = null;
   try {
-    raw = window.localStorage.getItem(INLINE_MEDIA_PREVIEW_STORAGE_KEY);
+    if (typeof window !== "undefined") {
+      raw = window.localStorage.getItem(INLINE_MEDIA_PREVIEW_STORAGE_KEY);
+    }
   } catch {
-    // ignore
+    return cachedInlineMediaPreview;
   }
   if (raw !== cachedInlineMediaPreviewRaw) {
     cachedInlineMediaPreviewRaw = raw;
@@ -228,12 +234,18 @@ export function readInlineMediaPreviewEnabled(): boolean {
 }
 
 export function setInlineMediaPreviewEnabled(enabled: boolean) {
+  const nextRaw = enabled ? "1" : "0";
+  cachedInlineMediaPreview = enabled;
   try {
-    window.localStorage.setItem(INLINE_MEDIA_PREVIEW_STORAGE_KEY, enabled ? "1" : "0");
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(INLINE_MEDIA_PREVIEW_STORAGE_KEY, nextRaw);
+      cachedInlineMediaPreviewRaw = nextRaw;
+      inlineMediaPreviewStorageFailed = false;
+    }
   } catch {
-    // ignore
+    cachedInlineMediaPreviewRaw = undefined;
+    inlineMediaPreviewStorageFailed = true;
   }
-  cachedInlineMediaPreviewRaw = undefined;
   notifyStoreChange();
 }
 

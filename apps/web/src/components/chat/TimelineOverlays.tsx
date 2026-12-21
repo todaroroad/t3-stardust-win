@@ -117,12 +117,7 @@ function AppleComposeOrbButton({
       )}
     >
       {/* Apple Markup-inspired tactile nib/compose vector icon */}
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        className="size-[19px]"
-        aria-hidden="true"
-      >
+      <svg viewBox="0 0 24 24" fill="none" className="size-[19px]" aria-hidden="true">
         <path
           d="M15.6 4.4a2.12 2.12 0 0 1 3 3L8.5 17.5l-4.2 1.2 1.2-4.2L15.6 4.4Z"
           stroke="currentColor"
@@ -130,12 +125,7 @@ function AppleComposeOrbButton({
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        <path
-          d="M13.8 6.2l3 3"
-          stroke="var(--primary)"
-          strokeWidth="1.85"
-          strokeLinecap="round"
-        />
+        <path d="M13.8 6.2l3 3" stroke="var(--primary)" strokeWidth="1.85" strokeLinecap="round" />
       </svg>
       {hasDraft ? (
         <span
@@ -167,7 +157,7 @@ export function BottomSidebarOnlyBar(props: {
   return (
     <div
       data-chat-bottom-quick-bar="true"
-      className="chat-composer-lane pointer-events-none absolute inset-x-0 z-30 py-1 transition-[bottom] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+      className="chat-composer-lane pointer-events-none absolute inset-x-0 z-35 py-1 transition-[bottom] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
       style={{ bottom: props.bottom }}
     >
       <div className="mx-auto flex w-full max-w-(--chat-content-max-width) items-center justify-start gap-1.5">
@@ -247,7 +237,7 @@ export function ScrollToEndButton(props: {
   return (
     <div
       data-chat-bottom-quick-bar="true"
-      className="chat-composer-lane pointer-events-none absolute inset-x-0 z-30 py-1 transition-[bottom] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+      className="chat-composer-lane pointer-events-none absolute inset-x-0 z-35 py-1 transition-[bottom] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
       style={{ bottom: props.bottom }}
     >
       <div className="mx-auto flex w-full max-w-(--chat-content-max-width) items-center justify-start gap-1.5">

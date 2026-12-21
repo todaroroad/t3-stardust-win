@@ -15,6 +15,9 @@ export interface WindowsForegroundApi {
     | undefined;
   readonly getProcessImagePath: (processId: number) => string;
   readonly isKeyDown: (virtualKey: number) => boolean;
+  readonly getKeyboardState?: () => Buffer | null;
+  readonly setKeyboardState?: (state: Buffer) => boolean;
+  readonly bringWindowToTop?: (windowHandle: bigint) => boolean;
   readonly attachThreadInput: (
     sourceThreadId: number,
     targetThreadId: number,
@@ -24,6 +27,47 @@ export interface WindowsForegroundApi {
 }
 
 const WINDOWS_SHELL_HOSTED_WINDOW_CLASSES = new Set(["ApplicationFrameWindow"]);
+const WIN32_MODIFIER_VIRTUAL_KEYS = [
+  0x10, // VK_SHIFT
+  0xa0, // VK_LSHIFT
+  0xa1, // VK_RSHIFT
+  0x11, // VK_CONTROL
+  0xa2, // VK_LCONTROL
+  0xa3, // VK_RCONTROL
+  0x12, // VK_MENU (Alt)
+  0xa4, // VK_LMENU
+  0xa5, // VK_RMENU
+  0x5b, // VK_LWIN
+  0x5c, // VK_RWIN
+] as const;
+
+export function isPhysicalWin32CtrlDown(api: Pick<WindowsForegroundApi, "isKeyDown">): boolean {
+  return api.isKeyDown(0x11) || api.isKeyDown(0xa2) || api.isKeyDown(0xa3);
+}
+
+/**
+ * Self-heals latched per-thread Win32 modifier bits (`GetKeyState` / `tagQ->afKeyState`)
+ * strictly inside the calling UI thread whenever a modifier reads as pressed in thread state
+ * while the physical hardware key (`GetAsyncKeyState`) is released. Never injects OS input.
+ */
+export function resyncStuckWin32ModifiersWithApi(
+  api: Pick<WindowsForegroundApi, "isKeyDown" | "getKeyboardState" | "setKeyboardState">,
+): number {
+  const state = api.getKeyboardState?.();
+  if (!state || state.byteLength < 256) return 0;
+
+  let cleared = 0;
+  for (const vk of WIN32_MODIFIER_VIRTUAL_KEYS) {
+    if ((state[vk]! & 0x80) !== 0 && !api.isKeyDown(vk)) {
+      state[vk] = state[vk]! & ~0x80;
+      cleared += 1;
+    }
+  }
+  if (cleared > 0) {
+    api.setKeyboardState?.(state);
+  }
+  return cleared;
+}
 
 function nativeWindowHandle(buffer: Buffer): bigint {
   if (buffer.length === 8) return buffer.readBigUInt64LE();
@@ -37,32 +81,19 @@ export function activateWindowsForegroundWithApi(
 ): boolean {
   const targetWindow = nativeWindowHandle(handleBuffer);
   const foregroundWindow = api.getForegroundWindow();
-  if (targetWindow === foregroundWindow) return true;
+  if (targetWindow === foregroundWindow) {
+    resyncStuckWin32ModifiersWithApi(api);
+    return true;
+  }
 
-  const currentThreadId = api.getCurrentThreadId();
-  const foregroundThreadId = foregroundWindow === 0n ? 0 : api.getWindowThreadId(foregroundWindow);
-  // Never merge input queues while a physical modifier (Shift/Ctrl/Alt) is held:
-  // detaching copies `afKeyState` into Electron's main UI thread `tagQ`, leaving
-  // `GetKeyState(VK_CONTROL)` latched down and turning plain mouse wheel scrolls into Ctrl+zoom.
-  const anyModifierPhysicallyHeld =
-    api.isKeyDown(0x10) ||
-    api.isKeyDown(0x11) ||
-    api.isKeyDown(0x12) ||
-    api.isKeyDown(0xa2) ||
-    api.isKeyDown(0xa3);
-  const shouldAttach =
-    !anyModifierPhysicallyHeld &&
-    currentThreadId !== 0 &&
-    foregroundThreadId !== 0 &&
-    currentThreadId !== foregroundThreadId;
-  const attached = shouldAttach && api.attachThreadInput(currentThreadId, foregroundThreadId, true);
-
+  // Never call AttachThreadInput across processes: merging Win32 input queues clones stale
+  // `afKeyState` modifier bits (e.g. `VK_CONTROL`) from the previous foreground thread into
+  // Electron's UI thread `tagQ`, latching Ctrl down until the app process exits.
   try {
+    api.bringWindowToTop?.(targetWindow);
     return api.setForegroundWindow(targetWindow);
   } finally {
-    if (attached) {
-      api.attachThreadInput(currentThreadId, foregroundThreadId, false);
-    }
+    resyncStuckWin32ModifiersWithApi(api);
   }
 }
 
@@ -203,6 +234,33 @@ export function loadWindowsForegroundApi(): Promise<WindowsForegroundApi> {
         }) &
           0x8000) !==
         0,
+      getKeyboardState: () => {
+        const buffer = Buffer.alloc(256);
+        const ok = load({
+          library: user32,
+          funcName: "GetKeyboardState",
+          retType: DataType.Boolean,
+          paramsType: [DataType.U8Array],
+          paramsValue: [buffer],
+        });
+        return ok ? buffer : null;
+      },
+      setKeyboardState: (state) =>
+        load({
+          library: user32,
+          funcName: "SetKeyboardState",
+          retType: DataType.Boolean,
+          paramsType: [DataType.U8Array],
+          paramsValue: [state],
+        }),
+      bringWindowToTop: (windowHandle) =>
+        load({
+          library: user32,
+          funcName: "BringWindowToTop",
+          retType: DataType.Boolean,
+          paramsType: [DataType.BigInt],
+          paramsValue: [windowHandle],
+        }),
       attachThreadInput: (sourceThreadId, targetThreadId, attach) =>
         load({
           library: user32,

@@ -8,13 +8,7 @@ import { cn } from "~/lib/utils";
 import { getT3mRate, isT3mCny, useT3mQuotaUiTick } from "../quota/quotaRuntimeBridge";
 import { SessionThroughputSparkline } from "./SessionThroughputSparkline";
 import { formatSessionMoney } from "./sessionPricing";
-import {
-  formatStatDuration,
-  formatStatTokenCount,
-  selectSessionStats,
-} from "./sessionStatsEngine";
-
-type StatsPanelTab = "stats" | "context";
+import { formatStatDuration, formatStatTokenCount, selectSessionStats } from "./sessionStatsEngine";
 
 function StatRow({
   label,
@@ -74,7 +68,6 @@ export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
   const cnyRate = getT3mRate();
 
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<StatsPanelTab>("stats");
   const [moreExpanded, setMoreExpanded] = useState(false);
   const [modelsExpanded, setModelsExpanded] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -93,9 +86,8 @@ export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
   if (!stats || stats.runCount === 0) return null;
 
   const cw = stats.contextWindow;
-  const hasContextTab =
+  const hasContextSection =
     cw.usedTokens !== null || cw.latestCacheSplit !== null || cw.compactionCount > 0;
-  const effectiveTab: StatsPanelTab = tab === "context" && hasContextTab ? "context" : "stats";
 
   const stepText = stats.hasEstimatedSteps ? `${stats.steps}+` : String(stats.steps);
   const toolCountText = stats.hasEstimatedSteps
@@ -107,8 +99,7 @@ export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
   const cacheHitPillPercent =
     stats.cacheHitRate !== null ? Math.round(stats.cacheHitRate * 100) : null;
 
-  const rateNumber =
-    stats.avgTps !== null && stats.avgTps > 0 ? Math.round(stats.avgTps) : null;
+  const rateNumber = stats.avgTps !== null && stats.avgTps > 0 ? Math.round(stats.avgTps) : null;
 
   // Compact bottom capsule parts
   const pillParts: string[] = [];
@@ -146,8 +137,7 @@ export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
     pillParts.push(isZh ? `缓存 ${cacheHitPillPercent}%` : `cache ${cacheHitPillPercent}%`);
   }
 
-  const ctxPillPercent =
-    !current && cw.usedPercent !== null ? Math.round(cw.usedPercent) : null;
+  const ctxPillPercent = !current && cw.usedPercent !== null ? Math.round(cw.usedPercent) : null;
 
   const dotToneClass = current
     ? current.status === "waiting"
@@ -161,9 +151,7 @@ export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
       ? `${stats.isPartialCost ? "~" : ""}${formatSessionMoney(stats.costUsd, moneyOpts)}`
       : null;
   const savingsText =
-    stats.cacheSavingsUsd >= 0.001
-      ? formatSessionMoney(stats.cacheSavingsUsd, moneyOpts)
-      : null;
+    stats.cacheSavingsUsd >= 0.001 ? formatSessionMoney(stats.cacheSavingsUsd, moneyOpts) : null;
   const costTooltip =
     costText !== null
       ? [
@@ -194,7 +182,7 @@ export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
               `${m.displayName}: ${m.turnCount} ${isZh ? "轮" : "turns"} (${formatStatTokenCount(m.totalTokens)})`,
           ),
         ].join("\n")
-      : stats.actualModel ?? undefined;
+      : (stats.actualModel ?? undefined);
 
   const hasMoreDetails =
     stats.uncachedInputTokens !== null ||
@@ -214,25 +202,15 @@ export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
           data-session-stats-pill="true"
-          onClick={() => {
-            if (!open) setTab("stats");
-          }}
           className="inline-flex h-5 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border/65 bg-card/80 px-2.5 text-[11px] leading-none font-medium text-muted-foreground shadow-xs backdrop-blur-md transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:border-border hover:bg-card hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none active:scale-[0.98]"
         >
           <span className={`size-1.5 shrink-0 rounded-full ${dotToneClass}`} aria-hidden="true" />
           <span className="truncate tabular-nums">{pillParts.join(" · ")}</span>
-          {ctxPillPercent !== null && hasContextTab ? (
+          {ctxPillPercent !== null && hasContextSection ? (
             <span
-              role="button"
-              tabIndex={-1}
               data-session-context-jump="true"
-              onClick={(ev) => {
-                ev.stopPropagation();
-                setTab("context");
-                setOpen(true);
-              }}
               className={cn(
-                "shrink-0 border-l border-border/70 pl-1.5 tabular-nums transition-colors hover:text-foreground",
+                "shrink-0 border-l border-border/70 pl-1.5 tabular-nums transition-colors",
                 cw.usedPercent !== null && cw.usedPercent >= 85
                   ? "text-amber-500 dark:text-amber-400"
                   : "",
@@ -248,63 +226,14 @@ export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
           align="center"
           sideOffset={8}
           data-session-stats-popup="true"
-          className="w-[336px] max-w-[calc(100vw-1.5rem)] rounded-2xl p-0"
+          className="w-[344px] max-w-[calc(100vw-1.5rem)] rounded-2xl p-0"
         >
-          <div className="max-h-[min(76vh,560px)] overflow-y-auto overscroll-contain p-3.5 text-xs">
-            {/* Header + Segmented View Switcher */}
+          <div className="max-h-[min(78vh,640px)] overflow-y-auto overscroll-contain p-3.5 text-xs">
+            {/* Unified Header */}
             <div className="mb-2.5 flex items-center justify-between gap-2">
-              {hasContextTab ? (
-                <div
-                  role="tablist"
-                  aria-label={isZh ? "统计视图切换" : "Stats view tabs"}
-                  className="inline-flex rounded-lg border border-border/60 bg-muted/45 p-0.5"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={effectiveTab === "stats"}
-                    onClick={() => setTab("stats")}
-                    className={cn(
-                      "cursor-pointer rounded-md px-2.5 py-1 text-[11.5px] leading-none font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]",
-                      effectiveTab === "stats"
-                        ? "bg-card text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {isZh ? "会话统计" : "Session stats"}
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={effectiveTab === "context"}
-                    onClick={() => setTab("context")}
-                    className={cn(
-                      "cursor-pointer rounded-md px-2.5 py-1 text-[11.5px] leading-none font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]",
-                      effectiveTab === "context"
-                        ? "bg-card text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {isZh ? "上下文窗口" : "Context window"}
-                  </button>
-                </div>
-              ) : (
-                <PopoverTitle className="text-[13px] font-semibold text-foreground">
-                  {isZh ? "会话统计" : "Session stats"}
-                </PopoverTitle>
-              )}
-
-              {hasContextTab ? (
-                <PopoverTitle className="sr-only">
-                  {effectiveTab === "context"
-                    ? isZh
-                      ? "上下文窗口"
-                      : "Context window"
-                    : isZh
-                      ? "会话统计"
-                      : "Session stats"}
-                </PopoverTitle>
-              ) : null}
+              <PopoverTitle className="text-[13px] font-semibold tracking-[-0.015em] text-foreground">
+                {isZh ? "会话统计" : "Session stats"}
+              </PopoverTitle>
 
               {current ? (
                 <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-sky-500/12 px-2 text-[10.5px] font-medium text-sky-600 tabular-nums dark:text-sky-400">
@@ -321,7 +250,7 @@ export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
               ) : null}
             </div>
 
-            {effectiveTab === "stats" ? (
+            <div className="space-y-2.5">
               <div className="space-y-1.5">
                 {/* Core Rows */}
                 <div className="divide-y divide-border/35">
@@ -521,10 +450,7 @@ export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
                             value={String(stats.errorCount)}
                             tone={stats.errorCount > 0 ? "warning" : "default"}
                           />
-                          <StatRow
-                            label={isZh ? "工具调用" : "Tool calls"}
-                            value={toolCountText}
-                          />
+                          <StatRow label={isZh ? "工具调用" : "Tool calls"} value={toolCountText} />
 
                           {stats.modelBreakdown.length > 1 ? (
                             <div className="border-t border-border/45 pt-1">
@@ -630,191 +556,190 @@ export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
                   </div>
                 ) : null}
               </div>
-            ) : (
-              /* -------------------- Tab 2: Streamlined Real Context Window -------------------- */
-              <div data-testid="t3m-context-window-tab" className="space-y-3">
-                {cw.usedTokens !== null ? (
-                  <div className="space-y-2">
-                    <div className="flex items-baseline justify-between gap-2 tabular-nums">
-                      <span className="text-[13px] font-semibold text-foreground">
-                        {cw.usedPercent !== null
-                          ? isZh
-                            ? `已使用 ${cw.usedPercent.toFixed(1)}%`
-                            : `Used ${cw.usedPercent.toFixed(1)}%`
-                          : isZh
-                            ? "当前上下文占用"
-                            : "Current context"}
-                      </span>
-                      <span className="text-[12px] text-muted-foreground">
+
+              {/* -------------------- Context Window (Unified Below Stats) -------------------- */}
+              {hasContextSection ? (
+                <div
+                  data-testid="t3m-context-window-tab"
+                  className="space-y-2.5 border-t border-border/60 pt-2.5"
+                >
+                  <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                    <span className="text-[12px] font-semibold text-foreground">
+                      {isZh ? "上下文窗口" : "Context window"}
+                    </span>
+                    {cw.usedTokens !== null ? (
+                      <span className="text-[11.5px] text-muted-foreground">
+                        {cw.usedPercent !== null ? `${cw.usedPercent.toFixed(1)}% · ` : ""}
                         {cw.maxTokens !== null
                           ? `${formatStatTokenCount(cw.usedTokens)} / ${formatStatTokenCount(cw.maxTokens)}`
                           : formatStatTokenCount(cw.usedTokens)}
                       </span>
-                    </div>
-
-                    {cw.usedPercent !== null ? (
-                      <div className="relative h-2 w-full overflow-hidden rounded-full bg-muted/75">
-                        <div
-                          className={cn(
-                            "h-full rounded-full transition-[width] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]",
-                            cw.usedPercent >= 95
-                              ? "bg-red-500"
-                              : cw.usedPercent >= 80
-                                ? "bg-amber-500"
-                                : "bg-sky-500",
-                          )}
-                          style={{ width: `${Math.min(100, Math.max(1, cw.usedPercent))}%` }}
-                        />
-                        {cw.autoCompactPercent !== null ? (
-                          <span
-                            title={
-                              isZh
-                                ? `自动压缩阈值 (${cw.autoCompactPercent}%)`
-                                : `Auto-compact threshold (${cw.autoCompactPercent}%)`
-                            }
-                            className="absolute top-0 bottom-0 w-[1.5px] bg-foreground/55"
-                            style={{ left: `${cw.autoCompactPercent}%` }}
-                          />
-                        ) : null}
-                      </div>
                     ) : null}
+                  </div>
 
-                    <div className="space-y-1 pt-0.5 tabular-nums">
-                      <div className="flex items-center gap-2 py-0.5 text-[12px]">
-                        <span className="size-2.5 shrink-0 rounded-[3px] bg-sky-500" aria-hidden />
-                        <span className="min-w-0 flex-1 truncate text-foreground/90">
-                          {isZh ? "已用上下文" : "Used context"}
-                        </span>
-                        <span className="text-muted-foreground">
-                          {formatStatTokenCount(cw.usedTokens)}
-                        </span>
-                        {cw.usedPercent !== null ? (
-                          <span className="w-12 text-right font-medium text-foreground">
-                            {cw.usedPercent.toFixed(1)}%
-                          </span>
-                        ) : null}
-                      </div>
-
-                      {cw.freeTokens !== null && cw.freePercent !== null ? (
-                        <div className="flex items-center gap-2 py-0.5 text-[12px]">
-                          <span
-                            className="size-2.5 shrink-0 rounded-[3px] border border-border bg-muted/50"
-                            aria-hidden
+                  {cw.usedTokens !== null ? (
+                    <div className="space-y-1.5">
+                      {cw.usedPercent !== null ? (
+                        <div className="relative h-2 w-full overflow-hidden rounded-full bg-muted/75">
+                          <div
+                            className={cn(
+                              "h-full rounded-full transition-[width] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]",
+                              cw.usedPercent >= 95
+                                ? "bg-red-500"
+                                : cw.usedPercent >= 80
+                                  ? "bg-amber-500"
+                                  : "bg-sky-500",
+                            )}
+                            style={{ width: `${Math.min(100, Math.max(1, cw.usedPercent))}%` }}
                           />
-                          <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                            {isZh ? "剩余空间" : "Remaining free"}
-                          </span>
-                          <span className="text-muted-foreground">
-                            {formatStatTokenCount(cw.freeTokens)}
-                          </span>
-                          <span className="w-12 text-right font-medium text-foreground">
-                            {cw.freePercent.toFixed(1)}%
-                          </span>
-                        </div>
-                      ) : null}
-
-                      {cw.autoCompactThreshold !== null ? (
-                        <div className="flex items-center gap-2 py-0.5 text-[11.5px]">
-                          <span
-                            className="size-2.5 shrink-0 rounded-[3px] bg-amber-500/70"
-                            aria-hidden
-                          />
-                          <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                            {isZh ? "自动压缩阈值" : "Auto-compact at"}
-                          </span>
-                          <span className="text-muted-foreground">
-                            {formatStatTokenCount(cw.autoCompactThreshold)}
-                          </span>
                           {cw.autoCompactPercent !== null ? (
-                            <span className="w-12 text-right text-muted-foreground">
-                              {cw.autoCompactPercent.toFixed(1)}%
-                            </span>
+                            <span
+                              title={
+                                isZh
+                                  ? `自动压缩阈值 (${cw.autoCompactPercent}%)`
+                                  : `Auto-compact threshold (${cw.autoCompactPercent}%)`
+                              }
+                              className="absolute top-0 bottom-0 w-[1.5px] bg-foreground/55"
+                              style={{ left: `${cw.autoCompactPercent}%` }}
+                            />
                           ) : null}
                         </div>
                       ) : null}
+
+                      <div className="space-y-0.5 tabular-nums">
+                        <div className="flex items-center gap-2 py-0.5 text-[12px]">
+                          <span
+                            className="size-2.5 shrink-0 rounded-[3px] bg-sky-500"
+                            aria-hidden
+                          />
+                          <span className="min-w-0 flex-1 truncate text-foreground/90">
+                            {isZh ? "已用上下文" : "Used context"}
+                          </span>
+                          <span className="text-muted-foreground">
+                            {formatStatTokenCount(cw.usedTokens)}
+                          </span>
+                          {cw.usedPercent !== null ? (
+                            <span className="w-12 text-right font-medium text-foreground">
+                              {cw.usedPercent.toFixed(1)}%
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {cw.freeTokens !== null && cw.freePercent !== null ? (
+                          <div className="flex items-center gap-2 py-0.5 text-[12px]">
+                            <span
+                              className="size-2.5 shrink-0 rounded-[3px] border border-border bg-muted/50"
+                              aria-hidden
+                            />
+                            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                              {isZh ? "剩余空间" : "Remaining free"}
+                            </span>
+                            <span className="text-muted-foreground">
+                              {formatStatTokenCount(cw.freeTokens)}
+                            </span>
+                            <span className="w-12 text-right font-medium text-foreground">
+                              {cw.freePercent.toFixed(1)}%
+                            </span>
+                          </div>
+                        ) : null}
+
+                        {cw.autoCompactThreshold !== null ? (
+                          <div className="flex items-center gap-2 py-0.5 text-[11.5px]">
+                            <span
+                              className="size-2.5 shrink-0 rounded-[3px] bg-amber-500/70"
+                              aria-hidden
+                            />
+                            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                              {isZh ? "自动压缩阈值" : "Auto-compact at"}
+                            </span>
+                            <span className="text-muted-foreground">
+                              {formatStatTokenCount(cw.autoCompactThreshold)}
+                            </span>
+                            {cw.autoCompactPercent !== null ? (
+                              <span className="w-12 text-right text-muted-foreground">
+                                {cw.autoCompactPercent.toFixed(1)}%
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-border/55 bg-muted/25 px-3 py-2 text-[11.5px] leading-relaxed text-muted-foreground">
-                    {isZh
-                      ? "当前供应商仅上报单轮累计账单，未上报实时上下文窗口容量快照。"
-                      : "This provider reports per-turn billing totals without a live context window snapshot."}
-                  </div>
-                )}
+                  ) : null}
 
-                {cw.compactionCount > 0 ? (
-                  <div className="flex items-center justify-between rounded-lg border border-border/55 bg-muted/25 px-2.5 py-1.5 text-[11.5px] tabular-nums">
-                    <span className="text-muted-foreground">
-                      {isZh ? "上下文压缩 / 接力" : "Compactions / handoffs"}
-                    </span>
-                    <span className="font-medium text-foreground">
-                      {isZh ? `${cw.compactionCount} 次` : `${cw.compactionCount}`}
-                    </span>
-                  </div>
-                ) : null}
-
-                {/* Latest Step / Turn Cache Reuse Split Bar */}
-                {cw.latestCacheSplit !== null ? (
-                  <div
-                    data-testid="t3m-context-cache-split"
-                    className="space-y-1.5 border-t border-border/60 pt-2.5 tabular-nums"
-                  >
-                    <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted/70">
-                      {cw.latestCacheSplit.cachedPercent > 0 ? (
-                        <div
-                          className="h-full bg-emerald-500 transition-[width] duration-200"
-                          style={{ width: `${cw.latestCacheSplit.cachedPercent}%` }}
-                        />
-                      ) : null}
-                      {cw.latestCacheSplit.freshPercent > 0 ? (
-                        <div
-                          className="h-full bg-amber-500 transition-[width] duration-200"
-                          style={{ width: `${cw.latestCacheSplit.freshPercent}%` }}
-                        />
-                      ) : null}
-                    </div>
-
-                    <div className="flex items-center gap-2 py-0.5 text-[12px]">
-                      <span className="size-2 shrink-0 rounded-full bg-emerald-500" aria-hidden />
-                      <span className="min-w-0 flex-1 truncate text-foreground/90">
-                        {cw.latestCacheSplit.scope === "step"
-                          ? isZh
-                            ? "缓存复用上下文"
-                            : "Cached context"
-                          : isZh
-                            ? "最近一轮缓存复用"
-                            : "Latest turn cached"}
-                      </span>
+                  {cw.compactionCount > 0 ? (
+                    <div className="flex items-center justify-between rounded-lg border border-border/55 bg-muted/25 px-2.5 py-1.5 text-[11.5px] tabular-nums">
                       <span className="text-muted-foreground">
-                        {formatStatTokenCount(cw.latestCacheSplit.cachedTokens)}
+                        {isZh ? "上下文压缩 / 接力" : "Compactions / handoffs"}
                       </span>
-                      <span className="w-12 text-right font-medium text-foreground">
-                        {cw.latestCacheSplit.cachedPercent.toFixed(1)}%
+                      <span className="font-medium text-foreground">
+                        {isZh ? `${cw.compactionCount} 次` : `${cw.compactionCount}`}
                       </span>
                     </div>
+                  ) : null}
 
-                    <div className="flex items-center gap-2 py-0.5 text-[12px]">
-                      <span className="size-2 shrink-0 rounded-full bg-amber-500" aria-hidden />
-                      <span className="min-w-0 flex-1 truncate text-foreground/90">
-                        {cw.latestCacheSplit.scope === "step"
-                          ? isZh
-                            ? "本步新增输入"
-                            : "Step fresh input"
-                          : isZh
-                            ? "最近一轮新增输入"
-                            : "Latest turn fresh"}
-                      </span>
-                      <span className="text-muted-foreground">
-                        {formatStatTokenCount(cw.latestCacheSplit.freshTokens)}
-                      </span>
-                      <span className="w-12 text-right font-medium text-foreground">
-                        {cw.latestCacheSplit.freshPercent.toFixed(1)}%
-                      </span>
+                  {/* Latest Step / Turn Cache Reuse Split Bar */}
+                  {cw.latestCacheSplit !== null ? (
+                    <div
+                      data-testid="t3m-context-cache-split"
+                      className="space-y-1.5 border-t border-border/45 pt-2 tabular-nums"
+                    >
+                      <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted/70">
+                        {cw.latestCacheSplit.cachedPercent > 0 ? (
+                          <div
+                            className="h-full bg-emerald-500 transition-[width] duration-200"
+                            style={{ width: `${cw.latestCacheSplit.cachedPercent}%` }}
+                          />
+                        ) : null}
+                        {cw.latestCacheSplit.freshPercent > 0 ? (
+                          <div
+                            className="h-full bg-amber-500 transition-[width] duration-200"
+                            style={{ width: `${cw.latestCacheSplit.freshPercent}%` }}
+                          />
+                        ) : null}
+                      </div>
+
+                      <div className="flex items-center gap-2 py-0.5 text-[12px]">
+                        <span className="size-2 shrink-0 rounded-full bg-emerald-500" aria-hidden />
+                        <span className="min-w-0 flex-1 truncate text-foreground/90">
+                          {cw.latestCacheSplit.scope === "step"
+                            ? isZh
+                              ? "缓存复用上下文"
+                              : "Cached context"
+                            : isZh
+                              ? "最近一轮缓存复用"
+                              : "Latest turn cached"}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {formatStatTokenCount(cw.latestCacheSplit.cachedTokens)}
+                        </span>
+                        <span className="w-12 text-right font-medium text-foreground">
+                          {cw.latestCacheSplit.cachedPercent.toFixed(1)}%
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 py-0.5 text-[12px]">
+                        <span className="size-2 shrink-0 rounded-full bg-amber-500" aria-hidden />
+                        <span className="min-w-0 flex-1 truncate text-foreground/90">
+                          {cw.latestCacheSplit.scope === "step"
+                            ? isZh
+                              ? "本步新增输入"
+                              : "Step fresh input"
+                            : isZh
+                              ? "最近一轮新增输入"
+                              : "Latest turn fresh"}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {formatStatTokenCount(cw.latestCacheSplit.freshTokens)}
+                        </span>
+                        <span className="w-12 text-right font-medium text-foreground">
+                          {cw.latestCacheSplit.freshPercent.toFixed(1)}%
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                ) : null}
-              </div>
-            )}
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </div>
         </PopoverPopup>
       </Popover>

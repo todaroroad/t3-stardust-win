@@ -31,7 +31,9 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
+  isPhysicalWin32CtrlDown,
   loadWindowsForegroundApi,
+  resyncStuckWin32ModifiersWithApi,
   type WindowsForegroundApi,
 } from "../electron/WindowsForeground.ts";
 import {
@@ -482,8 +484,29 @@ export const make = Effect.gen(function* () {
     void loadWindowsForegroundApi()
       .then((api) => {
         win32ForegroundApi = api;
+        resyncStuckWin32ModifiersWithApi(api);
       })
-      .catch(() => undefined);
+      .catch((cause) => {
+        void runPromise(logWindowWarning("failed to load Windows foreground modifier API", cause));
+      });
+  }
+  const resyncWin32Modifiers = () => {
+    if (environment.platform === "win32" && win32ForegroundApi !== undefined) {
+      resyncStuckWin32ModifiersWithApi(win32ForegroundApi);
+    }
+  };
+  const guardAndZoomFromWheel = (targetWindow: Electron.BrowserWindow, direction: "in" | "out") => {
+    if (targetWindow.isDestroyed() || windowRefIsDestroyed(targetWindow)) return;
+    if (environment.platform === "win32") {
+      if (win32ForegroundApi === undefined || !isPhysicalWin32CtrlDown(win32ForegroundApi)) {
+        resyncWin32Modifiers();
+        return;
+      }
+    }
+    runFork(zoomWindow(targetWindow, direction));
+  };
+  function windowRefIsDestroyed(targetWindow: Electron.BrowserWindow): boolean {
+    return targetWindow.isDestroyed() || targetWindow.webContents.isDestroyed();
   }
 
   const zoomWindow = Effect.fn("desktop.window.zoomWindow")(function* (
@@ -954,6 +977,19 @@ export const make = Effect.gen(function* () {
       // timers and resize observers, which would freeze every pop-out it draws.
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);
       popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
+      void popout.webContents.setVisualZoomLevelLimits?.(1, 1)?.catch?.(() => undefined);
+      popout.on("focus", resyncWin32Modifiers);
+      popout.on("show", resyncWin32Modifiers);
+      popout.webContents.on("zoom-changed", (_event, direction) => {
+        if (window.isDestroyed() || popout.isDestroyed()) return;
+        if (environment.platform === "win32") {
+          if (win32ForegroundApi === undefined || !isPhysicalWin32CtrlDown(win32ForegroundApi)) {
+            resyncWin32Modifiers();
+            return;
+          }
+        }
+        runFork(zoomWindow(window, direction));
+      });
       if (environment.platform === "darwin") {
         syncMacosWindowButtons(popout);
         // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
@@ -1032,6 +1068,14 @@ export const make = Effect.gen(function* () {
       }
     });
     window.webContents.on("before-input-event", (event, input) => {
+      if (
+        environment.platform === "win32" &&
+        input.control &&
+        win32ForegroundApi !== undefined &&
+        !isPhysicalWin32CtrlDown(win32ForegroundApi)
+      ) {
+        resyncWin32Modifiers();
+      }
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
       altMenuTap?.onKey(input);
@@ -1059,20 +1103,14 @@ export const make = Effect.gen(function* () {
       }
     });
     // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
-    // On Windows, verify real physical Ctrl key via GetAsyncKeyState so neither stuck
-    // thread key-state nor precision-touchpad micro-pinch zooms the entire workspace unasked.
+    // On Windows, fail-closed unless real physical Ctrl is held via GetAsyncKeyState, and
+    // self-heal any latched thread-queue modifier bits so normal wheel scrolling resumes immediately.
+    void window.webContents.setVisualZoomLevelLimits?.(1, 1)?.catch?.(() => undefined);
+    window.on("focus", resyncWin32Modifiers);
+    window.on("show", resyncWin32Modifiers);
+    window.on("restore", resyncWin32Modifiers);
     window.webContents.on("zoom-changed", (_event, direction) => {
-      if (window.isDestroyed()) return;
-      if (
-        environment.platform === "win32" &&
-        win32ForegroundApi !== undefined &&
-        !win32ForegroundApi.isKeyDown(0x11) &&
-        !win32ForegroundApi.isKeyDown(0xa2) &&
-        !win32ForegroundApi.isKeyDown(0xa3)
-      ) {
-        return;
-      }
-      runFork(zoomWindow(window, direction));
+      guardAndZoomFromWheel(window, direction);
     });
 
     // The renderer titles the window after the open thread; only a blank title

@@ -3,6 +3,8 @@ import { vi } from "vite-plus/test";
 
 import {
   activateWindowsForegroundWithApi,
+  isPhysicalWin32CtrlDown,
+  resyncStuckWin32ModifiersWithApi,
   type WindowsForegroundApi,
 } from "./WindowsForeground.ts";
 
@@ -19,7 +21,9 @@ function makeApi(input: {
   readonly foregroundThreadId?: number;
   readonly attached?: boolean;
   readonly activated?: boolean;
+  readonly keyState?: Buffer;
 }) {
+  const keyState = input.keyState ?? Buffer.alloc(256);
   return {
     getCurrentThreadId: vi.fn(() => input.currentThreadId ?? 10),
     getForegroundWindow: vi.fn(() => input.foregroundWindow ?? 99n),
@@ -33,6 +37,9 @@ function makeApi(input: {
     getWindowRect: vi.fn(() => undefined),
     getProcessImagePath: vi.fn(() => ""),
     isKeyDown: vi.fn((_virtualKey: number) => false),
+    getKeyboardState: vi.fn(() => keyState),
+    setKeyboardState: vi.fn((_state: Buffer) => true),
+    bringWindowToTop: vi.fn((_windowHandle: bigint) => true),
     attachThreadInput: vi.fn((_source, _target, attach) =>
       attach ? (input.attached ?? true) : true,
     ),
@@ -41,27 +48,40 @@ function makeApi(input: {
 }
 
 describe("Windows foreground activation", () => {
-  it.each([8])("activates a %i-byte native window handle", (bytes) => {
+  it.each([8])("activates a %i-byte native window handle without AttachThreadInput", (bytes) => {
     const api = makeApi({});
     const handle = nativeHandle(41n, bytes);
 
     assert.isTrue(activateWindowsForegroundWithApi(handle, api));
 
-    assert.deepEqual(api.attachThreadInput.mock.calls, [
-      [10, 20, true],
-      [10, 20, false],
-    ]);
+    assert.lengthOf(api.attachThreadInput.mock.calls, 0);
+    assert.deepEqual(api.bringWindowToTop.mock.calls, [[41n]]);
     assert.deepEqual(api.setForegroundWindow.mock.calls, [[41n]]);
   });
 
-  it("skips AttachThreadInput when a physical modifier key is held to avoid latching VK_CONTROL", () => {
+  it("clears latched thread modifier bits when physical keys are up", () => {
+    const keyState = Buffer.alloc(256);
+    keyState[0x11] = 0x81; // VK_CONTROL latched down + toggle bit
+    keyState[0xa2] = 0x80; // VK_LCONTROL latched down
+    keyState[0x10] = 0x80; // VK_SHIFT physically held
+    const api = makeApi({ keyState });
+    api.isKeyDown.mockImplementation((vk: number) => vk === 0x10);
+
+    const cleared = resyncStuckWin32ModifiersWithApi(api);
+
+    assert.equal(cleared, 2);
+    assert.equal(keyState[0x11], 0x01);
+    assert.equal(keyState[0xa2], 0x00);
+    assert.equal(keyState[0x10], 0x80);
+    assert.lengthOf(api.setKeyboardState.mock.calls, 1);
+  });
+
+  it("reports physical Ctrl state from VK_CONTROL / VK_LCONTROL / VK_RCONTROL", () => {
     const api = makeApi({});
-    api.isKeyDown.mockImplementation((vk: number) => vk === 0x11);
+    assert.isFalse(isPhysicalWin32CtrlDown(api));
 
-    assert.isTrue(activateWindowsForegroundWithApi(nativeHandle(41n, 8), api));
-
-    assert.lengthOf(api.attachThreadInput.mock.calls, 0);
-    assert.deepEqual(api.setForegroundWindow.mock.calls, [[41n]]);
+    api.isKeyDown.mockImplementation((vk: number) => vk === 0xa2);
+    assert.isTrue(isPhysicalWin32CtrlDown(api));
   });
 
   it("rejects malformed native handles", () => {

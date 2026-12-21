@@ -28,10 +28,7 @@ import {
   useActiveFavoriteFolderId,
   useThreadFavoriteFolders,
 } from "../favorites/threadFavoritesStore";
-import {
-  T3mAllProjectsPinnedHeader,
-  T3mAllProjectsTopWorkbench,
-} from "./T3mAllProjectsWorkbench";
+import { T3mAllProjectsPinnedHeader, T3mAllProjectsTopWorkbench } from "./T3mAllProjectsWorkbench";
 import {
   T3mThreadExportDialogHost,
   exportThreadsQuick,
@@ -1520,8 +1517,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     completeSidebarRouteReveal(routeReveal);
     if (threadSearchQuery.trim().length > 0) {
       setThreadSearchQuery("");
-      setSearchHighlightKey(null);
     }
+    setSearchFocused(false);
+    setSearchHighlightKey(null);
+    threadSearchInputRef.current?.blur();
     clearSelection();
     setPersistedProjectScopeKeys(keys);
     scrollSidebarToTop(sidebarContentRef.current);
@@ -1875,6 +1874,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const wasInFavoriteView = activeFavoriteFolder !== null;
       setActiveFavoriteFolderId(null);
       if (isSearchingThreads) clearThreadSearch();
+      setSearchFocused(false);
+      setSearchHighlightKey(null);
+      threadSearchInputRef.current?.blur();
       const alreadyInTargetProject =
         !wasInFavoriteView &&
         projectScopeKeys.length === 1 &&
@@ -2586,6 +2588,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (isSearchingThreads) {
       clearThreadSearch();
     }
+    setSearchFocused(false);
+    setSearchHighlightKey(null);
+    threadSearchInputRef.current?.blur();
     void navigateToThread(threadRef, { fromSidebarCard: false });
     // Claim scroll ownership AFTER navigateToThread clears suppressScrollForKey so neither
     // synchronous pre-commit renders nor `:hover` under the closed search list can skip centering.
@@ -3119,6 +3124,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           if (isSearchingThreads) clearThreadSearch();
           setProjectScopeKeys([targetValue]);
         } else {
+          setSearchFocused(false);
+          setSearchHighlightKey(null);
+          threadSearchInputRef.current?.blur();
           completeSidebarRouteReveal(routeReveal);
           scrollSidebarToTop(sidebarContentRef.current);
         }

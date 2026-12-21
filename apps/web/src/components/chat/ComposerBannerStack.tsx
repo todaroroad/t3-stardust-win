@@ -139,7 +139,6 @@ function NoticeText({
       {showDetails ? (
         <Popover>
           <PopoverTrigger
-            openOnHover
             render={
               <Button
                 ref={detailsRef}

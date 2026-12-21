@@ -16,14 +16,7 @@ import {
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import {
-  AlertTriangleIcon,
-  CloudIcon,
-  InfoIcon,
-  ExternalLinkIcon,
-  MonitorIcon,
-  TicketIcon,
-} from "lucide-react";
+import { CloudIcon, InfoIcon, ExternalLinkIcon, MonitorIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -44,7 +37,6 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
-import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
@@ -198,13 +190,7 @@ function AccountServerBadge({ account }: { readonly account: LimitAccount }) {
   return null;
 }
 
-function T3mBurnBadge({
-  pool,
-  now,
-}: {
-  readonly pool: LimitPoolWindow;
-  readonly now: number;
-}) {
+function T3mBurnBadge({ pool, now }: { readonly pool: LimitPoolWindow; readonly now: number }) {
   const [, setTick] = useState(0);
   useEffect(() => {
     const quotaUi = (
@@ -1038,15 +1024,38 @@ export function UsageLimitsPooled({
 }
 
 function LimitNotices({ notices }: { readonly notices: readonly string[] }) {
+  const [expanded, setExpanded] = useState(false);
   if (notices.length === 0) return null;
+  const summary = notices.join(" · ");
+  const canExpand = notices.length > 1;
   return (
-    <Alert variant="warning" controlAlignment="first-line">
-      <AlertTriangleIcon />
-      {notices.map((notice) => (
-        <AlertTitle key={notice} className="break-words">
-          {notice}
-        </AlertTitle>
-      ))}
-    </Alert>
+    <div className="order-last col-span-full pt-1 text-[11px] leading-4 text-muted-foreground/70">
+      {canExpand ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          title={notices.join("\n")}
+          className="flex w-full cursor-pointer items-center gap-1.5 text-left transition-colors hover:text-muted-foreground"
+        >
+          <InfoIcon className="size-3 shrink-0 opacity-60" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate">{summary}</span>
+        </button>
+      ) : (
+        <p title={summary} className="flex items-center gap-1.5">
+          <InfoIcon className="size-3 shrink-0 opacity-60" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate">{summary}</span>
+        </p>
+      )}
+      {canExpand && expanded ? (
+        <ul className="mt-1.5 space-y-0.5 pl-4.5 text-[11px] leading-4 text-muted-foreground/70">
+          {notices.map((notice) => (
+            <li key={notice} className="break-words">
+              {notice}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
   );
 }

@@ -1,6 +1,7 @@
 import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { FilmIcon, ImageIcon } from "lucide-react";
 import { memo, use, useState, type ReactNode } from "react";
 
 import { useAssetUrlState } from "../../assets/assetUrls";
@@ -153,5 +154,64 @@ export const T3mMediaFileLinkCard = memo(function T3mMediaFileLinkCard(props: {
         </button>
       </span>
     </span>
+  );
+});
+
+export { useInlineMediaPreviewEnabled };
+
+function collapsedMediaLabel(alt: string, src: string, kind: "image" | "video"): string {
+  const trimmedAlt = alt.trim();
+  if (trimmedAlt) return trimmedAlt;
+  const cleanedSrc = src.split(/[?#]/, 1)[0] ?? "";
+  const basename = cleanedSrc.split(/[\\/]/).filter(Boolean).at(-1);
+  if (basename) return basename;
+  return kind === "video" ? "视频预览" : "图片预览";
+}
+
+export const T3mCollapsedMarkdownMediaChip = memo(function T3mCollapsedMarkdownMediaChip(props: {
+  readonly alt: string;
+  readonly src: string;
+  readonly kind: "image" | "video";
+  readonly copyMarkdown: string;
+  readonly insideLink?: boolean | undefined;
+}) {
+  const label = collapsedMediaLabel(props.alt, props.src, props.kind);
+  const Icon = props.kind === "video" ? FilmIcon : ImageIcon;
+  const chipClassName =
+    "my-0.5 mr-1.5 inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/65 bg-muted/35 px-2 py-0.5 align-middle text-xs text-muted-foreground transition-colors duration-150 select-none";
+
+  if (props.insideLink) {
+    return (
+      <span
+        data-markdown-copy={props.copyMarkdown}
+        data-t3m-collapsed-media={props.kind}
+        className={chipClassName}
+      >
+        <Icon className="size-3.5 shrink-0 opacity-75" aria-hidden />
+        <span className="truncate">{label}</span>
+      </span>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      data-markdown-copy={props.copyMarkdown}
+      data-t3m-collapsed-media={props.kind}
+      title="点击恢复显示对话内图片与视频预览"
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setInlineMediaPreviewEnabled(true);
+      }}
+      className={cn(
+        chipClassName,
+        "cursor-pointer hover:border-border hover:bg-muted/65 hover:text-foreground active:scale-[0.98]",
+      )}
+    >
+      <Icon className="size-3.5 shrink-0 opacity-75" aria-hidden />
+      <span className="truncate">{label}</span>
+      <span className="shrink-0 text-[10.5px] text-muted-foreground/75">显示预览</span>
+    </button>
   );
 });

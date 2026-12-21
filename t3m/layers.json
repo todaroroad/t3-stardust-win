@@ -117,6 +117,7 @@
         "apps/web/src/components/ThreadRouteView.tsx",
         "apps/web/src/components/ThreadNotificationCoordinator.tsx",
         "apps/web/src/components/chat/ChatHeader.tsx",
+        "apps/web/src/components/chat/ComposerBannerStack.tsx",
         "apps/web/src/t3m/chat/",
         "apps/web/src/t3m/stats/",
         "apps/web/src/t3m/export/",
