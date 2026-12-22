@@ -16,7 +16,14 @@ import {
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { CloudIcon, InfoIcon, ExternalLinkIcon, MonitorIcon, TicketIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  CloudIcon,
+  ExternalLinkIcon,
+  InfoIcon,
+  MonitorIcon,
+  TicketIcon,
+} from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -1026,29 +1033,30 @@ export function UsageLimitsPooled({
 function LimitNotices({ notices }: { readonly notices: readonly string[] }) {
   const [expanded, setExpanded] = useState(false);
   if (notices.length === 0) return null;
-  const summary = notices.join(" · ");
-  const canExpand = notices.length > 1;
   return (
     <div className="order-last col-span-full pt-1 text-[11px] leading-4 text-muted-foreground/70">
-      {canExpand ? (
-        <button
-          type="button"
-          onClick={() => setExpanded((prev) => !prev)}
-          aria-expanded={expanded}
-          title={notices.join("\n")}
-          className="flex w-full cursor-pointer items-center gap-1.5 text-left transition-colors hover:text-muted-foreground"
-        >
-          <InfoIcon className="size-3 shrink-0 opacity-60" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate">{summary}</span>
-        </button>
-      ) : (
-        <p title={summary} className="flex items-center gap-1.5">
-          <InfoIcon className="size-3 shrink-0 opacity-60" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate">{summary}</span>
-        </p>
-      )}
-      {canExpand && expanded ? (
-        <ul className="mt-1.5 space-y-0.5 pl-4.5 text-[11px] leading-4 text-muted-foreground/70">
+      <button
+        type="button"
+        onClick={() => setExpanded((prev) => !prev)}
+        aria-expanded={expanded}
+        className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-left transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 active:scale-[0.98]"
+      >
+        <InfoIcon className="size-3 shrink-0 opacity-60" aria-hidden="true" />
+        <span>Limits unavailable</span>
+        <span className="opacity-40" aria-hidden="true">
+          ·
+        </span>
+        <span className="tabular-nums">{notices.length}</span>
+        <ChevronRightIcon
+          className={cn(
+            "size-3 shrink-0 opacity-50 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            expanded && "rotate-90",
+          )}
+          aria-hidden="true"
+        />
+      </button>
+      {expanded ? (
+        <ul className="mt-1.5 ml-1.5 space-y-1 border-l border-border/50 pl-[11px] text-[11px] leading-4 text-muted-foreground/70">
           {notices.map((notice) => (
             <li key={notice} className="break-words">
               {notice}
