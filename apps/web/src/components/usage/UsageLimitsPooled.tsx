@@ -881,7 +881,7 @@ function PoolSection({
           displayName={label}
           accentColor={splitAcc?.accentColor}
           showBadge={Boolean(splitAcc?.accentColor || splitAcc?.displayName)}
-          indicatorBackground="var(--background)"
+          indicatorBackground="var(--card)"
           className="size-5"
           iconClassName="size-4 text-foreground/80"
         />

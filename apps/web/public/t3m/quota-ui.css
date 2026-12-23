@@ -2,7 +2,7 @@
 .t3-quota-sections {
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) !important;
-  column-gap: 0.75rem !important;
+  column-gap: 0.875rem !important;
   row-gap: 0.875rem !important;
   align-items: start !important;
 }
@@ -21,8 +21,27 @@
 .t3-quota-section {
   display: flex !important;
   flex-direction: column !important;
-  gap: 0.375rem !important;
+  gap: 0 !important;
   min-width: 0 !important;
+  overflow: hidden !important;
+  border-radius: 0.75rem !important;
+  border: 1px solid color-mix(in oklab, var(--foreground) 12%, var(--border)) !important;
+  background: var(--card) !important;
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--foreground) 5%, transparent) !important;
+}
+.dark .t3-quota-section {
+  border-color: color-mix(in oklab, var(--foreground) 14%, transparent) !important;
+  background: color-mix(in oklab, var(--card) 96%, var(--foreground) 4%) !important;
+  box-shadow: 0 1px 0 color-mix(in oklab, var(--foreground) 4%, transparent) inset !important;
+}
+.t3-quota-section > h2 {
+  padding: 0.5625rem 0.75rem !important;
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 75%, transparent) !important;
+  background: color-mix(in oklab, var(--muted) 42%, transparent) !important;
+}
+.dark .t3-quota-section > h2 {
+  border-bottom-color: color-mix(in oklab, var(--foreground) 8%, transparent) !important;
+  background: color-mix(in oklab, var(--foreground) 2.5%, transparent) !important;
 }
 .t3-quota-grid {
   display: grid !important;
@@ -37,15 +56,24 @@
 .t3-quota-grid-1 {
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) !important;
-  gap: 0.5rem !important;
+  gap: 0 !important;
 }
 .t3-quota-card {
   display: grid !important;
   align-items: center !important;
   column-gap: 0.75rem !important;
   row-gap: 0.375rem !important;
-  padding: 0.5rem 0.75rem !important;
+  padding: 0.625rem 0.75rem !important;
   grid-template-columns: 8.5rem minmax(0, 1fr) !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+.t3-quota-grid-1 > .t3-quota-card + .t3-quota-card {
+  border-top: 1px solid color-mix(in oklab, var(--border) 68%, transparent) !important;
+}
+.dark .t3-quota-grid-1 > .t3-quota-card + .t3-quota-card {
+  border-top-color: color-mix(in oklab, var(--foreground) 7%, transparent) !important;
 }
 .t3-usage-yaxis {
   width: 4.25rem !important;
