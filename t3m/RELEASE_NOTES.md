@@ -2,6 +2,13 @@
 
 > **发版规范**：每次向 `main` 推送改动触发发版前，请在下方 `## 待发布`（或对应 `## vX.Y.Z`）小节写明本次中文更新要点；GitHub Actions 发版时会自动提取该说明写入 GitHub Release 页面（若为夜间自动同步官方上游，则自动汇总合并版本与提交记录）。
 
+## v1.17.7
+
+- **彻底停用第三方 ACP（`acpRegistry`）智能体的后台自动探测，根治空会话刷屏**：
+  - 关闭第三方 ACP 驱动的定时轮询、启动/改配自动探测以及启动阶段 `discoverMethods` 预探，并在广播刷新（`ProviderRegistry.refreshAll` / `invalidateModelCaches`）中跳过 `acpRegistry`，仅在真实对话回填或针对单个实例显式刷新时才触发探测；
+  - 新增磁盘持久化模型目录缓存（`acp-model-catalog-<hash>.json`），重启 T3M 或点击全局刷新供应商状态后仍保留已有模型列表，不再因跳过自动探测丢失模型选项；
+  - 扩展 `isolateDeepSeekProbeHistory` 识别 `DeepSeek Harness.exe` 及 `@deepseek-ai/dsh/` 启动参数，即使手动刷新也不再向用户会话目录写入 0 消息空会话。
+
 ## v1.17.6
 
 - **优化 `/usage` 限额页账号分组视觉层次（外框一体化分组）**：为每个账号容器添加统一圆角外框与微抬升底色，标题栏以细分割线独立区分；移除内部各额度进度条的独立子边框，改用轻细水平分隔线衔接，兼顾深浅双主题并一眼看清同一账号下的全部进度条。

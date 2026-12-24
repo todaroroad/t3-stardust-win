@@ -147,6 +147,19 @@
       ]
     },
     {
+      "id": "P1-acp-registry-no-auto-probe",
+      "priority": "P1",
+      "allowSkipOnConflict": false,
+      "files": [
+        "packages/provider-acp-registry/src/server/auth.ts",
+        "packages/provider-acp-registry/src/server/driver.ts",
+        "packages/provider-acp-registry/src/server/driver.test.ts",
+        "packages/provider-acp-registry/src/server/learnedModelOptions.ts",
+        "packages/provider-acp-registry/src/server/probe.ts",
+        "packages/provider-core/src/server/providerAuthFlow.ts"
+      ]
+    },
+    {
       "id": "P2-ux-polish",
       "priority": "P2",
       "allowSkipOnConflict": true,

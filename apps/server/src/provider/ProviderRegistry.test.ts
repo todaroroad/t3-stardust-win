@@ -3102,6 +3102,148 @@ it.layer(
     );
 
     it.effect(
+      "skips third-party acpRegistry providers during broadcast refreshAll while allowing targeted refreshInstance",
+      () =>
+        Effect.gen(function* () {
+          const acpDriver = ProviderDriverKind.make("acpRegistry");
+          const acpId = ProviderInstanceId.make("hermes");
+          const codexDriver = ProviderDriverKind.make("codex");
+          const codexId = ProviderInstanceId.make("codex");
+          const acpProvider = {
+            instanceId: acpId,
+            driver: acpDriver,
+            status: "ready",
+            enabled: true,
+            installed: true,
+            auth: { status: "unknown" },
+            checkedAt: "2026-06-10T00:00:00.000Z",
+            version: null,
+            models: [],
+            slashCommands: [],
+            skills: [],
+          } as const satisfies ServerProvider;
+          const codexProvider = {
+            instanceId: codexId,
+            driver: codexDriver,
+            status: "ready",
+            enabled: true,
+            installed: true,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-06-10T00:00:00.000Z",
+            version: "1.0.0",
+            models: [],
+            slashCommands: [],
+            skills: [],
+          } as const satisfies ServerProvider;
+          let acpRefreshes = 0;
+          let codexRefreshes = 0;
+          let acpInvalidations = 0;
+          let codexInvalidations = 0;
+          const makeInstance = (
+            provider: ServerProvider,
+            onRefresh: () => void,
+            onInvalidate: () => void,
+          ): ProviderInstance => ({
+            instanceId: provider.instanceId,
+            driverKind: provider.driver,
+            continuationIdentity: {
+              driverKind: provider.driver,
+              continuationKey: `${provider.driver}:${provider.instanceId}`,
+            },
+            displayName: undefined,
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: provider.driver,
+                    packageName: null,
+                  }),
+                ),
+              getSnapshot: Effect.succeed(provider),
+              refresh: Effect.sync(() => {
+                onRefresh();
+                return provider;
+              }),
+              streamChanges: Stream.empty,
+              applyUsageLimits: () => Effect.void,
+            },
+            invalidateCaches: Effect.sync(() => {
+              onInvalidate();
+            }),
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          });
+          const acpInstance = makeInstance(
+            acpProvider,
+            () => {
+              acpRefreshes += 1;
+            },
+            () => {
+              acpInvalidations += 1;
+            },
+          );
+          const codexInstance = makeInstance(
+            codexProvider,
+            () => {
+              codexRefreshes += 1;
+            },
+            () => {
+              codexInvalidations += 1;
+            },
+          );
+          const instanceRegistryLayer = Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            {
+              getInstance: (requestedId) =>
+                Effect.succeed(
+                  requestedId === acpId
+                    ? acpInstance
+                    : requestedId === codexId
+                      ? codexInstance
+                      : undefined,
+                ),
+              listInstances: Effect.succeed([acpInstance, codexInstance]),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.empty,
+              subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+            },
+          );
+          const scope = yield* Scope.make();
+          yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+          const runtimeServices = yield* Layer.build(
+            ProviderRegistry.layer.pipe(
+              Layer.provide(layerUnusedMutator),
+              Layer.provideMerge(instanceRegistryLayer),
+              Layer.provideMerge(
+                ServerConfig.layerTest(process.cwd(), {
+                  prefix: "t3-provider-registry-skip-acp-refresh-all-",
+                }),
+              ),
+              Layer.provideMerge(NodeServices.layer),
+            ),
+          ).pipe(Scope.provide(scope));
+
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            yield* registry.invalidateModelCaches({});
+            expect(acpInvalidations).toBe(0);
+            expect(codexInvalidations).toBe(1);
+
+            yield* registry.refresh();
+            expect(acpRefreshes).toBe(0);
+            expect(codexRefreshes).toBe(1);
+
+            yield* registry.invalidateModelCaches({ instanceId: acpId });
+            expect(acpInvalidations).toBe(1);
+
+            yield* registry.refreshInstance(acpId);
+            expect(acpRefreshes).toBe(1);
+          }).pipe(Effect.provide(runtimeServices));
+        }),
+    );
+
+    it.effect(
       "persists authoritative OpenCode removals without resurrecting them on a failed live refresh",
       () =>
         Effect.gen(function* () {

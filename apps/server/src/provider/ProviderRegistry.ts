@@ -1057,10 +1057,18 @@ export const layer = Layer.effect(
               syncLiveSourcesAndContinue.pipe(
                 Effect.andThen(Ref.get(liveSubsRef)),
                 Effect.flatMap((instances) =>
-                  Effect.forEach(instances.values(), (instance) => refreshOneSource(instance), {
-                    concurrency: "unbounded",
-                    discard: true,
-                  }),
+                  Effect.forEach(
+                    instances.values(),
+                    (instance) =>
+                      // Third-party ACP agents are only probed when targeted explicitly via refreshInstance.
+                      instance.driverKind === "acpRegistry"
+                        ? Effect.void
+                        : refreshOneSource(instance),
+                    {
+                      concurrency: "unbounded",
+                      discard: true,
+                    },
+                  ),
                 ),
                 Effect.andThen(Ref.get(providersRef)),
                 Effect.tap(() => Ref.set(probedManifestUpdatedAt, updatedAt)),
@@ -1728,7 +1736,11 @@ export const layer = Layer.effect(
         ),
         (instance) =>
           Effect.gen(function* () {
-            yield* instance.invalidateCaches ?? Effect.void;
+            // Keep broadcast cache invalidation symmetric with refreshAll:
+            // third-party ACP catalogs are not auto-reprobed, so only clear them on targeted refresh.
+            if (input.instanceId !== undefined || instance.driverKind !== "acpRegistry") {
+              yield* instance.invalidateCaches ?? Effect.void;
+            }
             // Instance and full refreshes resolve installer metadata fresh
             // themselves; a cached workspace refresh needs it resolved here.
             const maintenance = yield* instance.snapshot.resolveMaintenance({

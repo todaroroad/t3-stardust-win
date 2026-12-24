@@ -65,6 +65,7 @@ import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
 import {
   acpRegistryCurrentModelOptions,
   acpRegistryModelsToDiscover,
+  makeAcpRegistryCatalogStore,
   makeAcpRegistryLearnedModelOptionsStore,
   withAcpRegistryLearnedModelOptions,
 } from "./learnedModelOptions.ts";
@@ -646,7 +647,8 @@ const checkAcpRegistryProviderReadiness = Effect.fn("AcpRegistryDriver.checkProv
     return inspected._tag === "Success" && inspected.success.status === "ready"
       ? {
           ...snapshot,
-          message: "Checking ACP authentication, models, and commands in the background...",
+          message:
+            "Automatic probing disabled. Models update from live sessions or manual refresh.",
         }
       : snapshot;
   },
@@ -759,8 +761,14 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     });
     // Tracks the latest live revision already applied so restarting enrichSnapshot skips replaying it.
     const lastObservedLiveRevision = yield* Ref.make(0);
-    // Retains the last settled catalog so readiness stays populated after a probe clears live state.
-    const lastAcceptedCatalog = yield* Ref.make<ReadonlyArray<ServerProviderModel> | null>(null);
+    // Retains the last settled catalog on disk so restarts stay populated without auto-probing.
+    const acceptedCatalogStore = yield* makeAcpRegistryCatalogStore({
+      cacheDir: host.paths.providerStatusCacheDir,
+      instanceId,
+      settings: effectiveConfig,
+    });
+    const manualProbeToken = yield* Ref.make(0);
+    const consumedProbeToken = yield* Ref.make(0);
     const enrichmentCache = yield* Ref.make<AcpRegistryEnrichmentCache>({
       generation: 0,
       entry: null,
@@ -777,7 +785,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     ) {
       if (input.auth.status === "unauthenticated") {
         yield* confirmedAuthentication.set(false);
-        yield* Ref.set(lastAcceptedCatalog, null);
+        yield* acceptedCatalogStore.clear;
       }
       if (input.installed) yield* learnedModelOptions.setVersion(input.version);
       const cached = (yield* Ref.get(enrichmentCache)).entry;
@@ -790,7 +798,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           : input;
       const withAcceptedFallback = Effect.fnUntraced(function* (candidate: ServerProvider) {
         const learned = yield* learnedModelOptions.get;
-        const accepted = yield* Ref.get(lastAcceptedCatalog);
+        const accepted = yield* acceptedCatalogStore.get;
         if (
           accepted !== null &&
           candidate.enabled &&
@@ -920,7 +928,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             .clearLiveConfiguration(instanceId)
             .pipe(Effect.andThen(runtimeCoordinator.value.clearAvailableCommands(instanceId)))
         : Effect.void
-    ).pipe(Effect.andThen(clearLearnedModels), Effect.andThen(Ref.set(lastAcceptedCatalog, null)));
+    ).pipe(Effect.andThen(clearLearnedModels), Effect.andThen(acceptedCatalogStore.clear));
     const liveSnapshotSemaphore = yield* Semaphore.make(1);
     const invalidateEnrichmentCache = Ref.update(enrichmentCache, (current) => ({
       generation: current.generation + 1,
@@ -1054,6 +1062,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
+      // Third-party ACP probes open session/new; disable periodic polling and only probe on explicit manual refresh.
+      refreshOnInterval: false,
       // Inspection may fetch the registry when its disk cache is missing; creation must not wait on that.
       initialSnapshot: () => buildInitialAcpRegistrySnapshot(readinessInput),
       checkProvider,
@@ -1062,9 +1072,18 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         getSnapshot,
         publishSnapshot,
       }) {
+        const targetToken = yield* Ref.get(manualProbeToken);
+        const consumedToken = yield* Ref.get(consumedProbeToken);
+        const shouldProbe = targetToken > consumedToken;
+        const markProbeConsumed = Ref.update(consumedProbeToken, (current) =>
+          Math.max(current, targetToken),
+        );
         let targetSnapshot = snapshot;
         if (!targetSnapshot.installed) {
-          if (!hasRegistryAgent) return;
+          if (!shouldProbe || !hasRegistryAgent) {
+            if (shouldProbe) yield* markProbeConsumed;
+            return;
+          }
           const refresh = catalog
             .refreshIndex({
               maxAgeMs: PROBE_SUCCESS_TTL_MS,
@@ -1074,12 +1093,16 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           const refreshed = yield* Option.isSome(runtimeCoordinator)
             ? runtimeCoordinator.value.runBackgroundProbe(effectiveConfig.agentId, refresh)
             : refresh.pipe(Effect.asSome);
-          if (Option.isNone(refreshed)) return;
+          if (Option.isNone(refreshed)) {
+            yield* markProbeConsumed;
+            return;
+          }
           targetSnapshot = yield* checkProvider;
           if (!targetSnapshot.installed) {
             if (refreshed.value) {
               yield* liveSnapshotSemaphore.withPermit(publishSnapshot(targetSnapshot));
             }
+            yield* markProbeConsumed;
             return;
           }
           yield* liveSnapshotSemaphore.withPermit(publishSnapshot(targetSnapshot));
@@ -1119,7 +1142,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                       yield* clearLiveState;
                     }
                     if (authoritativeProbe) {
-                      yield* Ref.set(lastAcceptedCatalog, probedBuiltIn);
+                      yield* acceptedCatalogStore.set(probedBuiltIn);
                     }
                   }
                 }
@@ -1127,24 +1150,25 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               yield* publishSnapshot(yield* withLiveRuntimeState(provider));
             }),
           );
-        const enrichment = enrichProviderCached(targetSnapshot, publishEnriched);
-        const publishEnrichment = (
-          Option.isSome(runtimeCoordinator)
-            ? runtimeCoordinator.value.runBackgroundProbe(
-                effectiveConfig.source === "local"
-                  ? `local:${instanceId}`
-                  : effectiveConfig.agentId,
-                enrichment,
-              )
-            : enrichment.pipe(Effect.asSome)
-        ).pipe(
-          Effect.flatMap(
-            Option.match({
-              onNone: () => Effect.void,
-              onSome: publishEnriched,
-            }),
-          ),
-        );
+        const publishEnrichment = shouldProbe
+          ? (Option.isSome(runtimeCoordinator)
+              ? runtimeCoordinator.value.runBackgroundProbe(
+                  effectiveConfig.source === "local"
+                    ? `local:${instanceId}`
+                    : effectiveConfig.agentId,
+                  enrichProviderCached(targetSnapshot, publishEnriched),
+                )
+              : enrichProviderCached(targetSnapshot, publishEnriched).pipe(Effect.asSome)
+            ).pipe(
+              Effect.flatMap(
+                Option.match({
+                  onNone: () => markProbeConsumed,
+                  onSome: (enriched) =>
+                    publishEnriched(enriched).pipe(Effect.andThen(markProbeConsumed)),
+                }),
+              ),
+            )
+          : Effect.void;
         if (Option.isNone(runtimeCoordinator)) return yield* publishEnrichment;
 
         const publishLiveCommands = runtimeCoordinator.value.watchAvailableCommands(
@@ -1182,7 +1206,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                         builtIn.length > 1 ||
                         (builtIn.length === 1 && configuration.modelsFromModelSelect === true)
                       ) {
-                        yield* Ref.set(lastAcceptedCatalog, builtIn);
+                        yield* acceptedCatalogStore.set(builtIn);
                       }
                     }
                     const now = yield* Clock.currentTimeMillis;
@@ -1276,6 +1300,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       settings: effectiveConfig,
       cwd: host.paths.cwd,
       environment: processEnvironment,
+      discoverMethodsOnInit: false,
       onChanged: (authenticated) =>
         confirmedAuthentication
           .set(authenticated)
@@ -1311,7 +1336,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       auth,
       snapshot: {
         ...snapshot,
-        refresh: snapshot.refresh.pipe(Effect.tap(() => controller.refreshMethods ?? Effect.void)),
+        refresh: (enabled ? Ref.update(manualProbeToken, (n) => n + 1) : Effect.void).pipe(
+          Effect.andThen(snapshot.refresh),
+          Effect.tap(() => (enabled ? (controller.refreshMethods ?? Effect.void) : Effect.void)),
+        ),
       },
       invalidateCaches: liveSnapshotSemaphore
         .withPermit(
@@ -1320,7 +1348,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             : Effect.void
           ).pipe(
             Effect.andThen(clearLearnedModels),
-            Effect.andThen(Ref.set(lastAcceptedCatalog, null)),
+            Effect.andThen(acceptedCatalogStore.clear),
             Effect.andThen(invalidateEnrichmentCache),
           ),
         )
@@ -1405,7 +1433,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                   ? runtimeCoordinator.value.clearLiveConfiguration(instanceId)
                   : Effect.void
                 ).pipe(
-                  Effect.andThen(Ref.set(lastAcceptedCatalog, null)),
+                  Effect.andThen(acceptedCatalogStore.clear),
                   Effect.andThen(invalidateEnrichmentCache),
                 ),
               ),
@@ -1431,7 +1459,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                   ? runtimeCoordinator.value.clearLiveConfiguration(instanceId)
                   : Effect.void
                 ).pipe(
-                  Effect.andThen(Ref.set(lastAcceptedCatalog, null)),
+                  Effect.andThen(acceptedCatalogStore.clear),
                   Effect.andThen(invalidateEnrichmentCache),
                 ),
               ),
@@ -1454,7 +1482,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             Effect.tap(() =>
               liveSnapshotSemaphore.withPermit(
                 invalidateEnrichmentCache.pipe(
-                  Effect.andThen(Ref.set(lastAcceptedCatalog, null)),
+                  Effect.andThen(acceptedCatalogStore.clear),
                   Effect.andThen(clearLearnedModels),
                   Effect.andThen(
                     Option.isSome(runtimeCoordinator)

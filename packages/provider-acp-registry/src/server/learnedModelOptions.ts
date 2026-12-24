@@ -1,8 +1,8 @@
 import {
   ProviderOptionDescriptor,
+  ServerProviderModel,
   type ProviderInstanceId,
   type ServerProvider,
-  type ServerProviderModel,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
@@ -143,6 +143,79 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
     clear: update((current) => ({ ...current, models: new Map(), saved: undefined })),
   };
 });
+
+const decodeStoredCatalog = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      binding: Schema.String,
+      models: Schema.Array(ServerProviderModel),
+    }),
+  ),
+);
+
+/**
+ * Last accepted model catalog kept on disk so skipping automatic ACP probes
+ * across restarts still preserves models learned from real sessions or manual refreshes.
+ */
+export const makeAcpRegistryCatalogStore = Effect.fn("makeAcpRegistryCatalogStore")(
+  function* (input: {
+    readonly cacheDir: string;
+    readonly instanceId: ProviderInstanceId;
+    readonly settings: AcpRegistrySettings;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const filePath = path.join(
+      input.cacheDir,
+      `acp-model-catalog-${yield* hash(input.instanceId)}.json`,
+    );
+    const binding = yield* hash({
+      source: input.settings.source,
+      agentId: input.settings.agentId,
+      commandPath: input.settings.commandPath,
+      commandArgs: input.settings.commandArgs,
+      distribution: input.settings.distribution,
+    });
+    const saved = yield* fs.readFileString(filePath).pipe(
+      Effect.flatMap(decodeStoredCatalog),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const state = yield* Ref.make<ReadonlyArray<ServerProviderModel> | null>(
+      saved?.binding === binding && saved.models.length > 0 ? saved.models : null,
+    );
+    const lock = yield* Semaphore.make(1);
+    const persist = (models: ReadonlyArray<ServerProviderModel>) =>
+      writeFileStringAtomically({
+        filePath,
+        contents: JSON.stringify({ binding, models }),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.tapError(() => Effect.logWarning("Could not save ACP model catalog.")),
+        Effect.ignore,
+      );
+
+    return {
+      get: Ref.get(state),
+      set: (models: ReadonlyArray<ServerProviderModel>) =>
+        lock.withPermit(
+          Ref.modify(state, (current) => {
+            if (models.length === 0) return [undefined, current] as const;
+            if (current !== null && Equal.equals(current, models))
+              return [undefined, current] as const;
+            return [models, models] as const;
+          }).pipe(
+            Effect.flatMap((updated) => (updated === undefined ? Effect.void : persist(updated))),
+          ),
+        ),
+      clear: lock.withPermit(
+        Ref.set(state, null).pipe(
+          Effect.andThen(fs.remove(filePath, { force: true }).pipe(Effect.ignore)),
+        ),
+      ),
+    };
+  },
+);
 
 /** The model-specific options a session reported for its current model. */
 export function acpRegistryCurrentModelOptions(

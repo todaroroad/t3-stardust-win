@@ -338,6 +338,31 @@
       "priority": "P1",
       "file": "apps/desktop/src/window/DesktopWindow.ts",
       "mustInclude": ["buildDefaultBrowserSearchUrl", "用默认浏览器搜索"]
+    },
+    {
+      "id": "P1.acp.no-auto-probe-driver",
+      "priority": "P1",
+      "file": "packages/provider-acp-registry/src/server/driver.ts",
+      "mustInclude": [
+        "refreshOnInterval: false",
+        "discoverMethodsOnInit: false",
+        "makeAcpRegistryCatalogStore"
+      ]
+    },
+    {
+      "id": "P1.acp.skip-broadcast-refresh",
+      "priority": "P1",
+      "file": "apps/server/src/provider/ProviderRegistry.ts",
+      "mustInclude": [
+        "instance.driverKind === \"acpRegistry\"",
+        "instance.driverKind !== \"acpRegistry\""
+      ]
+    },
+    {
+      "id": "P1.acp.deepseek-probe-isolation",
+      "priority": "P1",
+      "file": "packages/provider-acp-registry/src/server/probe.ts",
+      "mustInclude": ["isDeepSeekHarnessCommand", "deepseek[\\s_-]?harness"]
     }
   ]
 }

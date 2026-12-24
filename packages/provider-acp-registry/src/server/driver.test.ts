@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -32,7 +33,7 @@ import {
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
-import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
+import { isolateDeepSeekProbeHistory, normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -1090,5 +1091,201 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         yield* instance.snapshot.refresh;
         expect(Option.isSome(yield* Fiber.join(upgraded))).toBe(true);
       }),
+  );
+});
+
+describe("isolateDeepSeekProbeHistory", () => {
+  it.effect(
+    "isolates DeepSeek Harness executables and @deepseek-ai/dsh launchers in ACP mode",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const commandPath =
+          "C:\\Users\\moonroad\\AppData\\Local\\Programs\\DeepSeek Harness\\DeepSeek Harness.exe";
+        const binArg =
+          "C:\\Users\\moonroad\\AppData\\Local\\Programs\\DeepSeek Harness\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js";
+
+        const isolatedExe = yield* isolateDeepSeekProbeHistory(commandPath, {
+          command: commandPath,
+          args: [binArg, "--profile", "acp"],
+        });
+        const patchFlagIndex = isolatedExe.args.indexOf("--patch");
+        expect(patchFlagIndex).toBe(3);
+        const patchPath = isolatedExe.args[patchFlagIndex + 1];
+        expect(patchPath).toBeDefined();
+        const patchText = yield* fileSystem.readFileString(patchPath!);
+        expect(JSON.parse(patchText)).toEqual([
+          expect.objectContaining({
+            id: "session-persistence-jsonl",
+            config: { root: expect.stringContaining("t3-dsh-acp-probe-") },
+          }),
+          { id: "session-projection-cache", disabled: true },
+        ]);
+
+        const isolatedNode = yield* isolateDeepSeekProbeHistory("node", {
+          command: "C:\\Program Files\\nodejs\\node.exe",
+          args: ["/opt/node_modules/@deepseek-ai/dsh/lib/bin.js", "--profile=acp"],
+        });
+        expect(isolatedNode.args).toContain("--patch");
+
+        const nonAcpSpawn = { command: commandPath, args: [binArg, "--profile", "web"] };
+        expect(yield* isolateDeepSeekProbeHistory(commandPath, nonAcpSpawn)).toBe(nonAcpSpawn);
+
+        const hermesSpawn = {
+          command: "C:\\Program Files\\nodejs\\node.exe",
+          args: ["C:\\Users\\moonroad\\.t3\\userdata\\hermes-acp-launcher.cjs"],
+        };
+        expect(yield* isolateDeepSeekProbeHistory("node.exe", hermesSpawn)).toBe(hermesSpawn);
+
+        const afterSeparatorSpawn = {
+          command: "node",
+          args: ["other-wrapper.js", "--profile", "acp", "--", "@deepseek-ai/dsh/lib/bin.js"],
+        };
+        expect(yield* isolateDeepSeekProbeHistory("node", afterSeparatorSpawn)).toBe(
+          afterSeparatorSpawn,
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("AcpRegistryDriver periodic polling", () => {
+  const pollingLayer = TestProviderHost.layer({ runBackgroundWork: true }).pipe(
+    Layer.provideMerge(AcpRegistryRuntimeCoordinator.layer),
+    Layer.provideMerge(IdAllocator.layer),
+    Layer.provideMerge(McpProviderSessions.layer),
+    Layer.provideMerge(
+      Layer.succeed(
+        ProviderEventLoggers.ProviderEventLoggers,
+        ProviderEventLoggers.NoOpProviderEventLoggers,
+      ),
+    ),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+
+  it.effect(
+    "skips startup and interval probes for third-party ACP agents, persists live catalogs, and probes on manual refresh",
+    () =>
+      Effect.gen(function* () {
+        const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+        const instanceId = ProviderInstanceId.make("acpRegistry_no_auto_probe");
+        let inspectCount = 0;
+        let resolveCount = 0;
+        const catalog = {
+          ...catalogWithInspection({
+            status: "ready",
+            agentId: "hermes",
+            version: null,
+            distribution: "local",
+          }),
+          inspect: () =>
+            Effect.sync(() => {
+              inspectCount += 1;
+              return {
+                status: "ready" as const,
+                agentId: "hermes",
+                version: null,
+                distribution: "local" as const,
+              };
+            }),
+          resolve: () =>
+            Effect.sync(() => {
+              resolveCount += 1;
+              return {
+                distribution: "local" as const,
+                spawn: { command: "hermes", args: ["acp"] },
+              };
+            }),
+        };
+
+        const instance = yield* AcpRegistryDriver.create({
+          instanceId,
+          displayName: "Hermes Test",
+          enabled: true,
+          environment: [],
+          config: decodeSettings({ source: "local", commandPath: "hermes" }),
+        }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
+
+        yield* TestClock.adjust("10 minutes");
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("10 minutes");
+        yield* Effect.yieldNow;
+        expect(resolveCount).toBe(0);
+        expect(inspectCount).toBe(1);
+        expect((yield* instance.snapshot.getSnapshot).status).toBe("ready");
+
+        // Real session updates live configuration and persists the model catalog to disk.
+        const persisted = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter(
+            (snapshot) => snapshot.models.map((m) => m.slug).join() === "real-model-a,real-model-b",
+          ),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* coordinator.publishLiveConfiguration(
+          instanceId,
+          normalizeAcpRegistryLiveConfiguration([], undefined, {
+            currentModelId: "real-model-a",
+            availableModels: [
+              { modelId: "real-model-a", name: "Real Model A" },
+              { modelId: "real-model-b", name: "Real Model B" },
+            ],
+          }),
+        );
+        expect(Option.isSome(yield* Fiber.join(persisted))).toBe(true);
+        yield* coordinator.clearLiveConfiguration(instanceId);
+
+        // Fresh instance restores the persisted catalog on startup with zero probes.
+        const restarted = yield* AcpRegistryDriver.create({
+          instanceId,
+          displayName: "Hermes Test",
+          enabled: true,
+          environment: [],
+          config: decodeSettings({ source: "local", commandPath: "hermes" }),
+        }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
+
+        yield* TestClock.adjust("10 minutes");
+        yield* Effect.yieldNow;
+        expect(resolveCount).toBe(0);
+        const restoredSnapshot = yield* restarted.snapshot.getSnapshot;
+        expect(restoredSnapshot.models.map((m) => m.slug)).toEqual([
+          "real-model-a",
+          "real-model-b",
+        ]);
+
+        // Explicit manual refresh is allowed to probe once on demand.
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "acp-manual-probe-",
+        });
+        const agentPath = path.join(directory, "agent.mjs");
+        const modelsPath = path.join(directory, "models.json");
+        yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
+        yield* fileSystem.writeFileString(
+          modelsPath,
+          JSON.stringify(["manual-model-a", "manual-model-b"]),
+        );
+        const manualInstance = yield* AcpRegistryDriver.create({
+          instanceId: ProviderInstanceId.make("acpRegistry_manual_probe"),
+          displayName: "Manual Test",
+          enabled: true,
+          environment: [],
+          config: decodeSettings({ source: "local", commandPath: process.execPath }),
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+            ...catalog,
+            resolve: () =>
+              Effect.sync(() => {
+                resolveCount += 1;
+                return {
+                  distribution: "local" as const,
+                  spawn: { command: process.execPath, args: [agentPath, modelsPath] },
+                };
+              }),
+          }),
+        );
+        yield* manualInstance.snapshot.refresh;
+        expect(resolveCount).toBeGreaterThanOrEqual(1);
+      }).pipe(Effect.provide(pollingLayer)),
   );
 });

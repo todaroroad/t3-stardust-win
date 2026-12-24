@@ -489,36 +489,46 @@ const discoverAcpRegistryModelOptions = Effect.fn("AcpRegistryProbe.discoverMode
   },
 );
 
-const isolateDeepSeekProbeHistory = Effect.fn("AcpRegistryProbe.isolateDeepSeekProbeHistory")(
-  function* (commandPath: string, spawn: AcpSessionRuntime.AcpSpawnInput) {
-    const executable = (commandPath || spawn.command).split(/[\\/]/u).at(-1) ?? "";
-    if (!/^dsh(?:\.cmd|\.exe)?$/iu.test(executable)) return spawn;
+function isDeepSeekHarnessCommand(
+  commandPath: string,
+  spawn: AcpSessionRuntime.AcpSpawnInput,
+  launcherArgs: ReadonlyArray<string>,
+): boolean {
+  const executable = (commandPath || spawn.command).split(/[\\/]/u).at(-1) ?? "";
+  if (/^(?:dsh|deepseek[\s_-]?harness)(?:\.cmd|\.exe)?$/iu.test(executable)) return true;
+  // Electron/Node launchers invoke @deepseek-ai/dsh/lib/bin.js via args instead of a dsh binary.
+  return launcherArgs.some((arg) => /@deepseek-ai[\\/]dsh[\\/]/iu.test(arg));
+}
 
-    const argumentSeparator = spawn.args.indexOf("--");
-    const launcherArgs =
-      argumentSeparator === -1 ? spawn.args : spawn.args.slice(0, argumentSeparator);
-    const usesAcpProfile =
-      launcherArgs[0] === "acp" ||
-      launcherArgs.includes("--profile=acp") ||
-      launcherArgs.some((arg, index) => arg === "--profile" && launcherArgs[index + 1] === "acp");
-    if (!usesAcpProfile) return spawn;
+export const isolateDeepSeekProbeHistory = Effect.fn(
+  "AcpRegistryProbe.isolateDeepSeekProbeHistory",
+)(function* (commandPath: string, spawn: AcpSessionRuntime.AcpSpawnInput) {
+  const argumentSeparator = spawn.args.indexOf("--");
+  const launcherArgs =
+    argumentSeparator === -1 ? spawn.args : spawn.args.slice(0, argumentSeparator);
+  if (!isDeepSeekHarnessCommand(commandPath, spawn, launcherArgs)) return spawn;
 
-    // DeepSeek persists session/new before any prompt and does not advertise session/delete.
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dsh-acp-probe-" });
-    const patchPath = path.join(directory, "probe.json");
-    const patch = yield* encodeJson([
-      { id: "session-persistence-jsonl", config: { root: path.join(directory, "sessions") } },
-      { id: "session-projection-cache", disabled: true },
-    ]);
-    yield* fs.writeFileString(patchPath, patch);
-    return {
-      ...spawn,
-      args: [...launcherArgs, "--patch", patchPath, ...spawn.args.slice(launcherArgs.length)],
-    };
-  },
-);
+  const usesAcpProfile =
+    launcherArgs[0] === "acp" ||
+    launcherArgs.includes("--profile=acp") ||
+    launcherArgs.some((arg, index) => arg === "--profile" && launcherArgs[index + 1] === "acp");
+  if (!usesAcpProfile) return spawn;
+
+  // DeepSeek persists session/new before any prompt and does not advertise session/delete.
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dsh-acp-probe-" });
+  const patchPath = path.join(directory, "probe.json");
+  const patch = yield* encodeJson([
+    { id: "session-persistence-jsonl", config: { root: path.join(directory, "sessions") } },
+    { id: "session-projection-cache", disabled: true },
+  ]);
+  yield* fs.writeFileString(patchPath, patch);
+  return {
+    ...spawn,
+    args: [...launcherArgs, "--patch", patchPath, ...spawn.args.slice(launcherArgs.length)],
+  };
+});
 
 export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeConfiguration")(
   function* (input: AcpRegistryConfigurationProbeInput) {
