@@ -410,7 +410,13 @@ jobs:
 
             WORK_LINUX="$(mktemp -d)"
             tar -xzf "release-linux/t3-${RELEASE_VERSION}-linux-x64.tar.gz" -C "$WORK_LINUX"
-            mv "$WORK_LINUX/t3-${RELEASE_VERSION}-linux-x64" "$WORK_LINUX/T3M-${RELEASE_VERSION}-linux-x64"
+            EXTRACTED_DIR="$(find "$WORK_LINUX" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+            if [[ -z "${EXTRACTED_DIR}" || ! -d "${EXTRACTED_DIR}" ]]; then
+              echo "ERROR: Could not locate extracted Linux CLI directory inside ${WORK_LINUX}"
+              ls -la "$WORK_LINUX"
+              exit 1
+            fi
+            mv "${EXTRACTED_DIR}" "$WORK_LINUX/T3M-${RELEASE_VERSION}-linux-x64"
             ln -sf t3 "$WORK_LINUX/T3M-${RELEASE_VERSION}-linux-x64/t3m"
             printf '%s\n' "${RELEASE_VERSION}" > "$WORK_LINUX/T3M-${RELEASE_VERSION}-linux-x64/.install-complete"
 
