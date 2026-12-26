@@ -9,7 +9,7 @@ import {
   wantedOlderSettledPages,
   type OlderSettledScope,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 

@@ -1,5 +1,7 @@
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import type { OrchestrationV2RunStatus } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import { useThreadProjection } from "~/state/entities";
 import {
   CheckCircle2Icon,
   ChevronRightIcon,
@@ -229,16 +231,20 @@ function GroupKindIcon({
 }
 
 export const T3mLiveExecutionCapsule = memo(function T3mLiveExecutionCapsule({
-  projection,
+  threadRef,
+  projection: explicitProjection,
   shell,
   isDraftHeroState,
   composerCollapsed = false,
 }: {
-  readonly projection: ThreadStructure | null | undefined;
+  readonly threadRef?: ScopedThreadRef | null | undefined;
+  readonly projection?: ThreadStructure | null | undefined;
   readonly shell: EnvironmentThreadShell | null | undefined;
   readonly isDraftHeroState?: boolean | undefined;
   readonly composerCollapsed?: boolean | undefined;
 }) {
+  const subscribedProjection = useThreadProjection(threadRef ?? null)?.projection ?? null;
+  const projection = explicitProjection ?? subscribedProjection;
   const [open, setOpen] = useState(false);
   const effectiveOpen = open && !composerCollapsed;
   const [expandedGroupIds, setExpandedGroupIds] = useState<ReadonlySet<string>>(() => new Set());

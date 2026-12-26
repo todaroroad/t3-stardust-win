@@ -40,7 +40,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../../searchQueryHistoryStore";
 import { attachSidebarTree } from "../../lib/sidebarTree";
-import { type EnvironmentId, type ProjectId, type ScopedProjectRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   dropThreadContext,
@@ -111,13 +112,11 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
-import {
-  AuthOrchestrationOperateScope,
-  type ContextMenuSource,
-  type ScopedThreadRef,
-  type ThreadGroup,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   isShownUnderParent,
   resolveListedAncestorThreadRef,
@@ -350,6 +349,7 @@ import { isSidebarUtilityPage } from "../../components/sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../../lib/terminalFocus";
 import { SidebarThreadHeader } from "../../components/sidebar/SidebarThreadHeader";
+import { createSearchHighlight } from "../../components/sidebar/SidebarSearchResults";
 import { SidebarProjectScopeMenu } from "../../components/sidebar/SidebarProjectScopeMenu";
 import { TooltipScrollDismissArea } from "../../components/ui/tooltip";
 import {
@@ -1312,6 +1312,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const gt = useGT();
   const messages = useMessages();
   const scopeMenuRef = useRef<HTMLSpanElement>(null);
+  const projectScopeTriggerRef = useRef<HTMLButtonElement>(null);
   const excludedIds = useUiStateStore((store) => store.sidebarExcludedEnvironmentIds);
   const excludedEnvironmentIds = new Set(excludedIds);
   const {
@@ -1446,6 +1447,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [searchHighlightKey, setSearchHighlightKey] = useState<string | null>(null);
   const [scrollActiveSearchResult, setScrollActiveSearchResult] = useState(true);
   const [isKeyboardSearchHighlight, setIsKeyboardSearchHighlight] = useState(false);
+  const [searchHighlight] = useState(createSearchHighlight);
+  useEffect(() => {
+    searchHighlight.setState({
+      key: searchHighlightKey,
+      isKeyboard: isKeyboardSearchHighlight,
+      scrollIntoView: scrollActiveSearchResult,
+    });
+  }, [searchHighlight, searchHighlightKey, isKeyboardSearchHighlight, scrollActiveSearchResult]);
   const connectedEnvironmentIds = useConnectedEnvironmentIds().filter(
     (id) => !excludedEnvironmentIds.has(id),
   );
@@ -1592,7 +1601,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // already lists the row; the active row's ref callback scrolls to it.
   const activeCardClickOrigin = useActiveSidebarCardClickOrigin();
   const prevRouteKeyForOriginRef = useRef<string | null>(routeRowThreadKey);
-  const { widensScope: revealWidensScope } = resolveSidebarRouteReveal({
+  const { hiddenThread: revealHiddenThread } = resolveSidebarRouteReveal({
     reveal: routeReveal,
     routeKey: routeRevealKey,
     routeKeyInPlace,
@@ -1605,6 +1614,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? threads.find((candidate) => threadShellKey(candidate) === key)
         : undefined,
   });
+  const revealWidensScope = revealHiddenThread !== null;
   if (!revealWidensScope && wasRecentSidebarCardClick(routeRowThreadKey)) {
     routeReveal.suppressScrollForKey = routeRowThreadKey;
     completeSidebarRouteReveal(routeReveal);
@@ -2218,16 +2228,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     { locked: searchHighlightKey !== null || threadSearch.isSettled },
   );
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
-  const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
-    searchThreadList(searchCandidates, threadSearchQuery, new Set(messageOrder.keys), undefined, {
+  const { results: threadSearchResults, contentMatches: threadContentResults } = searchThreadList(
+    searchCandidates,
+    threadSearchQuery,
+    new Map(messageOrder.keys.map((key) => [key, { leads: false }])),
+    undefined,
+    {
       projectTitleOf: searchProjectTitleOf,
       ...(searchEnvironmentLabelOf === undefined
         ? {}
         : { environmentLabelOf: searchEnvironmentLabelOf }),
       // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
       titleLimit: 50,
-    });
-  const threadSearchResults = [...threadTitleResults, ...threadContentResults];
+    },
+  );
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
     threadContentResults.flatMap((thread) => {
@@ -4824,6 +4838,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           <>
             <span className="contents" ref={scopeMenuRef}>
               <SidebarProjectScopeMenu
+                triggerRef={projectScopeTriggerRef}
                 environments={environments}
                 excludedEnvironmentIds={excludedEnvironmentIds}
                 onChangeEnvironmentFilter={changeEnvironmentFilter}
@@ -4863,8 +4878,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         onSearchFocus={() => setSearchFocused(true)}
         onSearchKeyDown={handleThreadSearchKeyDown}
         isSearching={isSearchingThreads}
-        searchResultCount={searchResultKeys.length}
-        activeSearchResultIndex={activeSearchResultIndex}
+        searchResultKeys={searchResultKeys}
+        searchHighlight={searchHighlight}
         onClearSearch={clearThreadSearch}
       />
     </SidebarGroup>

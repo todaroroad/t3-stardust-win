@@ -106,7 +106,6 @@ export function renderMarkdownCarousel(
           onImageExpand={state.expandMedia}
           onUseArtifactTemplate={state.onUseArtifactTemplate}
           onRunShellCommand={!state.isStreaming ? state.onRunShellCommand : undefined}
-          sourceControlMedia={state.sourceControlMedia}
           sourceControlMediaRepository={state.sourceControlMediaRepository}
           headingLevelOffset={state.headingLevelOffset}
         />

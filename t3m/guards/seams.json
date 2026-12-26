@@ -71,7 +71,7 @@
       "id": "P0.telemetry-off.otel",
       "priority": "P0",
       "file": "packages/shared/src/otelEnvironment.ts",
-      "mustInclude": ["(telemetry.value ?? false) &&"]
+      "mustInclude": ["const configuredTier = input.configuredTier ?? \"off\";"]
     },
     {
       "id": "P0.mobile-anti-keyboard.lib",

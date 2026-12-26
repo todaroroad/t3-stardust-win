@@ -1,8 +1,5 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import {
-  FILESYSTEM_METADATA_BATCH_LIMIT,
-  FILESYSTEM_METADATA_PATH_MAX_LENGTH,
-} from "@t3tools/contracts";
+import { FILESYSTEM_METADATA_BATCH_LIMIT, FILESYSTEM_METADATA_PATH_MAX_LENGTH } from "@t3tools/contracts/filesystem";
 import {
   isAbsolutePath,
   isNetworkPath,

@@ -1,10 +1,12 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useLocale } from "gt-react";
 import { ArrowLeftRightIcon, ChevronRightIcon } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../../components/ui/popover";
 import { cn } from "~/lib/utils";
+import { useThreadProjection } from "~/state/entities";
 import { getT3mRate, isT3mCny, useT3mQuotaUiTick } from "../quota/quotaRuntimeBridge";
 import { SessionThroughputSparkline } from "./SessionThroughputSparkline";
 import { formatSessionMoney } from "./sessionPricing";
@@ -55,12 +57,16 @@ function StatRow({
 }
 
 export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
-  projection,
+  threadRef,
+  projection: explicitProjection,
   disconnected = false,
 }: {
-  readonly projection: ThreadStructure | null | undefined;
+  readonly threadRef?: ScopedThreadRef | null | undefined;
+  readonly projection?: ThreadStructure | null | undefined;
   readonly disconnected?: boolean;
 }) {
+  const subscribedProjection = useThreadProjection(threadRef ?? null)?.projection ?? null;
+  const projection = explicitProjection ?? subscribedProjection;
   const locale = useLocale();
   const isZh = locale.startsWith("zh");
   useT3mQuotaUiTick();

@@ -1,4 +1,4 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import { useSyncExternalStore } from "react";
 
 export const THREAD_FAVORITES_STORAGE_KEY = "t3m:thread-favorites:v1";

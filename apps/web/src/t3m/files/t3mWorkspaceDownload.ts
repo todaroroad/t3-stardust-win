@@ -4,13 +4,10 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type AssetResource,
-  AuthFilesystemWriteScope,
-  type EnvironmentId,
-  type ProjectEntry,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 import { isHostPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { useMessages } from "gt-react";
 import { useState } from "react";
@@ -26,7 +23,7 @@ import { readEnvironmentScope } from "~/state/session";
 
 import {
   confirmProjectFileQueryData,
-  getUnsavedProjectFileQueryData,
+  getOptimisticProjectFileQueryData,
 } from "../../components/files/projectFilesQueryState";
 
 const MAX_ZIP_FILES = 250;
@@ -361,7 +358,7 @@ export function useWorkspaceFileDownloader(environmentId: EnvironmentId, cwd: st
     fileName: string,
   ): Promise<Blob | null> => {
     if (!relativePath || isHostPath(relativePath)) return null;
-    const unsaved = getUnsavedProjectFileQueryData(environmentId, cwd, relativePath);
+    const unsaved = getOptimisticProjectFileQueryData(environmentId, cwd, relativePath);
     if (!unsaved) return null;
     if (readEnvironmentScope(environmentId, AuthFilesystemWriteScope)) {
       const writeResult = await runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {

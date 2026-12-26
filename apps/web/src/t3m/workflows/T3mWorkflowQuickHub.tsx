@@ -11,18 +11,12 @@ import {
   listedWorkflowRuns,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
-import {
-  AuthOrchestrationOperateScope,
-  isListedThreadLineage,
-  type EnvironmentId,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
-  type ProjectId,
-  type ScheduledTask,
-  type ScopedThreadRef,
-  type ThreadId,
-  type WorkflowSummary,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isListedThreadLineage, type OrchestrationV2Run, type OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { WorkflowSummary } from "@t3tools/contracts/workflow";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";

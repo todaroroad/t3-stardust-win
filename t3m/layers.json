@@ -59,6 +59,7 @@
         "scripts/build-desktop-artifact.ts",
         "assets/prod/",
         "apps/web/package.json",
+        "apps/web/tsconfig.json",
         "apps/server/package.json",
         "packages/contracts/package.json",
         "packages/shared/package.json",

@@ -47,6 +47,7 @@ describe("isChunkLoadError", () => {
     ["error loading dynamically imported module: https://app.t3.codes/assets/a.js", true],
     ["Importing a module script failed.", true],
     ["Unable to preload CSS for /assets/ChatView-abc123.css", true],
+    ["Unable to preload CSS for /assets/route.css", true],
     [
       'Failed to load module script: Expected a JavaScript-or-Wasm module script but the server responded with a MIME type of "text/html".',
       true,
