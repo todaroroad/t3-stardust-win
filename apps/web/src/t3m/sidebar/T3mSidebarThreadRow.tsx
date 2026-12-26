@@ -191,10 +191,8 @@ import { ActivityShimmerOverlay } from "../../components/chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { useThreadIntentPrefetch } from "../../components/sidebar/useThreadIntentPrefetch";
-import {
-  isThreadHeldCompletedUnread,
-  useHeldCompletedThreadsVersion,
-} from "./t3mSidebarUiState";
+import { isThreadHeldCompletedUnread, useHeldCompletedThreadsVersion } from "./t3mSidebarUiState";
+import { T3mThreadFavoriteBadges } from "../favorites/T3mThreadFavoriteBadges";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -976,6 +974,7 @@ type SidebarThreadRowProps = {
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
   onProjectClick?: ((environmentId: EnvironmentId, projectId: ProjectId) => void) | undefined;
   isProjectScoped?: boolean | undefined;
+  hideFavoriteFolderId?: string | null | undefined;
   rowSlotId?: string | undefined;
   isPrimarySlot?: boolean | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
@@ -1934,6 +1933,39 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       .filter((item) => item.node !== null)
       .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
   };
+  const renderBottomLineWithFavorites = (tokens: ReadonlyArray<SidebarRowToken>) => {
+    if (props.preview || (titleLine === "bottom" && !inFolderVariant)) {
+      return renderLine("bottom", tokens);
+    }
+    const favNode = (
+      <T3mThreadFavoriteBadges
+        threadRef={threadRef}
+        titleSnapshot={thread.title}
+        projectTitleSnapshot={props.projectDisplayName}
+        hideFavoriteFolderId={props.hideFavoriteFolderId}
+        variant="card"
+      />
+    );
+    const items = tokens
+      .map((token) => ({ token, node: nodeFor(token) }))
+      .filter((item) => item.node !== null);
+    // Replaces the first spacer so inline favorite badges claim the full spare row width.
+    const spacerIndex = items.findIndex((item) => item.token.id === "spacer");
+    if (spacerIndex >= 0) {
+      return items.map((item, idx) =>
+        idx === spacerIndex ? (
+          <Fragment key="t3m-favorite-badges">{favNode}</Fragment>
+        ) : (
+          <Fragment key={item.token.key}>{item.node}</Fragment>
+        ),
+      );
+    }
+    const envIndex = items.findIndex((item) => item.token.id === "environment");
+    const insertAt = envIndex >= 0 ? envIndex + 1 : 0;
+    const nodes = items.map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
+    nodes.splice(insertAt, 0, <Fragment key="t3m-favorite-badges">{favNode}</Fragment>);
+    return nodes;
+  };
   const titleLine =
     (["top", "middle", "bottom"] as const).find((line) =>
       props.layout[line].some((token) => token.id === "title"),
@@ -2037,7 +2069,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
       )}
     >
-      {renderLine("bottom", tokensFor("bottom"))}
+      {renderBottomLineWithFavorites(tokensFor("bottom"))}
     </div>
   );
   const titleLineItems = renderLine("middle", tokensFor("middle"));
@@ -2184,6 +2216,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : multiline ? (
               titleLineItems
             ) : null}
+            {multiline || props.preview ? null : (
+              <T3mThreadFavoriteBadges
+                threadRef={threadRef}
+                titleSnapshot={thread.title}
+                projectTitleSnapshot={props.projectDisplayName}
+                hideFavoriteFolderId={props.hideFavoriteFolderId}
+                variant="compact"
+              />
+            )}
             {pinIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
@@ -2583,6 +2624,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   onSelect: () => void;
   onProjectClick?: ((environmentId: EnvironmentId, projectId: ProjectId) => void) | undefined;
   isProjectScoped?: boolean | undefined;
+  hideFavoriteFolderId?: string | null | undefined;
   onContextMenu: (
     threadRef: ScopedThreadRef,
     position: { x: number; y: number },
@@ -2864,6 +2906,13 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                   )}
                   <span>{envText}</span>
                 </span>
+                <T3mThreadFavoriteBadges
+                  threadRef={threadRef}
+                  titleSnapshot={thread.title}
+                  projectTitleSnapshot={props.projectDisplayName ?? props.project?.title ?? null}
+                  hideFavoriteFolderId={props.hideFavoriteFolderId}
+                  variant="search"
+                />
                 {props.onProjectClick ? (
                   <span
                     role="button"

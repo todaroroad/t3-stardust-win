@@ -79,6 +79,8 @@ const EMPTY_FOLDERS: readonly T3mThreadFavoriteFolder[] = [];
 let didPurgeObsoleteKeys = false;
 let cachedRaw: string | null | undefined;
 let cachedFolders: readonly T3mThreadFavoriteFolder[] = EMPTY_FOLDERS;
+let cachedByThreadKeySource: readonly T3mThreadFavoriteFolder[] | undefined;
+let cachedByThreadKey: Map<string, readonly T3mThreadFavoriteFolder[]> = new Map();
 let activeFavoriteFolderId: string | null = null;
 
 export function purgeObsoleteT3mLocalStorageKeys(force = false): void {
@@ -283,6 +285,68 @@ export function useThreadFavoriteFolders(): readonly T3mThreadFavoriteFolder[] {
   return useSyncExternalStore(
     subscribeFavoriteFolders,
     readThreadFavoriteFolders,
+    () => EMPTY_FOLDERS,
+  );
+}
+
+function getFoldersByThreadKeyMap(
+  folders: readonly T3mThreadFavoriteFolder[],
+): ReadonlyMap<string, readonly T3mThreadFavoriteFolder[]> {
+  if (cachedByThreadKeySource === folders) return cachedByThreadKey;
+  const next = new Map<string, T3mThreadFavoriteFolder[]>();
+  for (const folder of folders) {
+    for (const entry of folder.threads) {
+      const key = favoriteThreadEntryKey(entry);
+      const bucket = next.get(key);
+      if (bucket) {
+        bucket.push(folder);
+      } else {
+        next.set(key, [folder]);
+      }
+    }
+  }
+  const previous = cachedByThreadKey;
+  const stabilized = new Map<string, readonly T3mThreadFavoriteFolder[]>();
+  for (const [key, list] of next) {
+    const prevList = previous.get(key);
+    if (
+      prevList &&
+      prevList.length === list.length &&
+      prevList.every((folder, idx) => {
+        const nextFolder = list[idx];
+        return (
+          nextFolder !== undefined &&
+          folder.id === nextFolder.id &&
+          folder.name === nextFolder.name &&
+          folder.icon === nextFolder.icon &&
+          folder.color === nextFolder.color
+        );
+      })
+    ) {
+      stabilized.set(key, prevList);
+    } else {
+      stabilized.set(key, list);
+    }
+  }
+  cachedByThreadKeySource = folders;
+  cachedByThreadKey = stabilized;
+  return stabilized;
+}
+
+export function readThreadFavoriteFoldersForKey(
+  threadKey: string,
+): readonly T3mThreadFavoriteFolder[] {
+  const folders = readThreadFavoriteFolders();
+  if (folders.length === 0) return EMPTY_FOLDERS;
+  return getFoldersByThreadKeyMap(folders).get(threadKey) ?? EMPTY_FOLDERS;
+}
+
+export function useThreadFavoriteFoldersForKey(
+  threadKey: string,
+): readonly T3mThreadFavoriteFolder[] {
+  return useSyncExternalStore(
+    subscribeFavoriteFolders,
+    () => readThreadFavoriteFoldersForKey(threadKey),
     () => EMPTY_FOLDERS,
   );
 }

@@ -23,11 +23,11 @@ import {
   favoriteThreadEntryKey,
   removeThreadFromFavoriteFolder,
   requestOpenFavoriteFolderEditor,
-  runThreadFavoriteContextMenuAction,
   setActiveFavoriteFolderId,
   useActiveFavoriteFolderId,
   useThreadFavoriteFolders,
 } from "../favorites/threadFavoritesStore";
+import { T3mThreadFavoritePickerHost } from "../favorites/T3mThreadFavoriteBadges";
 import { T3mAllProjectsPinnedHeader, T3mAllProjectsTopWorkbench } from "./T3mAllProjectsWorkbench";
 import {
   T3mThreadExportDialogHost,
@@ -4463,7 +4463,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   threadCanStartHandoff(thread.handoff) &&
                   readCanMoveThreads(threadRef.environmentId),
                 canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-                favoriteThreadRef: threadRef,
                 canRename: !fromSearch,
                 // With Labs off, an open window still offers its way back.
                 canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
@@ -4488,15 +4487,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
-        const favHandled = runThreadFavoriteContextMenuAction(clicked.value, {
-          environmentId: threadRef.environmentId,
-          threadId: threadRef.threadId,
-          titleSnapshot: thread.title,
-          projectTitleSnapshot:
-            projectGroupByMemberKey.get(`${thread.environmentId}:${thread.projectId}`)
-              ?.displayName ?? null,
-        });
-        if (favHandled.handled) return;
         if (
           threadActionRequiresOperate(clicked.value) &&
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value), messages)
@@ -5331,6 +5321,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           isProjectScoped={
                             activeFavoriteFolder === null && projectScopeKeys.length === 1
                           }
+                          hideFavoriteFolderId={activeFavoriteFolder?.id ?? null}
                         />
                       );
                     };
@@ -5806,6 +5797,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       />
       <T3mThreadExportDialogHost />
       <T3mWorkflowQuickHubHost />
+      <T3mThreadFavoritePickerHost />
     </SidebarFolderDrop>
   );
 }

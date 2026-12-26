@@ -7,6 +7,10 @@ import {
   type ThreadActionMenuState,
 } from "../../components/threadActionMenu.logic";
 import {
+  computeVisibleFavoritePills,
+  estimateFavoritePillWidthPx,
+} from "./T3mThreadFavoriteBadges";
+import {
   buildThreadFavoriteContextMenuItem,
   createThreadFavoriteFolder,
   deleteThreadFavoriteFolder,
@@ -16,6 +20,7 @@ import {
   purgeObsoleteT3mLocalStorageKeys,
   readActiveFavoriteFolderId,
   readThreadFavoriteFolders,
+  readThreadFavoriteFoldersForKey,
   removeThreadFromFavoriteFolder,
   reorderThreadFavoriteFolders,
   runThreadFavoriteContextMenuAction,
@@ -270,5 +275,68 @@ describe("threadFavoritesStore", () => {
     expect(favItem?.disabled).not.toBe(true);
     expect(favItem?.children?.[0]?.checked).toBe(true);
     expect(threadActionRequiresOperate(`favorite:toggle:${folder.id}`)).toBe(false);
+
+    // Sidebar right-click menu omits favoriteThreadRef so it stays slim without native auto-close issues.
+    const slimSidebarItems = buildSidebarThreadMenuItems({
+      ...sampleMenuState,
+      canMoveWorkspace: true,
+      confirmsDelete: true,
+    });
+    expect(slimSidebarItems.find((item) => item.id === "favorite")).toBeUndefined();
+  });
+
+  it("keeps per-thread derived folder lists referentially stable and reflects renames immediately", () => {
+    const f1 = createThreadFavoriteFolder({
+      name: "记忆信息",
+      icon: "bookmark",
+      color: "indigo",
+      initialThread: { environmentId: "env-a", threadId: "t-1", titleSnapshot: "会话一" },
+    });
+    const f2 = createThreadFavoriteFolder({
+      name: "待办",
+      icon: "star",
+      color: "emerald",
+      initialThread: { environmentId: "env-a", threadId: "t-2", titleSnapshot: "会话二" },
+    });
+
+    const emptyBefore = readThreadFavoriteFoldersForKey("env-a:missing");
+    const t1Before = readThreadFavoriteFoldersForKey("env-a:t-1");
+    const t2Before = readThreadFavoriteFoldersForKey("env-a:t-2");
+    expect(emptyBefore).toHaveLength(0);
+    expect(t1Before.map((f) => f.name)).toEqual(["记忆信息"]);
+    expect(t2Before.map((f) => f.name)).toEqual(["待办"]);
+
+    // Renaming f1 updates t-1 immediately without breaking reference stability for t-2 or un-favorited rows.
+    updateThreadFavoriteFolder(f1.id, { name: "长期记忆", color: "sky" });
+    const emptyAfter = readThreadFavoriteFoldersForKey("env-a:missing");
+    const t1After = readThreadFavoriteFoldersForKey("env-a:t-1");
+    const t2After = readThreadFavoriteFoldersForKey("env-a:t-2");
+    expect(emptyAfter).toBe(emptyBefore);
+    expect(t2After).toBe(t2Before);
+    expect(t1After.map((f) => `${f.name}:${f.color}`)).toEqual(["长期记忆:sky"]);
+
+    deleteThreadFavoriteFolder(f2.id);
+    expect(readThreadFavoriteFoldersForKey("env-a:t-2")).toBe(emptyBefore);
+    expect(readThreadFavoriteFoldersForKey("env-a:t-1")).toBe(t1After);
+  });
+
+  it("computes visible favorite pills and +N overflow deterministically without clipping at narrow widths", () => {
+    expect(computeVisibleFavoritePills([], 200)).toEqual({ visibleCount: 0, hiddenCount: 0 });
+    expect(estimateFavoritePillWidthPx("常用的软件可能会修bug")).toBeLessThanOrEqual(108);
+
+    const names = ["记忆信息", "常用测试", "常用的软件可能会修bug", "待办"];
+    expect(computeVisibleFavoritePills(names, 500)).toEqual({ visibleCount: 4, hiddenCount: 0 });
+    expect(computeVisibleFavoritePills(names, 180)).toEqual({ visibleCount: 2, hiddenCount: 2 });
+    expect(computeVisibleFavoritePills(names, 95)).toEqual({ visibleCount: 1, hiddenCount: 3 });
+    expect(computeVisibleFavoritePills(names, 0)).toEqual({ visibleCount: 0, hiddenCount: 4 });
+    expect(computeVisibleFavoritePills(names, 500, { maxVisibleCap: 1 })).toEqual({
+      visibleCount: 1,
+      hiddenCount: 3,
+    });
+
+    const twelveNames = Array.from({ length: 12 }, (_, idx) => `夹${idx + 1}`);
+    const res12 = computeVisibleFavoritePills(twelveNames, 100);
+    expect(res12.visibleCount + res12.hiddenCount).toBe(12);
+    expect(res12.hiddenCount).toBeGreaterThanOrEqual(10);
   });
 });
