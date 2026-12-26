@@ -5,7 +5,10 @@ import {
   nodeProcessRuntimeAttributes,
   processServiceInstanceId,
 } from "@t3tools/shared/observability";
-import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
+import {
+  isRelayTracingEnabled,
+  resolveSavedTelemetryTier,
+} from "@t3tools/shared/otelEnvironment";
 import * as RelayTracing from "@t3tools/shared/relayTracing";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -40,18 +43,20 @@ const followSavedTier = Effect.fn("RelayTracing.followSavedTier")(function* (
   const changes = yield* settings.subscribeChanges;
   set(
     yield* settings.getSettings.pipe(
-      Effect.map((saved) => saved.telemetryTier),
+      Effect.map((saved) => resolveSavedTelemetryTier(saved)),
       Effect.orElseSucceed((): TelemetryTier => "off"),
     ),
   );
-  yield* Stream.runForEach(changes, (saved) => Effect.sync(() => set(saved.telemetryTier))).pipe(
-    Effect.forkScoped,
-  );
+  yield* Stream.runForEach(changes, (saved) =>
+    Effect.sync(() => set(resolveSavedTelemetryTier(saved))),
+  ).pipe(Effect.forkScoped);
 });
 
 /** For one-shot CLI commands, which run without the settings service. */
 const readSavedTier = (set: (tier: TelemetryTier) => void) =>
-  Effect.map(ServerSettings.readServerSettingsFromDisk, (saved) => set(saved.telemetryTier));
+  Effect.map(ServerSettings.readServerSettingsFromDisk, (saved) =>
+    set(resolveSavedTelemetryTier(saved)),
+  );
 
 /** Relay traces leave the machine for T3 Connect, so a policy or the `off` tier stops them. */
 export const relayLayer = <E, R>(

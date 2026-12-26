@@ -41,6 +41,13 @@ import {
   resolveSidebarWheelDistancePx,
 } from "./T3mSidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { canLeadThreadList, searchThreadList } from "@t3tools/client-runtime/state/thread-list";
+import {
+  leadFor,
+  nextShownOrder,
+  threadSearchMatchKey,
+  threadSearchSubject,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   activeThreadSortKey,
   sortActiveThreadsByOrderKey,
@@ -1024,5 +1031,63 @@ describe("sidebar wheel scroll guard", () => {
       rowHeight: 76,
     });
     expect(secondPass).toBe(616);
+  });
+});
+
+describe("sidebar search message lead promotion (v0.1.18 parity)", () => {
+  it("promotes a word-matched message hit ahead of project-name-only matches when canLeadThreadList approves", () => {
+    const now = Date.parse("2026-12-26T00:00:00.000Z");
+    const projectOnly = makeThreadFixture({
+      id: ThreadId.make("thread-project-only"),
+      title: "Unrelated routine task",
+      projectId: ProjectId.make("project-alpha"),
+      updatedAt: "2026-12-25T23:00:00.000Z",
+    });
+    const messageHit = makeThreadFixture({
+      id: ThreadId.make("thread-message-hit"),
+      title: "Deep dive notes",
+      projectId: ProjectId.make("project-beta"),
+      updatedAt: "2026-12-25T22:00:00.000Z",
+    });
+    const projectTitleOf = (t: Thread) => (t.projectId === "project-alpha" ? "Alpha" : "Beta");
+    const hitKey = threadSearchMatchKey({
+      environmentId: messageHit.environmentId,
+      threadId: messageHit.id,
+    });
+    const serverMatch = {
+      environmentId: messageHit.environmentId,
+      threadId: messageHit.id,
+      projectId: messageHit.projectId,
+      source: "user" as const,
+      quality: 1,
+      snippet: "discussed alpha migration details",
+      messageCreatedAt: "2026-12-25T22:00:00.000Z",
+    };
+    const subjectByKey = new Map([
+      [hitKey, threadSearchSubject(messageHit, projectTitleOf(messageHit))],
+    ]);
+    const messageOrder = nextShownOrder(null, "alpha", [hitKey], Number.POSITIVE_INFINITY, {
+      locked: false,
+      canLead: (key) =>
+        canLeadThreadList({
+          match: key === hitKey ? serverMatch : undefined,
+          subject: subjectByKey.get(key),
+          openThreadKey: null,
+          query: "alpha",
+          now,
+        }),
+    });
+    const leadKey = leadFor(messageOrder, "alpha");
+    expect(leadKey).toBe(hitKey);
+
+    const { results, contentMatches } = searchThreadList(
+      [projectOnly, messageHit],
+      "alpha",
+      new Map(messageOrder.keys.map((key) => [key, { leads: key === leadKey }])),
+      undefined,
+      { projectTitleOf, titleLimit: 50 },
+    );
+    expect(results.map((t) => t.id)).toEqual([messageHit.id, projectOnly.id]);
+    expect(contentMatches.map((t) => t.id)).toEqual([messageHit.id]);
   });
 });

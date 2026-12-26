@@ -349,6 +349,31 @@ const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
   });
 
 /**
+ * T3M privacy default: an unchosen schema default (`DEFAULT_TELEMETRY_TIER` without
+ * `telemetryTierUpdatedAt`) resolves to `"off"`, while any explicit saved choice
+ * (`telemetryTierUpdatedAt` set, or a non-default tier such as `"full"`/`"off"`) is preserved.
+ */
+export function resolveSavedTelemetryTier(
+  saved:
+    | {
+        readonly telemetryTier: TelemetryTier;
+        readonly telemetryTierUpdatedAt?: string | undefined;
+      }
+    | undefined,
+  enabledByDefault = false,
+): TelemetryTier {
+  if (saved === undefined) return enabledByDefault ? DEFAULT_TELEMETRY_TIER : "off";
+  if (
+    !enabledByDefault &&
+    saved.telemetryTierUpdatedAt === undefined &&
+    saved.telemetryTier === DEFAULT_TELEMETRY_TIER
+  ) {
+    return "off";
+  }
+  return saved.telemetryTier;
+}
+
+/**
  * The tier a host runs at and what locks it. Precedence: managed policy, `DO_NOT_TRACK`,
  * `T3CODE_TELEMETRY_ENABLED=false`, `T3CODE_TELEMETRY_TIER`, `T3CODE_TELEMETRY_ENABLED=true`,
  * CI detection, then the saved choice. An opt-out always wins over an opt-in.

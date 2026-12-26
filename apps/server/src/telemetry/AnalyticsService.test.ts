@@ -118,18 +118,48 @@ const TURN = {
   prompt: "never listed, so never sent",
 };
 
+const EXPLICIT_MINIMAL_SETTINGS = {
+  telemetryTier: "minimal" as const,
+  telemetryTierUpdatedAt: "1970-01-01T00:00:00.000Z",
+};
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService", (it) => {
-  it.effect("Minimal keeps only the listed fields and sends them in batches of one tier", () =>
+  it.effect("defaults to Off in T3M when no choice is saved, and activates after explicit setTier", () =>
     Effect.gen(function* () {
       const batches = yield* sentBy((analytics) =>
         Effect.gen(function* () {
-          for (let index = 0; index < 45; index += 1) {
-            yield* analytics.record("provider.turn.completed", { ...TURN, inputTokens: index });
-          }
-          assert.isFalse(yield* analytics.record("not.a.listed.event", { index: 1 }));
-          assert.isFalse(yield* analytics.record("perf.signal", { kind: "event_loop_stall" }));
+          const initial = yield* analytics.status;
+          assert.equal(initial.effectiveTier, "off");
+          assert.equal(initial.configuredTier, "off");
+          assert.isFalse(yield* analytics.record("feature.used", { feature: "terminal.open" }));
+          yield* analytics.flush;
+          const raised = yield* analytics.setTier({ tier: "minimal", raise: true });
+          assert.equal(raised.effectiveTier, "minimal");
+          assert.equal(raised.configuredTier, "minimal");
+          assert.isTrue(yield* analytics.record("feature.used", { feature: "terminal.open" }));
           yield* analytics.flush;
         }),
+      );
+      assert.deepEqual(
+        batches.map((batch) => [batch.tier, eventNames(batch)]),
+        [["minimal", ["feature.used"]]],
+      );
+    }),
+  );
+
+  it.effect("Minimal keeps only the listed fields and sends them in batches of one tier", () =>
+    Effect.gen(function* () {
+      const batches = yield* sentBy(
+        (analytics) =>
+          Effect.gen(function* () {
+            for (let index = 0; index < 45; index += 1) {
+              yield* analytics.record("provider.turn.completed", { ...TURN, inputTokens: index });
+            }
+            assert.isFalse(yield* analytics.record("not.a.listed.event", { index: 1 }));
+            assert.isFalse(yield* analytics.record("perf.signal", { kind: "event_loop_stall" }));
+            yield* analytics.flush;
+          }),
+        { settings: EXPLICIT_MINIMAL_SETTINGS },
       );
       assert.deepEqual(
         batches.map((batch) => [batch.tier, batch.events.length]),
@@ -303,14 +333,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
 
   it.effect("turning telemetry on again observes connected clients afresh", () =>
     Effect.gen(function* () {
-      const batches = yield* sentBy((analytics) =>
-        Effect.gen(function* () {
-          yield* analytics.watchOwners([{ source: "device", ownerId: "a".repeat(64) }], "client");
-          yield* analytics.flush;
-          yield* analytics.setTier({ tier: "off" });
-          yield* analytics.setTier({ tier: "minimal", raise: true });
-          yield* analytics.flush;
-        }).pipe(Effect.scoped),
+      const batches = yield* sentBy(
+        (analytics) =>
+          Effect.gen(function* () {
+            yield* analytics.watchOwners(
+              [{ source: "device", ownerId: "a".repeat(64) }],
+              "client",
+            );
+            yield* analytics.flush;
+            yield* analytics.setTier({ tier: "off" });
+            yield* analytics.setTier({ tier: "minimal", raise: true });
+            yield* analytics.flush;
+          }).pipe(Effect.scoped),
+        { settings: EXPLICIT_MINIMAL_SETTINGS },
       );
       assert.deepEqual(batches.map(eventNames), [
         ["install.owner_observed"],
@@ -406,7 +441,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
               yield* analytics.record("feature.used", feature("allowed"));
               yield* analytics.flush;
             }),
-          { env },
+          { env, settings: EXPLICIT_MINIMAL_SETTINGS },
         );
         assert.deepEqual(
           batches.flatMap((batch) => batch.events.map((event) => event.properties.feature)),
@@ -417,20 +452,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
 
   it.effect("sends feedback alone, without the install id or host context", () =>
     Effect.gen(function* () {
-      const batches = yield* sentBy((analytics) =>
-        Effect.gen(function* () {
-          yield* analytics.record("feature.used", { feature: "terminal.open" });
-          // An automatic report never carries text, whatever the caller attaches.
-          yield* analytics.record("agent.feedback", {
-            kind: "bug",
-            subject: "general",
-            userRequested: false,
-            expected: "private text",
-            trace: { turns: 1, entries: [{ turn: 1, type: "user", text: "private text" }] },
-          });
-          yield* analytics.record("feature.used", { feature: "preview.open" });
-          yield* analytics.flush;
-        }),
+      const batches = yield* sentBy(
+        (analytics) =>
+          Effect.gen(function* () {
+            yield* analytics.record("feature.used", { feature: "terminal.open" });
+            // An automatic report never carries text, whatever the caller attaches.
+            yield* analytics.record("agent.feedback", {
+              kind: "bug",
+              subject: "general",
+              userRequested: false,
+              expected: "private text",
+              trace: { turns: 1, entries: [{ turn: 1, type: "user", text: "private text" }] },
+            });
+            yield* analytics.record("feature.used", { feature: "preview.open" });
+            yield* analytics.flush;
+          }),
+        { settings: EXPLICIT_MINIMAL_SETTINGS },
       );
       assert.deepEqual(batches.map(eventNames), [
         ["feature.used"],
@@ -478,10 +515,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           yield* analytics.record("feature.used", { feature: "terminal.open" });
           for (let second = 0; second < 120; second += 1) yield* TestClock.adjust("1 second");
         });
-      const retried = yield* sentBy(record, { statuses: [503, 204] });
+      const retried = yield* sentBy(record, {
+        statuses: [503, 204],
+        settings: EXPLICIT_MINIMAL_SETTINGS,
+      });
       assert.lengthOf(retried, 2);
       assert.equal(retried[0]?.events[0]?.uuid, retried[1]?.events[0]?.uuid);
-      assert.lengthOf(yield* sentBy(record, { statuses: [400] }), 1);
+      assert.lengthOf(
+        yield* sentBy(record, { statuses: [400], settings: EXPLICIT_MINIMAL_SETTINGS }),
+        1,
+      );
     }),
   );
 

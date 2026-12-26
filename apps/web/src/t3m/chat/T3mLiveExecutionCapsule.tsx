@@ -1,7 +1,7 @@
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
-import { useThreadProjection } from "~/state/entities";
+import { useQuietThreadProjection } from "~/state/entities";
 import {
   CheckCircle2Icon,
   ChevronRightIcon,
@@ -243,7 +243,7 @@ export const T3mLiveExecutionCapsule = memo(function T3mLiveExecutionCapsule({
   readonly isDraftHeroState?: boolean | undefined;
   readonly composerCollapsed?: boolean | undefined;
 }) {
-  const subscribedProjection = useThreadProjection(threadRef ?? null)?.projection ?? null;
+  const subscribedProjection = useQuietThreadProjection(threadRef ?? null)?.projection ?? null;
   const projection = explicitProjection ?? subscribedProjection;
   const [open, setOpen] = useState(false);
   const effectiveOpen = open && !composerCollapsed;

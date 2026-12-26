@@ -11,10 +11,7 @@ import * as Logger from "effect/Logger";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 
-import {
-  resolveDesktopProductName,
-  verifyWindowsPackagedRuntime,
-} from "./build-desktop-artifact.ts";
+import { verifyWindowsPackagedRuntime } from "./build-desktop-artifact.ts";
 
 const verifyWindowsDesktopArtifactCli = Command.make("verify-windows-desktop-artifact", {
   appDir: Flag.String("app-dir").pipe(
@@ -27,11 +24,11 @@ const verifyWindowsDesktopArtifactCli = Command.make("verify-windows-desktop-art
   verbose: Flag.Boolean("verbose").pipe(Flag.withDefault(false)),
 }).pipe(
   Command.withDescription("Verify a Windows desktop artifact's packaged natives load."),
-  Command.withHandler(({ appDir, arch, buildVersion, verbose }) =>
+  Command.withHandler(({ appDir, arch, verbose }) =>
     Effect.gen(function* () {
       yield* verifyWindowsPackagedRuntime({
         packagedAppDir: appDir,
-        appExecutableName: `${resolveDesktopProductName(buildVersion)}.exe`,
+        appExecutableName: "T3M.exe",
         targetArch: arch,
         verbose,
       });

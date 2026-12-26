@@ -6,7 +6,7 @@ import { memo, useEffect, useState } from "react";
 
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../../components/ui/popover";
 import { cn } from "~/lib/utils";
-import { useThreadProjection } from "~/state/entities";
+import { useQuietThreadProjection } from "~/state/entities";
 import { getT3mRate, isT3mCny, useT3mQuotaUiTick } from "../quota/quotaRuntimeBridge";
 import { SessionThroughputSparkline } from "./SessionThroughputSparkline";
 import { formatSessionMoney } from "./sessionPricing";
@@ -65,7 +65,7 @@ export const T3mSessionStatsPanel = memo(function T3mSessionStatsPanel({
   readonly projection?: ThreadStructure | null | undefined;
   readonly disconnected?: boolean;
 }) {
-  const subscribedProjection = useThreadProjection(threadRef ?? null)?.projection ?? null;
+  const subscribedProjection = useQuietThreadProjection(threadRef ?? null)?.projection ?? null;
   const projection = explicitProjection ?? subscribedProjection;
   const locale = useLocale();
   const isZh = locale.startsWith("zh");

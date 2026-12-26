@@ -10,7 +10,11 @@
         "apps/web/src/components/clerk/T3ConnectSidebarSignIn.tsx",
         "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
         "apps/server/src/telemetry/AnalyticsService.ts",
-        "packages/shared/src/otelEnvironment.ts"
+        "apps/server/src/telemetry/AnalyticsService.test.ts",
+        "apps/server/src/cloud/relayTracing.ts",
+        "apps/server/src/cloud/relayTracing.test.ts",
+        "packages/shared/src/otelEnvironment.ts",
+        "packages/shared/src/otelEnvironment.test.ts"
       ]
     },
     {
@@ -57,6 +61,7 @@
         "packages/shared/src/cliRelease.test.ts",
         "packages/ssh/src/tunnel.ts",
         "scripts/build-desktop-artifact.ts",
+        "scripts/verify-windows-desktop-artifact.ts",
         "assets/prod/",
         "apps/web/package.json",
         "apps/web/tsconfig.json",

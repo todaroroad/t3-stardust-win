@@ -370,8 +370,9 @@ jobs:
           }
           echo "=== Running T3M regression unit tests ==="
           node --test t3m/scripts/resolve-release-version.test.mjs
-          (cd packages/shared && vp test run src/cliRelease.test.ts)
+          (cd packages/shared && vp test run src/cliRelease.test.ts src/otelEnvironment.test.ts)
           (cd packages/client-runtime && vp test run src/state/olderSettledThreads.test.ts)
+          (cd apps/server && vp test run src/telemetry/AnalyticsService.test.ts src/cloud/relayTracing.test.ts)
           (cd apps/desktop && vp test run src/window/T3mContextMenuSearch.test.ts src/electron/WindowsForeground.test.ts)
           (cd apps/web && vp test run \
             src/t3m/favorites/threadFavoritesStore.test.ts \

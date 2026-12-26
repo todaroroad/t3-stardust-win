@@ -1,6 +1,9 @@
 // T3 ingest retains events and deduplicates retries by UUID.
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveTelemetryStatus } from "@t3tools/shared/otelEnvironment";
+import {
+  resolveSavedTelemetryTier,
+  resolveTelemetryStatus,
+} from "@t3tools/shared/otelEnvironment";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { scrubErrorTag, scrubModelId } from "@t3tools/shared/telemetryScrub";
 import type { ClientOs } from "@t3tools/contracts/baseSchemas";
@@ -11,6 +14,7 @@ import {
   type ServerTelemetryStatus,
 } from "@t3tools/contracts/server";
 import {
+  DEFAULT_TELEMETRY_TIER,
   isTelemetryTierBelow,
   type ServerSettingsError,
   type TelemetryTier,
@@ -221,7 +225,7 @@ export const make = Effect.gen(function* () {
   const telemetryConfig = yield* TelemetryEnvConfig;
   // Desktop shell discovery updates this record in place, so it is read again for each status.
   const hostEnvironment = yield* HostProcess.Environment;
-  // T3M privacy default: telemetry stays off unless explicitly enabled via env or policy.
+  // T3M privacy default: telemetry stays off unless explicitly enabled via saved choice, env, or policy.
   const enabledByDefault: boolean = false;
   // A managed policy can switch analytics off over the environment, never on.
   const deniedByPolicy = ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry");
@@ -231,15 +235,16 @@ export const make = Effect.gen(function* () {
     onNone: () => Effect.succeed<TelemetryTier | undefined>(undefined),
     onSome: (service) =>
       service.getSettings.pipe(
-        Effect.map((saved): TelemetryTier | undefined => saved.telemetryTier),
+        Effect.map((saved): TelemetryTier => resolveSavedTelemetryTier(saved, enabledByDefault)),
         Effect.orElseSucceed((): TelemetryTier => "off"),
       ),
   });
   const resolveStatus = (configuredTier: TelemetryTier | undefined): ServerTelemetryStatus => {
-    const effectiveDefaultTier = enabledByDefault ? configuredTier : "off";
+    const effectiveConfiguredTier =
+      configuredTier ?? (enabledByDefault ? DEFAULT_TELEMETRY_TIER : "off");
     const status = resolveTelemetryStatus({
       env: hostEnvironment,
-      configuredTier: effectiveDefaultTier,
+      configuredTier: effectiveConfiguredTier,
       deniedByPolicy,
     });
     // A cached PATH does not establish consent from the current login shell.
@@ -557,7 +562,10 @@ export const make = Effect.gen(function* () {
       const given = input.updatedAt ?? DateTime.formatIso(yield* DateTime.now);
       const stale = Date.parse(given) < Date.parse(saved?.telemetryTierUpdatedAt ?? "");
       // The saved level can be newer than the status: a settings push may still be queued.
-      const current = saved?.telemetryTier ?? before.configuredTier;
+      const current =
+        saved !== undefined
+          ? resolveSavedTelemetryTier(saved, enabledByDefault)
+          : before.configuredTier;
       const lowers = isTelemetryTierBelow(input.tier, current);
       // Another device's choice only lowers, and only when it has the time the user made it: a
       // default is not a choice. Any write raises only when the user reviewed this host for it,
