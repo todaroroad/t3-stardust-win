@@ -121,10 +121,10 @@ describe("desktop update UI helpers", () => {
     "falls back to the T3M release repository for an invalid configured repository: %s",
     (repository) => {
       expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
-        "https://github.com/todaroroad/t3-stardust-win/releases",
+        "https://github.com/todaroroad/t3m/releases",
       );
       expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
-        "https://github.com/todaroroad/t3-stardust-win/releases/tag/v1.2.3",
+        "https://github.com/todaroroad/t3m/releases/tag/v1.2.3",
       );
     },
   );

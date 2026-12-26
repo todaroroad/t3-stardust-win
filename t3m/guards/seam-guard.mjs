@@ -132,8 +132,8 @@ const errors = [];
 
 // Check every tracked path, but inspect only tracked source text. NUL delimiters
 // keep non-ASCII names intact even with Git's default core.quotePath setting.
-const forbiddenBrand = /stardust|星辰/i;
-const releaseRepo = "todaroroad/t3-stardust-win";
+const forbiddenBrand = /stardust|星辰|星尘/i;
+const releaseRepo = "todaroroad/t3m";
 const repoSlug = new RegExp("(?<![\\w.-])" + releaseRepo + "(?![\\w.-])", "g");
 const quotedRepoName = JSON.stringify(releaseRepo.split("/")[1]);
 const endpointBan = 'grep -rn "xiaoxin666\\|api/stardust"';

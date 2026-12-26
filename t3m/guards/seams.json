@@ -117,7 +117,7 @@
       "id": "P0.update.cli-release-repo",
       "priority": "P0",
       "file": "packages/shared/src/cliRelease.ts",
-      "mustInclude": ["todaroroad/t3-stardust-win", "T3M-${version}-${platformKey}."]
+      "mustInclude": ["todaroroad/t3m", "T3M-${version}-${platformKey}."]
     },
     {
       "id": "P0.update.desktop-artifact",
@@ -125,7 +125,7 @@
       "file": "scripts/build-desktop-artifact.ts",
       "mustInclude": [
         "owner: \"todaroroad\"",
-        "t3-stardust-win",
+        "repo: \"t3m\"",
         "DESKTOP_APP_ID = \"com.todaroroad.t3m\"",
         "artifactName: \"T3M-${version}-${arch}.${ext}\"",
         "executableName: \"T3M\"",

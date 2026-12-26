@@ -2979,7 +2979,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     {
       provider: "github",
       owner: "todaroroad",
-      repo: "t3-stardust-win",
+      repo: "t3m",
       releaseType: "release",
     },
   ];
